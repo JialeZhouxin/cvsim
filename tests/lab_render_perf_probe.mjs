@@ -234,7 +234,7 @@ const S1_N = 100, S2_N = 100, S3_N = 20;
 
 const server = spawn(uvicornPath(),
   ["cvsim.lab.server:app", "--port", String(PORT), "--log-level", "warning"],
-  { cwd: process.cwd(), stdio: "ignore" });
+  { cwd: process.cwd(), stdio: "inherit" });
 const edge = spawn(EDGE, [
   "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
   "--remote-allow-origins=*", "--window-size=1440,900",

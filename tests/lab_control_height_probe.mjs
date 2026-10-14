@@ -17,7 +17,7 @@ const CWD = process.cwd();
 
 const server = spawn(uvicornPath(),
   ["cvsim.lab.server:app", "--port", String(PORT), "--log-level", "warning"],
-  { cwd: CWD, stdio: "ignore" });
+  { cwd: CWD, stdio: "inherit" });
 const edge = spawn(EDGE, [
   "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
   `--remote-debugging-port=${CDP_PORT}`,

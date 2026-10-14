@@ -92,7 +92,7 @@ const FOCK_CUT2 = {
 
 const server = spawn(uvicornPath(),
   ["cvsim.lab.server:app", "--port", String(PORT), "--log-level", "warning"],
-  { cwd: process.cwd(), stdio: "ignore" });
+  { cwd: process.cwd(), stdio: "inherit" });
 const edge = spawn(EDGE, [
   "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
   "--no-sandbox", "--disable-dev-shm-usage", "--remote-allow-origins=*",

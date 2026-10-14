@@ -46,6 +46,11 @@
 端口设了环境变量就能并行跑多个探针（原先两对是撞车的：8860+9224 和 8771+9229）。
 探针 profile 目录写到系统临时目录，不再往仓库根写 `.probe-*`。
 
+**uvicorn 的 stdio 是 `inherit`（不是 `ignore`）** —— 2026-10-14 改。探针只
+捕获*浏览器*侧异常（`Runtime.evaluate` 的 `exceptionDetails`），后端的 500/422
+traceback 原先被 `stdio: "ignore"` 丢干净，探针只报一个笼统的 FAIL。现在
+`--log-level warning` 让正常情况仍安静，出错时 traceback 直接进探针输出。
+
 跑探针产生的临时目录用完请删（`AGENTS.md` 项目约定）。
 
 ## 读历史会话（`trellis mem` 的盲区）
