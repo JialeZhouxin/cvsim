@@ -1,0 +1,34 @@
+# 本地护栏 —— CI 里已有的检查，接到提交这一步。
+#
+# 存在的理由（2026-10-10 retro 实证）：mypy 一条错在 CI 上红了 6 周、本机
+# `uv run mypy cvsim/` 3 秒就能复现，但因为没有任何东西*强制*它跑，agent
+# 一直当"pre-existing"报一下就过去了。CI 是异步的、要等推送；这两个检查
+# 加起来约 5 秒，放进 pre-commit 才能在本机当场拦住。
+#
+# 不重复 CI 的慢检查（pytest 全量 15 分钟、node leaf 是另一条链路），
+# 只放"快且曾经漏过"的两条：ruff + mypy。pytest 由 CI 兜底。
+#
+# 装：uv run pre-commit install
+# 跳过：git commit --no-verify（有正当理由时用，但 CI 仍会拦）
+repos:
+  # 注意：**不要**加 ruff-format —— CI 只跑 `ruff check`，没有 format 这一步，
+  # 而本仓库当前有 185 个文件不符合 ruff-format。加进来会把 pre-commit 变成
+  # 一次全库重排，与 CI 不一致。
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.14.1
+    hooks:
+      - id: ruff
+        args: [--fix]
+        files: ^(cvsim|tests|examples|scripts)/
+
+  # mypy 走 local hook：项目要 strict + 具体解释器（pyproject 不钉
+  # python_version），用 pre-commit 的隔离环境会按它自己的解释器检查，
+  # 与 CI 的 `uv run --no-sync mypy cvsim/` 不是同一个环境。
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy (cvsim, strict — 与 CI Type Check job 同款命令)
+        entry: uv run --no-sync mypy cvsim/
+        language: system
+        pass_filenames: false
+        files: ^cvsim/

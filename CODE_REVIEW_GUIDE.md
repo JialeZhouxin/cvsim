@@ -22,12 +22,17 @@
 ```
 [ ] 所有测试通过：python -m pytest tests/ -q
 [ ] Ruff 无告警：ruff check cvsim/
+[ ] mypy 无告警：mypy cvsim/（uv run pre-commit install 已把这条接进 git commit）
 [ ] 没有 print() 调试残余
 [ ] 新增公共 API 有完整 docstring（含参数、返回、异常）
 [ ] 物理公式在 docstring 中标注（LaTeX/Unicode）
 [ ] 如果改了公共 API，更新了相应的 __init__.py 导出
 [ ] 没有引入依赖（除非 RFC 批准）
+[ ] 临时探针/审计文件已删（.probe-* / .scratch-*）
 ```
+
+前三条由 pre-commit 自动拦（见根目录 `.pre-commit-config.yaml`）——本地跑不过的
+不会进仓，也不需要审查者再提一遍。
 
 ---
 
@@ -369,7 +374,7 @@ ruff check --fix cvsim/
 # 类型检查
 mypy cvsim/
 
-# 覆盖率报���
+# 覆盖率报告
 python -m pytest tests/ --cov=cvsim --cov-report=term-missing
 ```
 

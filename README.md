@@ -108,6 +108,15 @@ ruff check cvsim/                    # 代码风格
 mypy cvsim/                          # 类型检查
 ```
 
+**提交前自动跑 ruff + mypy**（与 CI 同款命令，约 5 秒）：
+
+```bash
+uv run pre-commit install            # 一次性，之后每次 git commit 自动触发
+```
+
+这不是装饰：2026-09 / 10 期间 CI 连续 15 次 push 全红，其中一条 mypy 错本机 3 秒
+就能复现，只是没人强制它跑。跳过用 `git commit --no-verify`（CI 仍会拦）。
+
 - **API 稳定性政策**：[`docs/api-stability.md`](./docs/api-stability.md)——公开面以 `__all__` 为准，由 `tests/test_public_api.py` 冻结
 - **架构决策记录**：[`docs/adr/`](./docs/adr/)——模块边界、Bosonic 架构、IR schema 等
 - **代码审查标准**：[`CODE_REVIEW_GUIDE.md`](./CODE_REVIEW_GUIDE.md)
