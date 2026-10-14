@@ -17,7 +17,14 @@
 
 ## 连接
 
-连接方式：本机 `~/.ssh/config` 里已配好别名 `oracle1`，`ssh oracle1` 直接进。
+**一律用别名 `oracle1`**：`ssh oracle1` / `scp <本地文件> oracle1:/tmp/`。
+不要把 IP 和 `-i 私钥路径` 展开写进命令 —— 用户首次提问里给的
+`ssh -i <私钥> opc@<IP>` 只是"能不能连"的说明，不是推荐形式。用别名一次省约 90 字符，
+且 IP/私钥轮换时无需改任何命令或文档。
+
+> 实证（2026-10-10 会话）：87 次 ssh/scp 调用**全部**照抄了展开形式，0 次用别名——
+> 别名早就在 `~/.ssh/config` 配好了、本文也在写"`ssh oracle1` 直接进"，
+> agent 仍然从用户原文出发。所以这条要求写在**最前面**。
 
 真实 IP 与私钥路径只存在那份本机配置里，**不写进仓库**。配置形状如下（值用占位符）：
 
@@ -247,7 +254,14 @@ goldens 在 Windows 上生成，服务器是 Linux 的 OpenBLAS，BLAS/LAPACK �
   最大相对误差: 2.143e-14       （1 ULP ≈ 2.2e-16）
 ```
 
-测试用精确相等实现"锁定 wire-shape 漂移"的意图。这个测试**在 Linux CI 上应当同样失败**，但 CI 的 `test` job 只在 ubuntu 跑、goldens 却来自 Windows，属于项目自身的跨平台盲点。**未修改任何测试**，要不要改成 `math.isclose` / 或为 Linux 单独锁一套 goldens 是项目决策。
+**已修（2026-10-14）**：`tests/test_lab_golden.py` 不再断精确相等 —— 结构
+（键集/长度/类型/字符串）仍精确，**浮点改容差比较**（`RTOL=1e-9, ATOL=1e-12`，
+比实测 2.1e-14 留四个量级余量）。同文件 `test_mismatch_comparator_calibration`
+是这条容差的红检：喂 2.2e-14 的漂移必须绿、喂 1e-6 的公式回归必须红。
+
+**CI 现状（2026-10-14 实测）**：修之前 CI 自 2026-09-07 起**连续 15 次 push 全红**
+（两个独立原因：上述 golden 精确相等 + `gaussian_backend.py:167` 的 mypy `[index]`
+错）。两条都已修，且不再依赖"记得手动跑"——见根目录 `.pre-commit-config.yaml`。
 
 85 个 skip 来自未安装的 extra：`jax not installed`、`could not import 'thewalrus'`。
 

@@ -36,6 +36,28 @@ Managed by Trellis. Edits outside this block are preserved; edits inside may be 
 - **术语**（说什么）：[CONTEXT.md](./CONTEXT.md)
 - **用户模型**（怎么讲）：[user-model.md](./user-model.md) — 解释前读用户模型，按已知/不确定适配表达（规则在全局技能 `user-model` 内：protocol.md）
 
+## 提交前先看 CI，再动手
+
+改代码前、改完各跑一次 `gh run list --repo JialeZhouxin/cvsim --limit 3`，用
+`--log-failed` 看具体报错。**先分清"本来就红"和"我弄红的"** —— 2026-10 期间
+master 连续 15 次 run 只有 1 次 green，agent 在本地看到 mypy 报错却判断成
+"pre-existing，报告一下"，而 CI 已经为同一行红了好几天。本地复现同款命令：
+
+```bash
+uv run --no-sync mypy cvsim/                  # CI: Type Check job
+uv run --no-sync ruff check cvsim/ tests/ examples/ scripts/
+uv run --no-sync python -m pytest tests/ -q   # CI: Test job
+node --test tests/*.test.mjs                  # CI: Frontend job
+```
+
+## 知识在哪（按需读，不要全量读）
+
+- **代码评审标准**（judgement call：跨文件一致性、物理正确性、心理安全）：
+  [CODE_REVIEW_GUIDE.md](./CODE_REVIEW_GUIDE.md) —— 评审阶段读，写代码时不用读。
+- **历史决策与踩坑记忆**（88 条，含 API 签名约定、Lab 启动坑、子代理沙箱限制）：
+  [.pi/dreaming/_index.md](./.pi/dreaming/_index.md) —— 开始一个不熟的面之前先 grep 这个索引，
+  比 `grep cvsim/gaussian` 快得多。
+
 ## Agent skills
 
 ### Issue tracker
