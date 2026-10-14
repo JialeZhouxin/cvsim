@@ -105,11 +105,25 @@ def test_rejects_missing_duration() -> None:
 
 
 def test_burn_consumes_cpu() -> None:
-    """Smoke test with a loose bound: a busy thread must use real CPU time."""
-    before = os.times()
+    """A busy thread must use real CPU time, not just wall time.
+
+    Asserts against **its own measured wall time**, not a fixed 0.05 s floor:
+    on a CPU-stolen host (the actual deploy target measured 75% steal, so
+    ``burn(0.3)`` banked only ~0.15 s) any absolute floor tuned for a fast
+    machine flakes while the code is correct. The ratio is the property that
+    matters — the loop is a busy-wait, so CPU time tracks wall time.
+    """
+    wall_start = time.monotonic()
+    cpu_before = os.times()
     keepalive.burn(0.3)
-    used = (os.times().user + os.times().system) - (before.user + before.system)
-    assert used > 0.05
+    wall = time.monotonic() - wall_start
+    used = (os.times().user + os.times().system) - (cpu_before.user + cpu_before.system)
+    # Burn is a spin loop: essentially all wall time is CPU time. A host that
+    # steals CPU lowers the ratio — the deploy target measured 0.25 (75% steal)
+    # for a two-thread run, so the bound sits at 1/6 with headroom. What this
+    # rejects is a burn() that returns immediately (ratio ~0) or sleeps instead
+    # of spinning.
+    assert used > wall / 6, f"burn burned {used:.3f}s CPU in {wall:.3f}s wall"
 
 
 def test_burn_respects_its_deadline() -> None:

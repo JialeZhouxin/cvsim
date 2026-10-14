@@ -164,7 +164,12 @@ def _build_result(state: GaussianState, view: View, measured: list[dict[str, Any
             X, P, W = wigner_grid(keep, lim=view.lim, n=view.n)
         else:
             X, P, W = wigner_plane(state.V, state.rbar, A, lim=view.lim, n=view.n)
-            axes = _plane_label(view.plane, (view.joint_modes[0], view.joint_modes[1]))
+            # A is non-None ⇒ _plane_axes already validated the pair (it raises
+            # for a missing/duplicate/out-of-range one), so re-narrowing here
+            # asserts that invariant for mypy rather than re-deriving it.
+            jm = view.joint_modes
+            assert jm is not None
+            axes = _plane_label(view.plane, (jm[0], jm[1]))
         wigner = (X, P, W)
     except (ValueError, FloatingPointError, np.linalg.LinAlgError):  # singular view
         singular = True
