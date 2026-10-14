@@ -12,8 +12,15 @@ dist/
 build/
 *.egg-info/
 
-# headless probe artifacts
-.probe-*/
+# headless probe artifacts —— 目录（.probe-audit1/）与单文件（.probe-verify.out）都要盖。
+# 尾部不能再带 `/`：那个斜杠让规则只匹配目录，单文件漏网（`>` 重定向出的
+# .probe-*.out 会进 git status，只能靠 safe_delete 清）。
+.probe*
+
+# 一次性脚本/归档/输出（.scratch-verify.sh、.scratch-deploy.tar.gz）。
+# 注意：`.scratch/` 目录本身**入库**（ef8141e/df2fe0f/25b8999 存过票据），
+# 所以这里只忽略带连字符的临时前缀，不要写成 `.scratch/`。
+.scratch-*
 
 # AI/Trellis tooling (not part of the simulator)
 .trellis/

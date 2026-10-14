@@ -5,6 +5,9 @@ Edge headless 已能用（C:/Program Files (x86)/Microsoft/Edge/Application/msed
 始终用中文与我沟通，并且最好用大白话回答我问题。
 
 浏览器探针生成的临时的 .probe*\ 文件使用完了就要删除。
+
+一次性探针/审计脚本写在仓库根 `.probe-<名字>/` 或 `.scratch-<名字>.py`（两种都已
+gitignore），跑完先删再报告。「跑完」指的是你汇报结论的那一刻，不是下个会话。
  
 <!-- TRELLIS:START -->
 # Trellis Instructions
