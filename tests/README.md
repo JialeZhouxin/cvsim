@@ -10,6 +10,7 @@
 | CDP 浏览器探针 | 11 | `lab_*_probe.mjs` | `node tests/lab_xxx_probe.mjs` | ❌ 需真实浏览器 |
 | 调试探针 | 1 | `_debug_probe.mjs` | `node tests/_debug_probe.mjs` | ❌ |
 | 手工审查脚本 | 2 | `probes/_adversarial_*_review.py` | `PYTHONPATH=. .venv/Scripts/python.exe tests/probes/_adversarial_channel_review.py` | ❌ pytest 不收集 |
+| .dsh 日志读取器 | 1 | `scripts/dsh_log.mjs` | `node scripts/dsh_log.mjs --self-check` | ❌ 需本机有 ~/.dsh 会话 |
 
 **关键坑：`node --test tests/` 跑不了。** 目录模式不支持 `.mjs`，会硬报
 `Error: Cannot find module '...\tests'`。**必须用 glob** `tests/*.test.mjs`
@@ -46,6 +47,22 @@
 探针 profile 目录写到系统临时目录，不再往仓库根写 `.probe-*`。
 
 跑探针产生的临时目录用完请删（`AGENTS.md` 项目约定）。
+
+## 读历史会话（`trellis mem` 的盲区）
+
+`trellis mem` 只索引 claude / codex / opencode / pi / zcode，**不含**
+`~/.dsh/sessions/`（DeepSeek Harness）。本仓库的审计/验证类会话常跑在 .dsh 下，
+所以用：
+
+```bash
+node scripts/dsh_log.mjs list --project cv-photonic-notes
+node scripts/dsh_log.mjs extract <session-id 前缀> [--grep KW] [--limit N]
+node scripts/dsh_log.mjs --self-check      # 多帧解码的红检
+```
+
+坑：`.dsh/.../session.v4.jsonl.zstd` 是**多帧拼接** zstd，单次 `zstdDecompressSync`
+只出第一帧（223 字节的 session 头，表现为"41 KB 的文件解出 1 行"）。脚本按 magic
+切帧逐帧解；`--self-check` 就是钉这一点（单次解压 != 逐帧解）。
 
 ## golden 与重生成
 
