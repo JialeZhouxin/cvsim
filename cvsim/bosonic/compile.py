@@ -22,7 +22,7 @@ from cvsim.bosonic.measure import (
 )
 from cvsim.bosonic.observables import homodyne_sample_and_condition
 from cvsim.bosonic.state import BosonicState, Component
-from cvsim.circuit_common import CompiledCircuit, compile_segments
+from cvsim.circuit_common import CompiledCircuit, compile_segments, real_phi, resolve_refs
 from cvsim.symplectic import (
     S_CX,
     S_CZ,
@@ -158,10 +158,12 @@ def _run_op(
         if v not in values:
             raise ValueError(f"Missing parameter '{v}' for {op_name}")
         kwargs[k] = values[v]
+    # ADR-0002 §2: any op carrying a ParamRef is dynamic — measurements too.
+    resolve_refs(refs, results, kwargs)
     if op_name == "measure_homodyne":
         phys_mode = modes[0]
         outcomes, post = homodyne_sample_and_condition(
-            st, phys_mode, kwargs["phi"], rng=rng, shots=1
+            st, phys_mode, real_phi(kwargs["phi"]), rng=rng, shots=1
         )
         results[kwargs["name"]] = float(outcomes[0])
         st = post.remove_mode(phys_mode)
@@ -189,12 +191,6 @@ def _run_op(
         )
     else:
         # channel (loss/amplifier/phase_noise) or ParamRef feedforward gate
-        for k, v in refs.items():
-            if v.source not in results:
-                raise ValueError(
-                    f"ParamRef '{k}' references '{v.source}' which has not been measured yet"
-                )
-            kwargs[k] = complex(results[v.source] * v.gain)
         if op_name == "loss":
             st = _loss(st, kwargs["T"], modes[0] if modes else None, kwargs.get("nbar", 0.0))
         elif op_name == "amplifier":

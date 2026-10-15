@@ -197,10 +197,11 @@ class GaussianCircuit:
         )
         return self
 
-    def measure_homodyne(self, mode: int, phi: float, name: str) -> GaussianCircuit:
+    def measure_homodyne(self, mode: int, phi: float | ParamRef, name: str) -> GaussianCircuit:
         """Ideal Homodyne measurement: sample + condition + remove mode.
 
-        At ``run()``, this produces a random outcome stored in
+        ``phi`` may be a ``ParamRef`` (adaptive basis); the resolved angle must
+        be real.  At ``run()``, this produces a random outcome stored in
         ``results[name]``.  The measured mode is removed from the state;
         subsequent gates see a shifted mode index for modes above *mode*.
         """

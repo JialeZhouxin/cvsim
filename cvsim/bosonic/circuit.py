@@ -199,10 +199,11 @@ class BosonicCircuit:
 
     # -- measurements ------------------------------------------------------
 
-    def measure_homodyne(self, mode: int, phi: float, name: str) -> BosonicCircuit:
+    def measure_homodyne(self, mode: int, phi: float | ParamRef, name: str) -> BosonicCircuit:
         """Ideal Homodyne: sample + condition + remove mode.
 
-        Outcome stored in ``results[name]`` as ``float``; measured mode
+        ``phi`` may be a ``ParamRef`` (adaptive basis); the resolved angle must
+        be real.  Outcome stored in ``results[name]`` as ``float``; measured mode
         removed (mode index shifts for later gates).
         """
         self._ops.append(

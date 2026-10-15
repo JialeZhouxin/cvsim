@@ -22,6 +22,8 @@ from cvsim.circuit_common import (
     ParamRef,
     compile_segments,
     partition,
+    real_phi,
+    resolve_refs,
 )
 from cvsim.fock.channels import (
     amplifier as _ch_amplifier,
@@ -402,10 +404,11 @@ class FockCircuit:
         )
         return self
 
-    def measure_homodyne(self, mode: int, phi: float, name: str) -> FockCircuit:
+    def measure_homodyne(self, mode: int, phi: float | ParamRef, name: str) -> FockCircuit:
         """Homodyne measurement: sample x_φ, condition (truncated projector).
 
-        Mode is kept (Fock conditioning, unlike Gaussian remove-mode).
+        ``phi`` may be a ``ParamRef`` (adaptive basis); the resolved angle must
+        be real.  Mode is kept (Fock conditioning, unlike Gaussian remove-mode).
         """
         self._ops.append(
             self._partition(
@@ -623,23 +626,21 @@ class CompiledFock(CompiledCircuit):
             if v not in values:
                 raise ValueError(f"Missing parameter '{v}' for {op_name}")
             kwargs[k] = values[v]
+        # ADR-0002 §2: any op carrying a ParamRef is dynamic — measurements too.
+        resolve_refs(refs, results, kwargs)
         val: float | complex
         if op_name == "measure_pnr":
             val, st = pnr_sample_and_condition(st, modes[0], rng=rng)
             results[kwargs["name"]] = val
         elif op_name == "measure_homodyne":
-            val, st = homodyne_sample_and_condition(st, modes[0], kwargs["phi"], rng=rng)
+            val, st = homodyne_sample_and_condition(
+                st, modes[0], real_phi(kwargs["phi"]), rng=rng
+            )
             results[kwargs["name"]] = val
         elif op_name == "measure_heterodyne":
             val, st = heterodyne_sample_and_condition(st, modes[0], rng=rng)
             results[kwargs["name"]] = val
         elif op_name in ("loss", "amplifier", "phase_noise", "apply_kraus"):
-            for k, v in refs.items():
-                if v.source not in results:
-                    raise ValueError(
-                        f"ParamRef '{k}' references '{v.source}' which has not been measured yet"
-                    )
-                kwargs[k] = complex(results[v.source] * v.gain)
             if op_name == "loss":
                 st = _ch_loss(st, float(kwargs["eta"]), modes[0])
             elif op_name == "amplifier":
@@ -655,12 +656,6 @@ class CompiledFock(CompiledCircuit):
                 st = _ch_apply_kraus(st, kwargs["kraus_ops"], modes[0])
         else:
             # break op with ParamRef: a unitary gate with feedforward params
-            for k, v in refs.items():
-                if v.source not in results:
-                    raise ValueError(
-                        f"ParamRef '{k}' references '{v.source}' which has not been measured yet"
-                    )
-                kwargs[k] = complex(results[v.source] * v.gain)
             st = self._apply_merged([(op_name, modes, kwargs, {}, {})], self.nmode, {}, st)
         return st, results
 

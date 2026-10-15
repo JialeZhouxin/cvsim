@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from cvsim.circuit_common import CompiledCircuit, compile_segments
+from cvsim.circuit_common import CompiledCircuit, compile_segments, real_phi, resolve_refs
 from cvsim.gaussian.channels import apply_gaussian_channel
 from cvsim.gaussian.gates import apply_symplectic
 from cvsim.gaussian.observables import (
@@ -158,10 +158,14 @@ def _run_op(
         if v not in values:
             raise ValueError(f"Missing parameter '{v}' for {op_name}")
         kwargs[k] = values[v]
+    # ADR-0002 §2: any op carrying a ParamRef is dynamic — measurements too.
+    resolve_refs(refs, results, kwargs)
     if op_name == "measure_homodyne":
         phys_mode = modes[0]
         val: float | complex
-        val, st = homodyne_sample_and_condition(st, phys_mode, kwargs["phi"], rng=rng)
+        val, st = homodyne_sample_and_condition(
+            st, phys_mode, real_phi(kwargs["phi"]), rng=rng
+        )
         results[kwargs["name"]] = val
         st = st.remove_mode(phys_mode)
     elif op_name == "measure_heterodyne":
@@ -188,12 +192,6 @@ def _run_op(
             validate=kwargs.get("validate", True),
         )
     else:
-        for k, v in refs.items():
-            if v.source not in results:
-                raise ValueError(
-                    f"ParamRef '{k}' references '{v.source}' which has not been measured yet"
-                )
-            kwargs[k] = complex(results[v.source] * v.gain)
         st = _apply(op_name, st, tuple(modes), **kwargs)
     return st, results
 

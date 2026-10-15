@@ -64,6 +64,38 @@ def partition(
     return (op_name, tuple(modes), fixed, params, refs)
 
 
+def resolve_refs(
+    refs: dict[str, ParamRef],
+    results: dict[str, float | complex],
+    kwargs: dict[str, Any],
+) -> None:
+    """Resolve ``ParamRef`` kwargs in place from prior measurement outcomes.
+
+    ADR-0002 decision 2 makes **any** op carrying a ``ParamRef`` a dynamic op —
+    measurements included (adaptive bases, `phi=ParamRef('m')`).  Resolution
+    therefore belongs *before* the per-op dispatch, not inside one branch of it.
+    """
+    for k, v in refs.items():
+        if v.source not in results:
+            raise ValueError(
+                f"ParamRef '{k}' references '{v.source}' which has not been measured yet"
+            )
+        kwargs[k] = complex(results[v.source] * v.gain)
+
+
+def real_phi(value: Any, op_name: str = "measure_homodyne") -> float:
+    """Coerce a resolved homodyne angle to ``float``.
+
+    A measurement basis angle is real; a complex gain reaching it is a user
+    error, not a silently truncated angle.
+    """
+    if isinstance(value, complex):
+        if value.imag != 0.0:
+            raise ValueError(f"{op_name} phi must be real, got {value!r}")
+        return float(value.real)
+    return float(value)
+
+
 def compile_segments(
     ops: list[tuple[Any, ...]],
     nmode: int,
