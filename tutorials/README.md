@@ -10,6 +10,7 @@
 | 2 | [02_fock_beginner.ipynb](./02_fock_beginner.ipynb) | 截断·PNRD·loss→ρ·Wigner |
 | 3 | [03_bosonic_beginner.ipynb](./03_bosonic_beginner.ipynb) | cat·GKP·权重·Gram |
 | 4 | [04_tmsv_analyse.ipynb](./04_tmsv_analyse.ipynb) | **TMSV**·purity·entropy·ptrace·log_neg·Heterodyne 导引（Phase 2） |
+| 9 | [09_mbqc_beginner.ipynb](./09_mbqc_beginner.ipynb) | **MBQC 第二范式**：簇态·nullifier 自检·测量模式·传态·门传态·自适应基 |
 
 理论笔记仍建议：术语表 → 00 → **02 Gaussian** → 01 Fock → 03 Bosonic。
 

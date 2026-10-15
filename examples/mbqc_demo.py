@@ -1,0 +1,111 @@
+"""MBQC demo: user-defined cluster state + teleportation gadgets.
+
+Runnable evidence for the measurement-based paradigm layer
+(``docs/vision-mbqc-simulator.md``).  Three checks, all against independent
+physics — nothing here restates a library formula as its own expected value:
+
+1. **Nullifier self-check** on a user-defined graph (not a preset lattice):
+   ``Var(p_a - sum_b A_ab x_b)`` must equal ``e^{-2 r_a}/2`` for every node.
+2. **Teleportation**: ``E|d alpha|^2 = e^{-2r}`` and ``<F> = 1/(1+e^{-2r})``
+   (Braunstein & Kimble, PRL 80, 869 (1998)).
+3. **Gate teleportation**: at r = 6 the gadget reproduces the gate model's
+   ``phase(-2 phi)`` to < 1e-3 (cross-paradigm check).
+
+Exit: exit code 0 means every assert passed.
+"""
+
+from __future__ import annotations
+
+# repo-local import: this script is run from the repo root
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from cvsim.gaussian.circuit import GaussianCircuit
+from cvsim.mbqc import (
+    ClusterGraph,
+    MeasurementPattern,
+    gate_teleportation,
+    nullifier_variances,
+    prepare,
+    teleportation,
+)
+
+
+def check_nullifiers() -> None:
+    """A hand-made 5-node graph with per-mode squeezing (no preset lattice)."""
+    graph = ClusterGraph(
+        nmode=5,
+        edges=[(0, 2), (2, 4), (1, 2), (3, 4)],  # not a chain, not a square
+        squeezing=(0.5, 1.0, 1.5, 2.0, 2.5),
+        weight=0.8,
+    )
+    state = prepare(graph)
+    got = nullifier_variances(state, graph)
+    want = np.exp(-2 * graph.squeezing_vector()) / 2
+    print("nullifier self-check (Var(N_a) vs e^{-2r_a}/2)")
+    for node, (g, w) in enumerate(zip(got, want, strict=True)):
+        print(f"  node {node}: {g:.12f} vs {w:.12f}")
+    assert np.allclose(got, want, rtol=1e-9), f"nullifier mismatch: {got} vs {want}"
+
+
+def check_teleportation() -> None:
+    alpha = 0.7 + 0.4j
+    print(f"teleportation of |alpha> with alpha = {alpha}")
+    for r in (1.0, 2.0, 3.0):
+        pattern = teleportation(alpha, r=r)
+        rng = np.random.default_rng(20261015)
+        errors, fidelities = [], []
+        for _ in range(600):
+            state, _ = pattern.run(rng=rng)
+            beta = complex(state.rbar[0], state.rbar[1]) / np.sqrt(2)
+            err = abs(beta - alpha) ** 2
+            errors.append(err)
+            fidelities.append(np.exp(-err))
+        print(
+            f"  r={r}: E|da|^2={np.mean(errors):.5f} (e^-2r={np.exp(-2 * r):.5f}), "
+            f"<F>={np.mean(fidelities):.4f} (1/(1+e^-2r)={1 / (1 + np.exp(-2 * r)):.4f})"
+        )
+        assert abs(np.mean(errors) - np.exp(-2 * r)) < 0.15 * np.exp(-2 * r)
+        assert abs(np.mean(fidelities) - 1 / (1 + np.exp(-2 * r))) < 0.02
+
+
+def check_gate_teleportation() -> None:
+    alpha = 0.7 + 0.4j
+    phi = 0.35
+    pattern = gate_teleportation(alpha, phi=phi, r=6.0)
+    rng = np.random.default_rng(20261015)
+    means = np.mean([pattern.run(rng=rng)[0].rbar for _ in range(400)], axis=0)
+
+    ideal_circuit = GaussianCircuit(1)
+    ideal_circuit.displace(0, alpha=alpha)
+    ideal_circuit.phase(0, theta=-2 * phi)  # the gate-model equivalent
+    ideal = ideal_circuit.run().rbar
+    print(f"gate teleportation at phi={phi}, r=6 (gadget vs gate model)")
+    print(f"  mean = {means} vs {ideal}, |diff|max = {np.abs(means - ideal).max():.2e}")
+    assert np.abs(means - ideal).max() < 1e-3
+
+
+def check_adaptive_basis() -> None:
+    """A basis angle driven by a prior outcome (the core adaptive-basis path)."""
+    graph = ClusterGraph(nmode=3, edges=[(0, 1), (1, 2)], squeezing=2.0)
+    pattern = MeasurementPattern(graph)
+    pattern.measure(0, phi=0.0, name="m0")
+    pattern.measure(1, phi=np.pi / 2, name="m1")
+    # feed the first outcome into the last node's displacement (x correction)
+    pattern.feedforward(2, source="m0", gain=-1.0)
+    state, results = pattern.run(rng=np.random.default_rng(0))
+    print(f"adaptive pattern: outcomes={ {k: round(v, 4) for k, v in results.items()} }, "
+          f"output nmode={state.nmode}")
+    assert state.nmode == 1
+
+
+if __name__ == "__main__":
+    check_nullifiers()
+    check_teleportation()
+    check_gate_teleportation()
+    check_adaptive_basis()
+    print("MBQC demo: all checks passed")
