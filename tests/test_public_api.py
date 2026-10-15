@@ -285,6 +285,10 @@ MBQC_PUBLIC = {
     "Feedforward",
     "teleportation",
     "gate_teleportation",
+    "Cell",
+    "SynthesisPlan",
+    "kak_decompose",
+    "synthesize_gate",
 }
 
 
