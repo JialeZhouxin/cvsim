@@ -268,3 +268,34 @@ def test_bosonic_homodyne_import_paths_unchanged():
     assert callable(bosonic.homodyne_sample)
     assert callable(bosonic.homodyne_sample_and_condition)
     assert callable(bosonic.homodyne_condition)
+
+
+# -- MBQC layer (2026-10-15: second paradigm, freeze the new surface) --------
+
+MBQC_PUBLIC = {
+    "ClusterGraph",
+    "chain",
+    "square",
+    "prepare",
+    "nullifiers",
+    "nullifier_variances",
+    "append_prep",
+    "MeasurementPattern",
+    "Measure",
+    "Feedforward",
+    "teleportation",
+    "gate_teleportation",
+}
+
+
+def test_mbqc_all_matches_freeze():
+    import cvsim.mbqc as mbqc
+
+    assert set(mbqc.__all__) == MBQC_PUBLIC
+
+
+def test_mbqc_all_importable():
+    import cvsim.mbqc as mbqc
+
+    for name in mbqc.__all__:
+        assert getattr(mbqc, name) is not None
