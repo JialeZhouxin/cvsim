@@ -10,6 +10,9 @@ physics — nothing here restates a library formula as its own expected value:
    (Braunstein & Kimble, PRL 80, 869 (1998)).
 3. **Gate teleportation**: at r = 6 the gadget reproduces the gate model's
    ``phase(-2 phi)`` to < 1e-3 (cross-paradigm check).
+4. **Gate synthesis (v1.5)**: ``synthesize_gate`` turns any single-mode Gaussian
+   unitary into three cluster cells; its mean map matches the gate-model circuit,
+   and its conditional covariance converges to ``0.5 M M^T`` like ``e^{-2r}``.
 
 Exit: exit code 0 means every assert passed.
 """
@@ -31,6 +34,7 @@ from cvsim.mbqc import (
     gate_teleportation,
     nullifier_variances,
     prepare,
+    synthesize_gate,
     teleportation,
 )
 
@@ -89,6 +93,41 @@ def check_gate_teleportation() -> None:
     assert np.abs(means - ideal).max() < 1e-3
 
 
+def check_gate_synthesis() -> None:
+    """Any single-mode Gaussian unitary, built from three cluster cells."""
+    alpha = 0.7 + 0.4j
+    phi1, lam, phi2 = 0.4, 0.7, -1.1
+    rot = lambda t: np.array(  # noqa: E731 - tiny local helper for readability
+        [[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]]
+    )
+    target = rot(phi1) @ np.diag([np.exp(-lam), np.exp(lam)]) @ rot(phi2)
+
+    plan = synthesize_gate(target, alpha=alpha, r=5.0)
+    print(f"synthesis: {len(plan.cells)} cells, {plan.nmode} modes, "
+          f"KAK lam = {plan.lam:.4f} (target {lam})")
+    compiled = plan.circuit.compile()
+    rng = np.random.default_rng(20261015)
+    means = np.mean([compiled.run(rng=rng)[0].rbar for _ in range(800)], axis=0)
+
+    ideal_circuit = GaussianCircuit(1)
+    ideal_circuit.displace(0, alpha=alpha)
+    ideal_circuit.phase(0, theta=phi2)
+    ideal_circuit.squeeze(0, r=lam, phi=0.0)
+    ideal_circuit.phase(0, theta=phi1)
+    ideal = ideal_circuit.run().rbar
+    print(f"  mean = {means} vs gate model {ideal}, "
+          f"|diff|max = {np.abs(means - ideal).max():.2e}")
+    assert np.abs(means - ideal).max() < 0.05
+
+    # finite squeezing: the conditional covariance approaches 0.5 M M^T like e^{-2r}
+    deviations = []
+    for r in (2.0, 6.0):
+        state = synthesize_gate(target, alpha=alpha, r=r).run(rng=np.random.default_rng(0))[0]
+        deviations.append(np.abs(state.V - 0.5 * target @ target.T).max())
+    print(f"  covariance deviation: r=2 -> {deviations[0]:.3e}, r=6 -> {deviations[1]:.3e}")
+    assert deviations[0] > 20 * deviations[1]
+
+
 def check_adaptive_basis() -> None:
     """A basis angle driven by a prior outcome (the core adaptive-basis path)."""
     graph = ClusterGraph(nmode=3, edges=[(0, 1), (1, 2)], squeezing=2.0)
@@ -107,5 +146,6 @@ if __name__ == "__main__":
     check_nullifiers()
     check_teleportation()
     check_gate_teleportation()
+    check_gate_synthesis()
     check_adaptive_basis()
     print("MBQC demo: all checks passed")

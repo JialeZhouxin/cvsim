@@ -39,6 +39,7 @@ The layer is a **compiler, not an engine**: 「图 + 测量模式」编译成一
 | Adaptive measurement bases | homodyne phase `φ` driven by a prior outcome |
 | Quadrature feedforward | x **and** p corrections (complex gain) |
 | Teleportation + gate teleportation | verified gadgets on a finite-squeezed resource |
+| **Gate synthesis (v1.5, 2026-10-15)** | `synthesize_gate`: KAK/Cartan decomposition of **any single-mode Gaussian unitary** into three cluster cells (§4.4) |
 
 ### 1.3 Non-goals (until a phase unlocks them)
 
@@ -49,8 +50,8 @@ The layer is a **compiler, not an engine**: 「图 + 测量模式」编译成一
 | `circuit_v1` IR / Lab GUI exposure | avoids touching the frozen 422 contract; complex `gain` is not IR-representable | dedicated IR task |
 | Fock / Bosonic MBQC backends | v1 is Gaussian-only; `cvsim.mbqc` imports `cvsim.gaussian` only | if a non-Gaussian backend is needed |
 | Multi-source feedforward (`a·m1 + b·m2`) | a 50:50 BS folds "sum/difference" into one number (teleportation uses exactly this) | dedicated core task |
-| Automatic synthesis of an arbitrary unitary from a cluster | research-grade construction | v1.5 |
-| 1D-cluster single-mode gate synthesis | superseded in v1 by gate teleportation (see §6) | v1.5 |
+| Multi-mode (2+) gate synthesis | needs the full macronode construction across a shared chain | separate task |
+| A **single pre-prepared** 1D chain with cross-cell CZ edges | v1.5 synthesizes with a *cell sequence*: each cell is its own 2-node cluster and the beam splitter of the next cell's Bell measurement is the coupling. Deriving the macronode version (inter-cell edges shift each macronode's nullifiers) is not done | v2 candidate |
 
 ### 1.4 How agents must use this document
 
@@ -98,6 +99,10 @@ The layer is a **compiler, not an engine**: 「图 + 测量模式」编译成一
 | `F-MBQC-6` | Teleportation gadget | AC6 |
 | `F-MBQC-7` | Gate teleportation (rotation family) | AC7 |
 | `F-MBQC-8` | Public surface + docs + honest boundaries | AC8 |
+| `F-MBQC-9` | KAK/Cartan decomposition `kak_decompose` of a 2×2 symplectic | AC9 |
+| `F-MBQC-10` | `synthesize_gate`: three-cell cluster synthesis, cross-paradigm gate check | AC10 |
+| `F-MBQC-11` | Finite-squeezing covariance of the synthesized gate (`e^{-2r}`) | AC11 |
+| `F-MBQC-12` | Plan structure + honest boundaries of the synthesis | AC12 |
 
 ---
 
@@ -178,6 +183,55 @@ covariance, not a fixed channel. Consequences:
 Do **not** document the gadget as "input + `e^{-2r}·I` noise" — that is the *unconditional channel*
 picture and it is not what the simulator returns.
 
+### 4.4 Single-mode gate synthesis from cluster cells (v1.5)
+
+A **cell** (macronode) is a two-node cluster state — two momentum-squeezed nodes joined by a CZ
+edge of weight `w` — measured with a Bell-type homodyne, outcomes fed forward:
+
+```
+resource: squeeze(a, r, π/2), squeeze(b, r, π/2), cz(a, b, weight=w)
+input   : beamsplitter(input, a, π/4)
+measure : homodyne(a, φ) -> m_a      homodyne(input, φ + π/2) -> m_b
+feedfwd : displace(b, ParamRef(m_a, gain=g_a)) ; displace(b, ParamRef(m_b, gain=g_b))
+```
+
+with the gains derived from the cell's exact linear response (`A = (I − V U Σ⁻¹ Uᵀ) D`):
+
+$$g_a = -\frac{\sin\varphi}{w} - i\,w\cos\varphi, \qquad g_b = -\frac{\cos\varphi}{w} + i\,w\sin\varphi$$
+
+In the `r → ∞` limit the cell realizes `M(w, φ) = R(π/2)·S(−ln w)·R(−2φ)` — the **edge weight is the
+squeezing knob**, the **measurement angle is the rotation knob**. Any single-mode Gaussian unitary
+has a Cartan (KAK) decomposition `R(φ₁)S(λ)R(φ₂)` (`kak_decompose`, polar decomposition ⇒
+`λ = ¼ln(σ₂²/σ₁²) ≥ 0`), and three cells realize it:
+
+| cell | weight | `φ` | cell symplectic |
+|---|---|---|---|
+| 0 | 1 | `(π/2 − φ₂)/2` | `R(φ₂)` |
+| 1 | `e^{−λ}` | 0 | `R(π/2)·S(λ)` |
+| 2 | 1 | `(π − φ₁)/2` | `R(φ₁ − π/2)` |
+
+*Verified (product code, `tests/test_mbqc_synthesis.py`):*
+
+| Check | Result |
+|---|---|
+| KAK round trip, 300 random symplectics (two generators) | max error `2.96e-12` |
+| mean map vs the **gate-model** circuit, 1200 shots, r = 5, α = 0.7+0.4i | `\|dev\| = 0.0010 … 0.0036` (tolerance 0.05) |
+| same, with a wrong rotation angle (`φ₂+1`) | `0.77 … 2.7` ⇒ the check is not vacuous |
+| mean map at r = 1 / 2 / 4 (target `0.9, 0.8, −0.4`) | `0.0286 / 0.0159 / 0.0024` — the mean map does not need `r → ∞` |
+| conditional `V` vs `0.5·M Mᵀ`, coherent input, r = 2 → 6 | `5.62e-1 → 2.37e-4`, ratios `6.08 / 7.17 / 7.36 / 7.39` vs `e² = 7.389` |
+| pure squeezer `S(1)` at r = 6 | `V = diag(6.7673e-2, 3.69422)` vs `diag(e^{−2}, e^{2})/2 = diag(6.76766e-2, 3.694528)` |
+
+**Honest reading of the two maps.** The *mean* map of a cell is exactly its ideal symplectic for any
+`r > 0` (the gains carry no `r`); the *conditional covariance* is the Schur complement and converges
+to `M V Mᵀ` as `e^{−2r}`. Because the output mode is never measured, `run()` returns the
+**conditional** state: each shot's `r̄` is a conditional mean, and the residual shot-to-shot scatter
+comes from the feedforward term that finite squeezing leaves uncancelled.
+
+**Structure.** The three cells never share a mode; the output of a cell is coupled into the next
+cell by the beam splitter of *its* Bell measurement, so the plan is a `GaussianCircuit` (a
+`MeasurementPattern` prepares all resource ops first and therefore cannot express the interleaved
+coupling — see §6.2).
+
 ---
 
 ## 5. Verification anchors (independent truth, not self-referential)
@@ -188,7 +242,10 @@ picture and it is not what the simulator returns.
 | `⟨F⟩ = 1/(1+e^{-2r})` | Braunstein & Kimble, *Teleportation of continuous quantum variables*, PRL 80, 869 (1998) | AC6 |
 | `E\|δα\|² = e^{-2r}` | same paper (displacement-noise picture) | AC6 |
 | rotation angle `= 2φ` | operator algebra of §4.3 | AC7 |
-| gate-model cross-check | the **existing** simulator run on the same target | AC5, AC7 |
+| gate-model cross-check | the **existing** simulator run on the same target | AC5, AC7, AC10 |
+| `R(φ₁)S(λ)R(φ₂)` reconstruction | closed-form matrix product of the KAK factors | AC9 |
+| `V = diag(e^{−2λ}, e^{2λ})/2` for `S(λ)` | closed form of a squeezer's covariance | AC11 |
+| TMSV specialization of the cell gains | v1's verified `gate_teleportation` gains (§4.2/§4.3), derivation only | §4.4 |
 
 Rules: compare `r̄` **and centered `V`**; never re-derive the implementation's own formula inside the
 test; make every parameter observably matter (change `r` ⇒ `⟨F⟩` must move; change `gain` ⇒ result
@@ -201,12 +258,17 @@ must move).
 1. **Gaussian ceiling.** With Gaussian resources and Gaussian measurements only CV Clifford
    operations are reachable. Anything advertised as "universal MBQC" in this layer is wrong until a
    GKP (or other non-Gaussian) resource lands.
-2. **v1 delivers gate teleportation, not cluster synthesis.** The plan's "1D cluster + per-node
-   measurement ⇒ arbitrary single-mode Gaussian unitary" is deferred to v1.5: the cluster resource
-   (F-MBQC-1/2) is implemented and self-checked, but the *synthesis* of a target unitary from a 1D
-   cluster is not. Gate teleportation (§4.3) gives the rotation family with a verified anchor.
+2. **Single-mode synthesis is a cell sequence, not one pre-prepared chain.** v1.5 (§4.4) synthesizes
+   **any single-mode Gaussian unitary**, but each cell is its own two-node cluster and the cells are
+   coupled by the beam splitter of the next cell's Bell measurement. A *single* `chain(2n)` with
+   cross-cell CZ edges (the macronode scheme) is **not** built: an inter-cell edge shifts each
+   macronode's nullifiers, so that construction needs its own derivation and anchors. v1 delivered
+   only the rotation family (§4.3); v1.5 adds the whole single-mode Gaussian group. Multi-mode
+   targets are out (§1.3).
 3. **Pattern layer is not in the Lab.** No IR round-trip for complex feedforward gains; the pattern
-   API is Python-only in v1. Note also that the Lab executes measurement ops through its **own**
+   API is Python-only in v1. A synthesized plan's `to_ir()` writes the complex gain but `from_ir()`
+   rejects it (`$ref gain must be a number`) — asserted by a test, not left implicit. Note also that
+   the Lab executes measurement ops through its **own**
    path (`cvsim/lab/gaussian_backend.py::_apply_measure`), which resolves no `ParamRef` — so an
    adaptive basis is a circuit-API feature, not a Lab feature. Wiring the Lab is a separate task
    because it touches the frozen `circuit_v0`-era response contract.

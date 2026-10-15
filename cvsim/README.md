@@ -24,7 +24,7 @@ uv pip install numpy scipy
 
 辛矩阵只在 **`cvsim/symplectic.py`**（G/B 共享地基）。Gaussian 有 **`GaussianCircuit`**（含 Homodyne/Heterodyne + feedforward）。B **不** import G 包。
 
-**第二条范式层（2026-10-15）：`cvsim.mbqc`** —— 基于测量的量子计算（MBQC）：用户自定义簇态图（`ClusterGraph` / `chain` / `square`），`prepare` 制备并用 nullifier 自检，`MeasurementPattern` 声明测量顺序（测量基可以是前序结果的 `ParamRef`，即自适应基）与前馈位移，最终编译成一条 `GaussianCircuit` 执行（**不新增执行引擎**）。含 `teleportation` / `gate_teleportation` 两个 gadget。当前仅 **Gaussian（CV Clifford）** 范围，非高斯资源（GKP）留待后续；详见 [`docs/vision-mbqc-simulator.md`](../docs/vision-mbqc-simulator.md)。
+**第二条范式层（2026-10-15）：`cvsim.mbqc`** —— 基于测量的量子计算（MBQC）：用户自定义簇态图（`ClusterGraph` / `chain` / `square`），`prepare` 制备并用 nullifier 自检，`MeasurementPattern` 声明测量顺序（测量基可以是前序结果的 `ParamRef`，即自适应基）与前馈位移，最终编译成一条 `GaussianCircuit` 执行（**不新增执行引擎**）。含 `teleportation` / `gate_teleportation` 两个 gadget，以及 v1.5 的 `synthesize_gate` / `kak_decompose`（Cartan 分解 → 三个簇态单元，综合任意单模高斯酉）。当前仅 **Gaussian（CV Clifford）** 范围，非高斯资源（GKP）留待后续；详见 [`docs/vision-mbqc-simulator.md`](../docs/vision-mbqc-simulator.md)。
 
 **API 稳定性政策**（公开面 / semver / 硬约定）：[`docs/api-stability.md`](../docs/api-stability.md)。公开导出以 `cvsim.gaussian.__all__` 为准，由 `tests/test_public_api.py` 冻结。
 
