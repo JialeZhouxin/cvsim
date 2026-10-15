@@ -28,14 +28,20 @@ class ParamRef:
     Used in circuit builder methods where a gate parameter depends on
     a prior measurement result.
 
+    ``gain`` may be complex: the resolved value is ``outcome * gain``, which is
+    how a **p**-quadrature feedforward is expressed (``gain=1j``).  A complex
+    gain is only meaningful for complex-valued gate parameters; a measurement
+    basis angle must resolve to a real number (see :func:`real_phi`).
+
     Usage::
 
         c.measure_homodyne(1, phi=0, name='m_x')
         c.displace(0, alpha=ParamRef('m_x', gain=0.5))
+        c.displace(0, alpha=ParamRef('m_p', gain=1j))   # p correction
     """
 
     source: str
-    gain: float = 1.0
+    gain: float | complex = 1.0
 
 
 def partition(
