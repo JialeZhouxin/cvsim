@@ -51,6 +51,7 @@ A regression test (`tests/test_public_api.py`) freezes that set. **Removing or r
 | `cvsim.fock` | Sibling rep; not the Phase 2 freeze focus (F2 exit freezes `__all__` in `test_public_api.py`) |
 | `cvsim.bosonic` | **B1 frozen surface** (A11, B1 exit): `__all__` = `BOSONIC_PUBLIC` freeze in `test_public_api.py`; `gkp_logical_overlap` deprecated (teaching, diagonal-peak); B2+ additions go through this table. **B3+ addition (ADR-0007)**: `heterodyne_pdf` (exact 2D Husimi Q surface) added to `__all__`; `heterodyne_sample` output distribution now exact — same-seed stream vs Gaussian package retired (statistical equivalence guaranteed instead); `imag_tol` parameter removed from heterodyne entries (teaching-cut pool deleted). **B9 addition**: `pnr_probs` and `pnr_sample` are public single-mode Bosonic APIs; `cutoff` truncates returned probabilities without renormalization, while sampling renormalizes within cutoff. **B10 addition (joint PNR)**: `pnr_probs`/`pnr_sample` accept a `modes` parameter — `modes=None` gives the joint distribution over all modes, `modes=(j,…)` over a subset (returns a tensor of shape `(cutoff,)*k` / `tuple[int,…]`), mutually exclusive with `mode=`; joint path is the vectorized complex-centre Cauchy kernel (branch-anchored). `pnr_condition` landed via the root state bridge — see the `cvsim.bridge` row. |
 | `cvsim.bridge` | Root-level bridge (ADR-0001/ADR-0012; rep packages cannot import it). **Element golds**: `coherent_element` / `squeezed_element` / `thermal_diag` / `vacuum_probability` / `fock_state_amplitude`. **State bridge (ADR-0012)**: `bosonic_to_fock(state, *, cutoff) -> FockDensity`, `pnr_condition_bosonic(state, mode, n, *, cutoff) -> FockDensity`, `pnr_sample_and_condition_bosonic(state, mode, *, cutoff, rng=None) -> (n, FockDensity)` — one-way bosonic→fock, **no renormalization** (trace = 1 − tail); honest `ValueError` boundaries: nmode ≤ 2, no 2-mode mixed components, no complex-r̄×mixed.
+| `cvsim.mbqc` | **New paradigm layer (v1, 2026-10-15)**: measurement-based CV computation on cluster states. `ClusterGraph` / `chain` / `square`; `prepare` / `nullifiers` / `nullifier_variances` / `append_prep`; `MeasurementPattern` / `Measure` / `Feedforward`; `teleportation` / `gate_teleportation`. It is a **compiler, not an engine** — every pattern lowers to a `GaussianCircuit` (ADR-0002 §1), so execution semantics are the ones below. **Gaussian (CV Clifford) only**: no non-Gaussian resource, hence no universality yet (`docs/vision-mbqc-simulator.md` §1.3). Not exposed in the Lab / `circuit_v1` IR (a complex feedforward gain is not IR-representable). `__all__` = `MBQC_PUBLIC` freeze in `test_public_api.py`. |
 | Demo scripts under `cvsim.demos` / `examples/` | May move or rename without major bump |
 
 ### 2.3 Private (no stability promise)
@@ -114,6 +115,20 @@ Frozen by `tests/test_public_api.py` at the Phase 2 API-stability commit. Catego
 | `partial_trace` | Drops modes **without** measurement conditioning |
 | `circuit_v1` `measure_*` ops (ADR-0003) | **No** — both measure ops remove their mode; later ops address modes by logical index, remapped at run time (compile.py semantics) |
 
+**Adaptive measurement bases (2026-10-15, ADR-0002 §2 made concrete).** Any op
+carrying a `ParamRef` is a *dynamic* op, and that includes measurements: a
+homodyne basis angle may be written as `measure_homodyne(m, phi=ParamRef("earlier"))`.
+The reference is resolved from prior outcomes **before** the per-op dispatch in
+all three executors (`cvsim.gaussian`, `cvsim.fock`, `cvsim.bosonic`; shared
+helper `cvsim.circuit_common.resolve_refs`). Two rules follow:
+
+- a basis angle must resolve to a **real** number — a complex gain raises
+  `ValueError` instead of being truncated (`circuit_common.real_phi`);
+- `ParamRef.gain` is typed `float | complex` so a **p**-quadrature feedforward
+  (`gain=1j`) is expressible. Only the *circuit* API carries that: `circuit_v1`
+  IR serialization still requires a real gain, so IR/Lab round-trips of a
+  complex feedforward are unsupported (see the `cvsim.mbqc` row in §2.2).
+
 ---
 
 ## 6. Related docs
@@ -121,6 +136,7 @@ Frozen by `tests/test_public_api.py` at the Phase 2 API-stability commit. Catego
 | Doc | Role |
 |-----|------|
 | `docs/vision-gaussian-simulator.md` | Source of truth for physics + roadmap |
+| `docs/vision-mbqc-simulator.md` | Second paradigm layer: cluster states + measurement patterns (physics, anchors, boundaries) |
 | `cvsim/README.md` | Capability matrix (engineering) |
 | `cvsim/USER_ACCEPTANCE.md` | User-facing acceptance scenarios |
 | `docs/phase1-exit-demo.md` / `examples/phase1_exit_demo.py` | Phase 1 exit |

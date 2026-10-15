@@ -8,6 +8,11 @@
 **Status:** Phases 0–5 done, Phase 6 interop partially landed, **feature-complete for the CV Gaussian story — project on hold**（用户 2026-08-10 拍板告一段落）  
 **Codebase today:** `cvsim` (numpy, Gauss + Fock + Bosonic teaching MVP; Fock 生产级愿景已锁定 → [`vision-fock-simulator.md`](./vision-fock-simulator.md))
 
+> **Second paradigm layer (2026-10-15):** measurement-based CV computation (cluster states +
+> measurement patterns) is specified in [`vision-mbqc-simulator.md`](./vision-mbqc-simulator.md).
+> It sits **alongside** this gate-model story — it does not replace it, and it compiles down to
+> `GaussianCircuit`, so §2 conventions here remain the single source of truth.
+
 ---
 
 ## 1. Purpose & non-goals
