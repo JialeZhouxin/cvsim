@@ -144,6 +144,26 @@ cat /var/log/cvsim-nightly/nightly-*.json      # 每轮 rc + 耗时 + passed
 less /var/log/cvsim-nightly/nightly-*.log      # 完整 pytest/bench 输出
 ```
 
+**失败会推送手机**（2026-10-23 加）。夜里失败原来是完全静默的：退出码没人接，日志没人看。现在 `nightly.py` 只在失败时往 ntfy.sh 发一条：
+
+| 项 | 值 |
+|---|---|
+| topic | `cvsim-oracle1-d31549f2e0a6`（在 service 的 `Environment=CVSIM_NTFY_TOPIC=` 里） |
+| 触发条件 | 任一轮 `fuzz_rc != 0` 或 `bench_rc != 0`；或预算小到一轮都跑不下（rc=2） |
+| 不触发 | 全部通过 → **不发消息**（每晚都发的警报等于没有警报） |
+| 失败不影响运行 | `notify()` 吞掉所有异常，告警发不出去也照常收尾 |
+
+订阅方式（二选一）：
+
+```bash
+# 命令行盯着
+curl -s https://ntfy.sh/cvsim-oracle1-d31549f2e0a6/json
+
+# 手机装 ntfy app，订阅 topic: cvsim-oracle1-d31549f2e0a6
+```
+
+⚠️ ntfy 公开 topic **没有鉴权**，谁猜到名字谁就能读、也能往里发。所以 topic 名字带随机后缀，当密码看待；真泄露了就改 `Environment=` 里的值（`systemctl daemon-reload` 生效）。敏感内容别往里放 —— 目前只发轮次号和日志路径。
+
 **调参**：`ExecStart` 里 `12600` 是持续秒数（改这个调反空闲强度）；`--hypothesis-profile=nightly` 的 500 是每属性用例数（在 `tests/conftest.py` 注册）。`CPUQuota` 只是自设上限，实际高度由 OCI 积分桶决定。
 
 #### ⚠️ 别在这台机器上跑全量 pytest 套件
@@ -367,14 +387,52 @@ node --test tests/*.test.mjs            # 前端 leaf 测试（需要 node）
 实测基线（2026-10-23，Python 3.12.14，含新增属性测试）：
 
 ```
-pytest     : 1594 passed / 7 failed / 86 skipped   （冷启动约 645 s）
+pytest     : 1666 passed / 0 failed / 86 skipped   （11 分钟）
 前 端 leaf : 207 passed
 ruff       : All checks passed
 ```
 
-**7 个 failed 里 6 个是 golden 跨平台浮点漂移（见下），第 7 个 `test_burn_consumes_cpu` 是 CPU 积分桶耗尽导致的** —— 隔离单跑 10/10 通过，详见上面「CPU 积分桶」一节。
+⚠️ **这台机器上全量套件会从 11 分钟劣化到 40+ 分钟**：峰值 RSS 297 MB 撞 `user.slice` 的 `MemoryHigh=300M`，叠加积分桶耗尽。不是卡死，是慢。详见「别在这台机器上跑全量 pytest 套件」。
 
-⚠️ **这台机器上全量套件会从 645 s 劣化到 40+ 分钟**：峰值 RSS 297 MB 撞 `user.slice` 的 `MemoryHigh=300M`，叠加积分桶耗尽。不是卡死，是慢。详见「别在这台机器上跑全量 pytest 套件」。
+86 skipped 里大部分是可选依赖缺失（`thewalrus`、`node` 等），属正常。
+
+### 部署树的同步（2026-10-23 修）
+
+**这台机器上的代码曾经落后本地 14 个提交**，而且没人知道。症状是 6 个 `test_lab_golden.py` 失败，被误当成"跨平台 BLAS 浮点漂移"记进了文档 —— 实际原因是那版 `test_lab_golden.py` 还在做 `assert body == golden` 精确比较，而本地早已改成 `RTOL = 1e-9` 容差。
+
+**同步后：1666 passed / 0 failed。** 那 6 个"经典失败"从来不是环境问题，是部署陈旧。
+
+同步方法（这台机器**没有 git**，`dnf install git` 会 OOM）：
+
+```powershell
+# 本地：导出 HEAD 的完整树（不要用工作区，会带上未提交改动）
+git archive --format=tar.gz -o _synctree.tgz HEAD
+```
+
+```bash
+# 服务器：先备份，再 rsync，绝不删 venv
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+tar czf ~/cv-photonic-notes.BACKUP-$STAMP.tar.gz \
+  --exclude=.venv --exclude=__pycache__ --exclude=.pytest_cache \
+  --exclude=.ruff_cache --exclude=.hypothesis --exclude='*.egg-info' \
+  -C ~ cv-photonic-notes
+
+rm -rf /tmp/_stage && mkdir -p /tmp/_stage
+tar xzf _synctree.tgz -C /tmp/_stage
+rsync -rc --delete \
+  --exclude='.venv/' --exclude='__pycache__/' --exclude='.pytest_cache/' \
+  --exclude='.ruff_cache/' --exclude='.hypothesis/' --exclude='*.egg-info/' \
+  /tmp/_stage/ ~/cv-photonic-notes/
+
+sudo systemctl restart cvsim-lab.service     # 新代码要重启才生效，冷启动 40 s
+```
+
+要点：
+
+- `--exclude='.venv/'` 是命根子，漏了就得重装依赖（且 `dnf`/编译在这台机器上很容易 OOM）。
+- 先 `rsync -rcn`（dry-run）看一眼再真跑；本例是 56 个变更、0 删除。
+- 重启前 `curl /health`、重启后 `curl /health`，两次都要 `200`。
+- 服务器现在与本地 HEAD 完全一致（抽查 `test_lab_golden.py` / `lab/server.py` / `bosonic/analyse.py` 的 md5 均相同）。
 
 ### 属性测试（cross-representation property tests）
 
@@ -397,7 +455,11 @@ pytest tests/test_property_equivalence.py -q --hypothesis-profile=nightly   # 50
 
 **这套测试上线当天就抓到一个真 bug**：`cvsim/bosonic/analyse.py` 的 Wigner 内积核用固定 `2π` 而不是 `(2π)^m` 归一化 `Tr(ρᵢρⱼ)`，所以所有 m≥2 的 purity 都偏了 `(2π)^-(m-1)`（m=2 的真空算出 0.159，应为 1.0）。原有 purity 测试全是 m=1，那里 bug 不可见 —— P4 的 `nmode_str = integers(1,4)` 正是为此设的。已修，`log_lpre` 处有注释指向本文件。
 
-**6 个 failed 全部在 `tests/test_lab_golden.py`，是跨平台浮点差异，不是代码 bug。**（第 7 个失败是积分桶 flake，见上面。）
+**~~6 个 failed 全部在 `tests/test_lab_golden.py`，是跨平台浮点差异，不是代码 bug。~~**
+
+> **上面这句曾经是错的（2026-10-23 纠正）。** 那 6 个失败的真实原因是**服务器上的代码落后本地 14 个提交**：老版 `test_lab_golden.py` 还在 `assert body == golden`，而本地早已改成容差比较。同步代码后 6 个失败全部消失，一个都没留。教训：**看到"经典已知失败"先查部署版本，别急着归因给平台差异。**
+
+下面这段浮点漂移的量化本身没错（确实是 2.143e-14 的真实漂移），只是它早已被容差比较吸收掉了：
 
 goldens 在 Windows 上生成，服务器是 Linux 的 OpenBLAS，BLAS/LAPACK 后端不同导致末位 ULP 漂移。量化结果：
 
@@ -412,12 +474,13 @@ goldens 在 Windows 上生成，服务器是 Linux 的 OpenBLAS，BLAS/LAPACK �
 （键集/长度/类型/字符串）仍精确，**浮点改容差比较**（`RTOL=1e-9, ATOL=1e-12`，
 比实测 2.1e-14 留四个量级余量）。同文件 `test_mismatch_comparator_calibration`
 是这条容差的红检：喂 2.2e-14 的漂移必须绿、喂 1e-6 的公式回归必须红。
+**这个修复直到 2026-10-23 才真正部署到服务器上** —— 之前所有"已知失败"的记录都是在跑老代码。
 
 **CI 现状（2026-10-14 实测）**：修之前 CI 自 2026-09-07 起**连续 15 次 push 全红**
 （两个独立原因：上述 golden 精确相等 + `gaussian_backend.py:167` 的 mypy `[index]`
 错）。两条都已修，且不再依赖"记得手动跑"——见根目录 `.pre-commit-config.yaml`。
 
-85 个 skip 来自未安装的 extra：`jax not installed`、`could not import 'thewalrus'`。
+86 个 skip 来自未安装的 extra：`jax not installed`、`could not import 'thewalrus'`。
 
 ## 踩过的坑（重建时必读）
 

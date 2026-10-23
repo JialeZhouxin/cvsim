@@ -33,6 +33,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -68,11 +69,27 @@ def run(cmd: list[str], cwd: Path, log) -> tuple[int, float]:
     return proc.returncode, time.monotonic() - t0
 
 
+def notify(topic: str, title: str, body: str) -> None:
+    """Push to an ntfy topic. Best effort: a failed alert must never fail the run."""
+    try:
+        req = urllib.request.Request(
+            f"https://ntfy.sh/{topic}",
+            data=body.encode("utf-8"),
+            headers={"Title": title, "Priority": "default", "Tags": "warning"},
+        )
+        urllib.request.urlopen(req, timeout=15).read()
+    except Exception as exc:  # noqa: BLE001 - alerting is never fatal
+        print(f"[nightly] alert failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("duration", type=float, help="total wall seconds to occupy")
     ap.add_argument("--out", default="/var/log/cvsim-nightly")
     ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
+    # Set via Environment= in the unit. Empty topic = alerts disabled, which is
+    # what tests and manual runs want.
+    ap.add_argument("--ntfy-topic", default=os.environ.get("CVSIM_NTFY_TOPIC", ""))
     args = ap.parse_args(argv[1:])
 
     root = Path(args.root)
@@ -154,6 +171,27 @@ def main(argv: list[str]) -> int:
         "log": log_path.name,
     }
     summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+    # Alert only on failure: a nightly that works every night should be silent,
+    # otherwise the channel becomes noise nobody reads.
+    bad = [r for r in rounds if r["fuzz_rc"] != 0 or r["bench_rc"] != 0]
+    if bad:
+        r = bad[0]
+        failure_reason: str = (
+            f"{len(bad)}/{len(rounds)} round(s) failed. "
+            f"First: round {r['round']} fuzz_rc={r['fuzz_rc']} bench_rc={r['bench_rc']}.\n"
+            f"Log: {log_path}"
+        )
+    elif not rounds:
+        failure_reason = (
+            f"No round fits in {args.duration:.0f}s (need >{MIN_ROUND_S:.0f}s) — "
+            f"nothing was verified.\nLog: {log_path}"
+        )
+    else:
+        failure_reason = ""
+    if failure_reason and args.ntfy_topic:
+        notify(args.ntfy_topic, f"cvsim nightly FAILED ({stamp})", failure_reason)
+
     if not rounds:
         # Not a pass: the budget was too small to fit even one round, so nothing
         # was verified. Fail loudly instead of reporting an empty success.

@@ -38,6 +38,13 @@ MemoryMax=300M
 MemorySwapMax=512M
 OOMScoreAdjust=500
 
+# Push failures to ntfy.sh so a red night is not silent. The topic name is the
+# only secret (ntfy public topics are readable by anyone who guesses the name),
+# hence the random suffix. Unset = alerts off. Subscribe with:
+#   curl -s https://ntfy.sh/cvsim-oracle1-d31549f2e0a6/json
+# or the ntfy app on that topic. See docs/agents/server.md.
+Environment=CVSIM_NTFY_TOPIC=cvsim-oracle1-d31549f2e0a6
+
 # exec via bash: systemd's init_t cannot exec ~/.local/bin/uv or the uv-managed
 # interpreter (user_tmp_t / data_home_t) - the same SELinux constraint as the
 # Lab unit. bash is shell_exec_t and runs the venv python as the service user.
