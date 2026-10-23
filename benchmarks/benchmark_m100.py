@@ -99,12 +99,18 @@ def main() -> int:
         print(f"[bench] FAIL: compiled vs naive mismatch (m={args.m})")
         return 3
 
-    commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"], capture_output=True, text=True
-    )
-    if commit.returncode != 0:
-        print("[bench] warn: git rev-parse failed; commit field empty")
-    commit_sha = commit.stdout.strip()
+    # commit is provenance only, never a gate: a git-less box (the deploy target
+    # has no git — see docs/agents/server.md) must still produce a usable
+    # result, so a missing/failing binary degrades to an empty field.
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True
+        )
+        commit_sha = commit.stdout.strip() if commit.returncode == 0 else ""
+    except OSError:
+        commit_sha = ""
+    if not commit_sha:
+        print("[bench] warn: git rev-parse unavailable; commit field empty")
 
     total = t_compile + t_compiled_run
     passed = total <= args.budget

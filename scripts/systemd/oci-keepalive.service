@@ -6,9 +6,14 @@
 # only) memory < 20%.  Memory is not checked on E2.1.Micro, network here is
 # negligible, so CPU is the one bar to clear.
 #
+# What it runs (2026-10-23): the nightly property-test + benchmark suite instead
+# of a bare spin loop. Oracle measures CPU *utilisation*, not what the CPU is
+# computing, so the same quota buys real output. scripts/nightly.py fills any
+# leftover time with the old idle burn, so the load profile is unchanged.
+#
 # Details and the tuning knob: docs/agents/server.md
 [Unit]
-Description=OCI Always Free anti-idle CPU load
+Description=OCI Always Free anti-idle load (nightly property tests + benchmark)
 Documentation=https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm#compute__idleinstances
 After=network-online.target
 
@@ -20,15 +25,20 @@ Group=opc
 RuntimeMaxSec=4h
 
 # The quota, not the script, sets the level: 50% of one vCPU is ~22% of this
-# 2-vCPU machine, which clears the 20% bar with headroom.  The script then keeps
-# busy ~90% of the time, so it holds roughly that quota.
+# 2-vCPU machine, which clears the 20% bar with headroom.
 CPUQuota=50%
 # Never let the blip reach the Lab service or sshd.
 Nice=19
 CPUWeight=10
-MemoryMax=64M
+# Raised 64M -> 300M when the workload became pytest: one hypothesis nightly
+# pass peaks at ~95 MB RSS (measured, /usr/bin/time -v), well past the old cap,
+# which would have OOM-killed the run mid-way every night. Still below physical
+# RAM, so a runaway dies in its own cgroup instead of the host.
+MemoryMax=300M
+MemorySwapMax=512M
 OOMScoreAdjust=500
 
-# /usr/bin/python3 is bin_t, so systemd's init_t can exec it directly (unlike
-# ~/.local paths - see "SELinux 拦的" in docs/agents/server.md).
-ExecStart=/usr/bin/python3 /usr/local/bin/oci_keepalive.py 12600 0.9
+# exec via bash: systemd's init_t cannot exec ~/.local/bin/uv or the uv-managed
+# interpreter (user_tmp_t / data_home_t) - the same SELinux constraint as the
+# Lab unit. bash is shell_exec_t and runs the venv python as the service user.
+ExecStart=/bin/bash -c 'exec /home/opc/cv-photonic-notes/.venv/bin/python /home/opc/cv-photonic-notes/scripts/nightly.py 12600 --out /var/log/cvsim-nightly'

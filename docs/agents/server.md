@@ -90,20 +90,69 @@ Host oracle1
 
 ### 保活实现
 
-`oci-keepalive.timer` → `oci-keepalive.service`。仓库内源文件：`scripts/systemd/oci-keepalive.{service,timer}` + 负载脚本 `scripts/oci_keepalive.py`，测试 `tests/test_oci_keepalive.py`。
+`oci-keepalive.timer` → `oci-keepalive.service`。仓库内源文件：`scripts/systemd/oci-keepalive.{service,timer}` + 负载脚本 `scripts/nightly.py`（复用 `scripts/oci_keepalive.py` 的 `burn()`），测试 `tests/test_oci_keepalive.py`。
+
+**2026-10-23 起：烧的 CPU 换成了有用功。** Oracle 只看 CPU *利用率*，不看在算什么，所以同一份配额改跑夜间属性测试 + benchmark，反空闲效果完全不变（脚本跑完还会用 `burn()` 把剩余时间填满）。原来那份代码见 `scripts/oci_keepalive.py` 的 `burn()`。
 
 | 项 | 值 |
 |---|---|
 | 触发 | 每天 `00:30 GMT`，跑 3.5 小时（`12600` 秒） |
-| 负载 | `CPUQuota=50%` → 约 0.5 vCPU，即整机 2 vCPU 的 ~25% |
-| 实测配额效果 | 配额 30% 时单位用量 0.298 vCPU，机器侧仅多 0.03 vCPU 基线 |
-| 内存 | `MemoryMax=64M`，实测峰值 **2.8 MB** |
-| 优先级 | `Nice=19` + `CPUWeight=10`，实测负载期间 Lab 健康检查 200、SSH 往返约 1 s |
-| SELinux | 装在 `/usr/local/bin`（`bin_t`），systemd 的 `init_t` 可直接 exec —— 见下文"systemd 起不来" |
+| 负载 | `CPUQuota=50%`（自设上限），但**真正卡住的是 OCI 的 CPU 积分桶** —— 见下 |
+| 实测长期负载 | 连续烧 30 s 的平均只有 **17%** 单核；前 5 s 给 40%，随后衰减到 E2.1.Micro 基线 12.5% |
+| 内存 | `MemoryMax=300M`（2026-10-23 从 64M 上调），实测 pytest 峰值 **~102 MB** |
+| 优先级 | `Nice=19` + `CPUWeight=10`，实测负载期间 Lab 健康检查 200（1.3 s）、SSH 往返 0.03 s |
+| SELinux | `ExecStart` 用 `/bin/bash -c` 包一层（`~/.local` 里的 venv python 是 `user_home_t`，`init_t` 直接 exec 会被拒） |
 
 3.5 h/天 = 一天约 15% 的采样点在高位，高于 95 百分位所需的 5%，留有余量。
 
-**调参**：`ExecStart` 里 `12600` 是持续秒数、`0.9` 是每秒内燃烧比例；`CPUQuota` 决定实际负载高度。保守些就加时长。
+#### ⚠️ CPU 积分桶：所有耗时的基准都要按"积分耗尽"来读
+
+E2.1.Micro 的 CPU 是**积分桶**制的，不是稳定的 1/8 OCPU。实测（2026-10-23，`burn()` 连跑并每 5 s 采样）：
+
+```
+t= 5s  avg 40.0%     ← 桶里还有积分，跑得动
+t=10s  avg 25.7%
+t=15s  avg 21.1%
+t=20s  avg 19.7%
+t=30s  avg 17.3%     ← 稳定在基线 12.5% 之上一点
+空闲 60 s 后：立刻回到 50%
+```
+
+**这意味着：**
+
+- 任何"跑 N 秒"的基准，在**连续跑**时测出的耗时可能是空闲状态下的 3–5 倍。同一份全量 pytest 套件实测 **604 s（冷）→ 2744 s（积分耗尽）**，代码没变。
+- 判断"是不是我把机器搞慢了"，先 `sleep 60` 再单跑一次；不复现就是积分问题，不是代码问题。
+- `test_oci_keepalive.py::test_burn_consumes_cpu` 在积分耗尽时**会红**（实测 `used=0.030s in 0.488s wall`，阈值 `wall/6`）。这是测试环境问题，不是 `burn()` 坏了 —— 隔离单跑 10/10 通过。
+
+**每夜跑什么**（`scripts/nightly.py`）：
+
+```
+循环，直到 3.5 h 用尽：
+  pytest tests/test_property_equivalence.py --hypothesis-profile=nightly
+                                                     # 12 个属性，500 examples 各
+  benchmarks/benchmark_m100.py                       # 性能回归看门狗
+用 burn() 填满剩余时间
+```
+
+一轮约 21 秒（积分充足时），积分耗尽后会拉长到 60–70 s。**按积分桶实测，3.5 h 大约 200–600 轮**（取决于积分状态），即每晚约 10 万–30 万个随机用例。每轮换一个 hypothesis seed，所以不重放。失败不中断（保持 CPU 忙是第一职责），结束时汇总。
+
+**看昨夜结果**：
+
+```bash
+ls -lt /var/log/cvsim-nightly/ | head
+cat /var/log/cvsim-nightly/nightly-*.json      # 每轮 rc + 耗时 + passed
+less /var/log/cvsim-nightly/nightly-*.log      # 完整 pytest/bench 输出
+```
+
+**调参**：`ExecStart` 里 `12600` 是持续秒数（改这个调反空闲强度）；`--hypothesis-profile=nightly` 的 500 是每属性用例数（在 `tests/conftest.py` 注册）。`CPUQuota` 只是自设上限，实际高度由 OCI 积分桶决定。
+
+#### ⚠️ 别在这台机器上跑全量 pytest 套件
+
+全量套件峰值 RSS **297 MB**，会撞上 `user.slice` 的 `MemoryHigh=300M`（`/etc/systemd/system/user.slice.d/memory-cap.conf`），触发内存回收 + swap（实测 VmSwap 152 MB、`memory.events` 里 `high` 计数持续增长），再叠加积分桶耗尽，一次全量要跑 **40+ 分钟**。
+
+- 夜间任务不受影响：只跑 12 个属性测试，峰值 95 MB，`memory.high` 命中 0 次。
+- 需要验证全量套件时，拆开跑或者接受 40 分钟；别以为卡死了。
+- 想根治：调高 `MemoryHigh`，但 498 MB 物理内存没有多少余量可调。
 
 ### 运行状态与验证
 
@@ -127,6 +176,13 @@ sudo rm /etc/systemd/system/oci-keepalive.service /etc/systemd/system/oci-keepal
 sudo rm /usr/local/bin/oci_keepalive.py
 sudo systemctl daemon-reload
 ```
+
+只想退回"空转烧 CPU"（不跑测试），把 `ExecStart` 换成：
+
+```ini
+ExecStart=/usr/bin/python3 /usr/local/bin/oci_keepalive.py 12600 0.9
+```
+（`/usr/local/bin/oci_keepalive.py` 那份老副本还在；或从 `scripts/oci_keepalive.py` 重传。）
 ## 部署了什么
 
 ```
@@ -136,6 +192,7 @@ sudo systemctl daemon-reload
 /usr/local/bin/{uv,uvx}            同上副本（SELinux 需要，见下）
 /home/opc/.local/node/bin/node     Node v22.23.2（前端 leaf 测试要用）
 /home/opc/.local/share/uv/python/  uv 托管的 CPython 3.12.14
+/var/log/cvsim-nightly/            夜间属性测试 + benchmark 的日志与汇总
 ```
 
 | 工具 | 版本 | 说明 |
@@ -143,6 +200,9 @@ sudo systemctl daemon-reload
 | Python | 3.12.14 | uv 托管。系统自带的是 3.9.25，**不满足** `requires-python = ">=3.10,<3.15"` |
 | uv | 0.12.18 | `~/.local/bin` 与 `/usr/local/bin` 各一份 |
 | Node | v22.23.2 | 与 CI 的 `frontend` job 一致（CI 钉 node 22） |
+| hypothesis | 6.170.8 | 夜间属性测试用；纯 Python，+1.1 MB |
+
+**这台机器没有 `git`。** `git archive` 传的源码不带 `.git`，系统里也没装 git 二进制。任何需要 `git rev-parse` 的脚本都必须容忍它缺失（`benchmarks/benchmark_m100.py` 已改成 graceful degradation，commit 字段留空）。装 git 要 `dnf`，而 `dnf` 会把机器打挂 —— 见「踩过的坑 1」。
 
 安装的依赖分组：**base + dev + lab**。跳过了三个重量级 extra：
 
@@ -155,12 +215,12 @@ cd ~/cv-photonic-notes && uv sync --extra jax --extra gbs
 - 跳过 `gbs`（thewalrus）：导致 `tests/test_walrus.py` skip
 - 跳过 `sf`（strawberryfields）：非运行时依赖
 
-## Lab 服务（公网）
+## Lab 服务（SSH 隧道访问）
 
 ```
-公网地址   http://<SERVER_IP>:8000
+访问方式   ssh -N -L 8000:127.0.0.1:8000 oracle1  →  http://127.0.0.1:8000
 systemd    cvsim-lab.service   (enabled，开机自启)
-绑定       0.0.0.0:8000
+绑定       127.0.0.1:8000     ← 只监听回环，公网不可达
 ```
 
 ```bash
@@ -169,14 +229,26 @@ sudo journalctl -u cvsim-lab -f      # 日志
 sudo systemctl restart cvsim-lab     # 重启
 ```
 
-### ⚠️ 这个服务没有任何鉴权
+> 冷启动到能服务约 30–40 秒（498M 内存下 uvicorn 慢）。`systemctl start` 立刻返回
+> `active` 但端口可能还没起，`curl` 打不通时先等一会儿再判断失败。
 
-搜遍 `cvsim/lab/*.py` 确认：**没有 token、没有中间件、没有 CORS 配置、没有 TLS**。公网任何人访问该地址都能直接提交计算。别人能：
+改法（2026-10-23 从公网收敛到隧道）：
 
-- 消耗你 2 核的 CPU（实测最重合法请求 `cutoff=30, view.n=512, lim=50` 约 0.39s CPU）
-- 看到你提交的电路参数与返回结果（明文 HTTP）
+```bash
+# 监听地址 0.0.0.0 → 127.0.0.1
+sudo sed -i 's/--host 0\.0\.0\.0/--host 127.0.0.1/' /etc/systemd/system/cvsim-lab.service
+# firewalld 撤掉公网放行
+sudo firewall-cmd --permanent --remove-port=8000/tcp && sudo firewall-cmd --reload
+sudo systemctl daemon-reload && sudo systemctl restart cvsim-lab
+```
 
-已加的两层护栏（写在 unit 里，可随时撤）：
+### 为什么不再对外：这个服务没有任何鉴权
+
+搜遍 `cvsim/lab/*.py` 确认：**没有 token、没有中间件、没有 CORS 配置、没有 TLS**。谁摸到端口谁就能直接提交计算，也能看到你提交的电路参数与返回结果（明文 HTTP）。
+
+公网开放期间的实测（7 天日志）：61 个不同 IP、约 500 次请求，其中最凶的一个 IP 打了 390 次（`/.env`、`/mongodump.tar.gz`、`/mongo.zip` … 全 404），真正成功 200 只有 46 次、POST 仅 1 次且 405。**纯粹扫描噪音，没被打穿**，但没有理由继续挂着。
+
+留着的两层护栏（写在 unit 里，和监听地址无关，可随时撤）：
 
 ```ini
 # uvicorn：限制并发与空闲连接，避免一个客户端占满 worker 饿死 sshd
@@ -213,17 +285,74 @@ GET /style.css   → 静态 CSS
 
 **不是** `/static/app.js`（那样会 404）。
 
+## 访问 Lab：完整教程（忘记怎么用时读这一节）
+
+目标：把云端 `127.0.0.1:8000` 上的 Lab 搬到你本机的浏览器里。
+
+### 前提
+
+- 本机 `~/.ssh/config` 已配好 `oracle1`（见「连接」一节）
+- 一条命令就能验证：`ssh oracle1 'curl -s -m5 http://127.0.0.1:8000/health'`
+  - 回 `{"status":"ok",...}` → 服务活着
+  - 超时/空 → 服务可能刚重启在冷启动，等 40 秒再试；还是不行看 `sudo systemctl status cvsim-lab`
+
+### 第一步：开隧道
+
+**PowerShell / CMD / Git Bash / Linux / macOS 都一样：**
+
+```bash
+ssh -N -L 8000:127.0.0.1:8000 oracle1
+```
+
+- `-N` = 只转发，不开 shell（这条命令会一直挂着，看起来像卡住，**是正常的**）
+- `-L 8000:127.0.0.1:8000` = 本机 8000 → 服务器 127.0.0.1:8000
+- 想后台跑：Windows 加 `-f` 不行（OpenSSH for Windows 不支持 `-f`），改用
+  `Start-Process ssh -ArgumentList '-N','-L','8000:127.0.0.1:8000','oracle1'`
+  或单开一个终端窗口一直留着
+
+### 第二步：浏览器打开
+
+```
+http://127.0.0.1:8000
+```
+
+看到 `Gaussian Lab · circuit_v1` 就成了。
+
+**注意地址栏必须是 `127.0.0.1`，不是服务器 IP。** 服务器 IP 现在打不开，这是设计如此。
+
+### 第三步：关掉
+
+在跑隧道那个终端按 `Ctrl+C`。浏览器标签页随便留着，下次开隧道刷新就能用。
+
+### 常见问题
+
+| 现象 | 原因 | 解法 |
+|---|---|---|
+| `bind: Address already in use` | 本机 8000 被占（多半是你自己在跑开发实例） | 换端口：`ssh -N -L 8001:127.0.0.1:8000 oracle1`，然后开 `http://127.0.0.1:8001` |
+| 浏览器 502 / 空响应 | 服务器服务还没起完（冷启动 40s），或已挂 | `ssh oracle1 'sudo systemctl status cvsim-lab'` |
+| `Connection refused` | 隧道没起，或 ssh 断了 | 重新执行第一步；ssh 长连接掉线时重连即可 |
+| 页面能开但提交计算卡住 | 服务器内存紧（498M），有人在跑重活 | 看 `sudo journalctl -u cvsim-lab -f`，等或重启 |
+| 想从手机/别人电脑用 | 隧道只对本机有效 | 用 `ssh -L` 的变体：在**那台设备**上装 ssh 客户端并配好 key；或临时按「防火墙」一节重开 8000（**不建议**，无鉴权） |
+
+### 为什么不直接公网开放（历史原因）
+
+2026-10-23 之前是 `0.0.0.0:8000` + firewalld 放行，任何人都能访问。7 天日志里 61 个 IP、约 500 次请求，绝大多数是扫描器找 `/.env` 之类。虽然没被打穿，但服务本身零鉴权零 TLS，没有继续暴露的理由，于是收敛成隧道。
+
+要恢复公网：改 `--host 127.0.0.1` 回 `0.0.0.0` + `firewall-cmd --add-port=8000/tcp`。**恢复前先想清楚谁要访问、怎么鉴权。**
+
 ## 本机开发的地址不同
 
 ```bash
 uv run python -m cvsim.lab     # 只绑 127.0.0.1:8000，仅本机可访问
 ```
 
-`cvsim/lab/__main__.py` 里 `host` 是硬编码的 `"127.0.0.1"`。要对外必须用 systemd 那份配置（绑 `0.0.0.0`），或 SSH 端口转发：
+`cvsim/lab/__main__.py` 里 `host` 是硬编码的 `"127.0.0.1"`。服务器上的 systemd 那份现在也绑 `127.0.0.1`，两边一致 —— 要访问云端那个，走 SSH 端口转发：
 
 ```bash
-ssh -L 8000:127.0.0.1:8000 oracle1
+ssh -N -L 8000:127.0.0.1:8000 oracle1
 ```
+
+（本机同时跑着开发实例时端口会撞，把左边的 `8000` 换成 `8001` 即可。）
 
 ## 测试
 
@@ -235,15 +364,40 @@ uv run ruff check cvsim tests examples scripts
 node --test tests/*.test.mjs            # 前端 leaf 测试（需要 node）
 ```
 
-实测基线（2026-09-23，Python 3.12.14）：
+实测基线（2026-10-23，Python 3.12.14，含新增属性测试）：
 
 ```
-pytest     : 1574 passed / 6 failed / 85 skipped
+pytest     : 1594 passed / 7 failed / 86 skipped   （冷启动约 645 s）
 前 端 leaf : 207 passed
 ruff       : All checks passed
 ```
 
-**6 个 failed 全部在 `tests/test_lab_golden.py`，是跨平台浮点差异，不是代码 bug。**
+**7 个 failed 里 6 个是 golden 跨平台浮点漂移（见下），第 7 个 `test_burn_consumes_cpu` 是 CPU 积分桶耗尽导致的** —— 隔离单跑 10/10 通过，详见上面「CPU 积分桶」一节。
+
+⚠️ **这台机器上全量套件会从 645 s 劣化到 40+ 分钟**：峰值 RSS 297 MB 撞 `user.slice` 的 `MemoryHigh=300M`，叠加积分桶耗尽。不是卡死，是慢。详见「别在这台机器上跑全量 pytest 套件」。
+
+### 属性测试（cross-representation property tests）
+
+`tests/test_property_equivalence.py` —— hypothesis 驱动的随机用例，断言语义不变量而不是枚举输入。12 个属性：
+
+| 编号 | 不变量 |
+|---|---|
+| P1 | 任意高斯幺正门序列后态仍 physical 且 pure |
+| P2 | 每个门的逆就是取负参数（squeeze/phase/displace/beamsplitter） |
+| P3 | Bosonic K=1 与 Gaussian 的 V、r̄ 逐位一致 |
+| P4 | 纯态 purity=1；热态 purity=1/(2n̄+1)；**任意 nmode** |
+| P5 | Fock 与 Gaussian 的 〈n〉 在低截断泄漏区一致 |
+
+两个 profile（在 `tests/conftest.py` 注册，因为 `--hypothesis-profile` 在模块导入前就被读取）：
+
+```bash
+pytest tests/test_property_equivalence.py -q                      # ci: 25 examples, 1.3 s
+pytest tests/test_property_equivalence.py -q --hypothesis-profile=nightly   # 500 examples, 15 s
+```
+
+**这套测试上线当天就抓到一个真 bug**：`cvsim/bosonic/analyse.py` 的 Wigner 内积核用固定 `2π` 而不是 `(2π)^m` 归一化 `Tr(ρᵢρⱼ)`，所以所有 m≥2 的 purity 都偏了 `(2π)^-(m-1)`（m=2 的真空算出 0.159，应为 1.0）。原有 purity 测试全是 m=1，那里 bug 不可见 —— P4 的 `nmode_str = integers(1,4)` 正是为此设的。已修，`log_lpre` 处有注释指向本文件。
+
+**6 个 failed 全部在 `tests/test_lab_golden.py`，是跨平台浮点差异，不是代码 bug。**（第 7 个失败是积分桶 flake，见上面。）
 
 goldens 在 Windows 上生成，服务器是 Linux 的 OpenBLAS，BLAS/LAPACK 后端不同导致末位 ULP 漂移。量化结果：
 
@@ -348,17 +502,20 @@ Windows 上的 venv 在 Linux 用不了，必须重建。
 ## 防火墙
 
 ```
-firewalld public 区：ports: 8000/tcp   （永久规则）
+firewalld public 区：ports: (空)   ← 8000 已于 2026-10-23 撤掉
 SSH 22：通过 services: ssh 放行
 ```
 
-OCI 侧 Security List 也已放行 8000（无需改云控制台）。
+现在只剩 `dhcpv6-client` 和 `ssh` 两个服务放行，**没有任何自定义开放端口**。
+
+OCI 侧 Security List 里那条 8000 ingress 还在（无需改云控制台，也没危险 —— 服务已绑回环，包到了也没有监听者）。
 
 ```bash
 # 查看
 sudo firewall-cmd --list-all --zone=public
-# 关掉 8000
-sudo firewall-cmd --permanent --zone=public --remove-port=8000/tcp && sudo firewall-cmd --reload
+
+# 临时重开 8000（不推荐，见下）
+sudo firewall-cmd --permanent --zone=public --add-port=8000/tcp && sudo firewall-cmd --reload
 ```
 
 ## 回滚全部改动

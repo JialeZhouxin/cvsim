@@ -23,6 +23,32 @@ import numpy as np
 import pytest
 
 # ---------------------------------------------------------------------------
+# Hypothesis profiles (property tests, tests/test_property_equivalence.py)
+# ---------------------------------------------------------------------------
+# Registered here rather than in the test module: `--hypothesis-profile=nightly`
+# is read by hypothesis's pytest plugin at configure time, which runs before
+# test modules are imported. Declaring profiles in the module makes the flag
+# fail with "Profile 'nightly' is not registered".
+#
+#   pytest                                         → ci     (25 examples, fast)
+#   pytest --hypothesis-profile=nightly            → 500 examples (scripts/nightly.py)
+
+try:
+    from hypothesis import HealthCheck, settings
+
+    settings.register_profile(
+        "ci", max_examples=25, deadline=None,
+        suppress_health_check=[HealthCheck.too_slow],
+    )
+    settings.register_profile(
+        "nightly", max_examples=500, deadline=None,
+        suppress_health_check=[HealthCheck.too_slow],
+    )
+    settings.load_profile("ci")
+except ImportError:  # hypothesis is optional (dev extra); property tests skip
+    pass
+
+# ---------------------------------------------------------------------------
 # Numerical tolerances — single source of truth
 # ---------------------------------------------------------------------------
 

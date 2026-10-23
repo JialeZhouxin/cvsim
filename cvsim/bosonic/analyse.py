@@ -87,10 +87,14 @@ def _K_pair(ci: Component, cj: Component) -> complex:
     Vj = np.asarray(cj.V, dtype=float)
     m = Vi.shape[0] // 2
     # prefactors: each G has pref = 1/(π^m √det(2V)); combined with the
-    # kernel 2π·½, log_lpre = log(2π) + log pᵢ + log pⱼ + log(½).
+    # kernel (2π)^m·½, log_lpre = m·log(2π) + log pᵢ + log pⱼ + log(½).
+    # The (2π) is raised to m — one factor per mode. It was hard-coded as a
+    # single 2π, which is only right at m=1: every m≥2 purity came out scaled
+    # by (2π)^-(m-1) (vacuum m=2 → 0.159 instead of 1.0). Caught by
+    # tests/test_property_equivalence.py.
     _, logdet_2Vi = np.linalg.slogdet(2.0 * Vi)
     _, logdet_2Vj = np.linalg.slogdet(2.0 * Vj)
-    log_lpre = np.log(2.0 * np.pi) - m * np.log(np.pi) - 0.5 * logdet_2Vi \
+    log_lpre = m * np.log(2.0 * np.pi) - m * np.log(np.pi) - 0.5 * logdet_2Vi \
         - m * np.log(np.pi) - 0.5 * logdet_2Vj + np.log(0.5)
     # M1 = ∫ G_i G_j, M2 = ∫ G_i conj(G_j): log-domain values.
     log_a1, phase1 = _M_complex_log(c_i, Vi, c_j, Vj)
