@@ -21,7 +21,7 @@ export const OPS = {
   squeeze: {
     label: "压缩",
     kind: "single",
-    tip: "压缩：挤压正交涨落（r<0 压缩 x，r>0 压缩 p）；phi 是压缩角度 —— fock 与 gaussian 的 phi 约定差 2 倍（见 docs/lab-interaction.md）",
+    tip: "压缩：挤压正交涨落。Gaussian 在相位 0 时正 r 压缩 x（V_xx=½e⁻²ʳ）、负 r 压缩 p；其他表示的正负方向按各自约定，不能无依据地照搬。phi 是压缩角度 —— fock 与 gaussian 的 phi 约定差 2 倍（见 docs/lab-interaction.md）",
     params: {
       r: { min: -3, max: 3, step: 0.01, def: 0.4, sweep: [0, 2] },
       // 不标 optional：gaussian/bosonic 的 phi 仍必填（契约不变）。fock 侧的
@@ -72,7 +72,10 @@ export const OPS = {
     kind: "two",
     tip: "分束器：θ 角分束耦合两模，产生干涉与纠缠",
     params: {
-      theta: { min: 0, max: TAU, step: 0.01, def: Math.PI / 4, sweep: [0, Math.PI] },
+      // P0/V01a: θ 的符号是物理量（U=[[c, e^{iφ}s],[-e^{-iφ}s, c]]）。旧区间
+      // [0, 2π] 把手输的 −π/4 夹成 0，等于把分束器变成恒等、并静默交换端口。
+      // 滑块范围扩到 [−2π, 2π]；def 与 sweep（/scan 自适应默认区间）保持不变。
+      theta: { min: -TAU, max: TAU, step: 0.01, def: Math.PI / 4, sweep: [0, Math.PI] },
       phi: { min: 0, max: TAU, step: 0.01, def: 0 },
     },
   },
@@ -140,7 +143,17 @@ export const OPS = {
     label: "相位噪声",
     kind: "single",
     channel: true,
-    tip: "相位噪声：σ 强度的高斯相位噪声通道（转密度态）",
+    // P0/V01a：Gaussian/Bosonic 的数值是 T=e^{−σ²} 的真空损耗
+    // （X=e^{−σ²/2}I、Y=(1−e^{−σ²})I/2），不是随机相位旋转平均 —— 热态方差
+    // 1.5 会被压到 1.2788。工程相位漂移在 P0 未放行，仅保留旧电路的兼容数值
+    // （见 cvsim/gaussian/channels.py、cvsim/bosonic/channels.py）。
+    // Fock（cvsim/fock/channels.py）实现的是真正的随机相位扩散，按后端区分提示。
+    tip: "相位噪声（兼容模型）：等价于透过率 T=e^(−σ²) 的真空损耗，不是随机相位旋转平均；只用于旧电路复现，工程相位扩散能力未在 P0 放行",
+    tips: {
+      gaussian: "相位噪声（Gaussian，兼容模型）：等价于透过率 T=e^(−σ²) 的真空损耗（X=e^(−σ²/2)I、Y=(1−e^(−σ²))I/2），不是随机相位旋转平均；只用于旧电路复现，工程相位扩散未在 P0 放行",
+      bosonic: "相位噪声（Bosonic，兼容模型）：等价于透过率 T=e^(−σ²) 的真空损耗（X=e^(−σ²/2)I、Y=(1−e^(−σ²))I/2），不是随机相位旋转平均；只用于旧电路复现，工程相位扩散未在 P0 放行",
+      fock: "相位噪声（Fock）：真实随机相位扩散，ρ′ₙₘ=ρₙₘ·e^(−σ²(n−m)²/2)，对角不变；输出为密度算符",
+    },
     params: { sigma: { min: 0, max: 5, step: 0.01, def: 0 } },
   },
   measure_pnr: {
@@ -178,6 +191,17 @@ export const OPS = {
     params: { name: { string: true, def: "", optional: true } },
   },
 };
+
+/** 按后端选 op 提示（hover）：op.tips[backend] 优先，否则回退 op.tip。
+    P0：phase_noise 在 Gaussian/Bosonic 是兼容真空损耗、在 Fock 是真相位扩散。 */
+export function tipFor(op, backend) {
+  const meta = OPS[op];
+  if (!meta) return "";
+  const tip = meta.tips && Object.hasOwn(meta.tips, backend)
+    ? meta.tips[backend]
+    : meta.tip;
+  return tip || "";
+}
 
 /** UX: palette grouping category — gate / channel / measure.
     null = hidden from the palette (palette:false or unknown). */
@@ -347,7 +371,10 @@ export function visibleParams(op, backend) {
 }
 
 /** 参数值夹紧到声明区间（单点）：updateParam 与参数卡片控件共用，
-    否则手输越界值时控件显示与 state 不一致。 */
+    否则手输越界值时控件显示与 state 不一致。
+
+    P0/V01a：只接受标量。区间是**物理范围**，不是滑块刻度 —— 手输 −π/4 必须
+    原值返回，绝不能被 step 0.01 重写（见 updateParam 的只读保护）。 */
 export function clampParam(op, key, value) {
   const d = OPS[op]?.params?.[key];
   const v = Number(value);
@@ -355,9 +382,31 @@ export function clampParam(op, key, value) {
   return Math.min(Math.max(v, d.min), d.max);
 }
 
+/** P0/V01a：合法的前馈引用对象 `{$ref: "名称", gain?: 数值}`。 */
+export function isRefObject(v) {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  if (typeof v.$ref !== "string" || v.$ref.length === 0) return false;
+  if (!Object.keys(v).every((k) => k === "$ref" || k === "gain")) return false;
+  return v.gain === undefined || (typeof v.gain === "number" && Number.isFinite(v.gain));
+}
+
+/** P0/V01a：`[re, im]` 复数数组（v1 对 complex 参数的编码）。 */
+export function isComplexArray(v) {
+  return Array.isArray(v) && v.length === 2
+    && typeof v[0] === "number" && Number.isFinite(v[0])
+    && typeof v[1] === "number" && Number.isFinite(v[1]);
+}
+
+/** 该参数当前是否为编辑器只读值（复数数组或 $ref 对象）。
+    P0 没有复数/引用编辑器（交给 P3A/V01b），所以标量控件不得把它改写成标量。 */
+export function isReadOnlyParamValue(v) {
+  return isComplexArray(v) || isRefObject(v);
+}
+
 export function updateParam(node, key, value) {
   const d = OPS[node.op]?.params?.[key];
   if (d?.string) return node; // F7: result names are id-managed, never slider-edited
+  if (isReadOnlyParamValue(node.params?.[key])) return node; // P0: read-only value
   const v = clampParam(node.op, key, value);
   if (v === null) return node; // OCR: unknown key / NaN rejected
   return { ...node, params: { ...node.params, [key]: v } };

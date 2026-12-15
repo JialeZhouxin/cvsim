@@ -6,7 +6,7 @@ import {
   OPS, OP_NAMES, TAU, paramsFromOp, opGroup,
   addNode, removeNode, placeSingle, completePlacing, moveNodeX,
   sortNodes, removeMode, updateParam, updateMode, toV1Json,
-  cellOccupied, stateNmode, clampParam, visibleParams,
+  cellOccupied, stateNmode, clampParam, visibleParams, tipFor,
 } from "../cvsim/lab/static/ops.js";
 // ticket 4: palette/backends derived from schema (ops.js mirrors deleted).
 import { deriveOps } from "../cvsim/lab/static/ops_schema.js";
@@ -546,12 +546,12 @@ test("存量 fock 档案（squeeze 无 phi）仍能载入 —— 缺省许可限
   const sq = state.nodes.find((n) => n.op === "squeeze");
   assert.equal(sq.params.r, 0.4);
   assert.equal(sq.params.phi, 0); // 缺省 0 —— 不是报错
-  // 非数值（缺省许可只免“缺省”，不免“胡写”）：fock 也按 NaN → 默认 0 收敛
+  // 非数值（缺省许可只免“缺省”，不免“胡写”）：fock 也拒绝，不再静默回落 0
   const bad = stateFromJson({
     ...payload, ops: [{ id: "s", op: "squeeze", params: { r: 0.4, phi: "x" }, modes: [0] }],
   });
-  assert.equal(bad.error, undefined);
-  assert.equal(bad.state.nodes[0].params.phi, 0);
+  assert.ok(bad.error);
+  assert.ok(bad.error.includes("phi"), `报错应指向 phi，得到 ${bad.error}`);
 });
 
 /* 超范围护栏：缺省许可**不得**外溢到 gaussian/bosonic —— AC6「gaussian 行为不变」。
@@ -795,18 +795,256 @@ test("v1: auto id never collides with explicit id", () => {
   assert.deepEqual(state.nodes.filter((n) => n.op !== "vacuum").map((n) => n.id), ["n0_1", "n0", "n2"]);
 });
 
-test("v1: displace array alpha round-trips (UI takes real part)", () => {
-  const payload = {
+/* v1: displace array alpha — superseded by the P0/V01a tests below, which
+   require the *shape* to survive (`[re, im]` no longer collapses to its real
+   part; see "displace [re, im] alpha survives two save/reload cycles"). */
+
+/* ── P0/V01a T4: protect physics parameters through edit + reload ─────────
+   Architecture §2.4 "分束角及复位移": the control clamped −π/4 to 0 and the
+   editor read the complex displacement [0, 1] back as 0, then saved the scalar.
+   Both are silent physics changes, so the P0 fix is losslessness, not a full
+   complex widget (P3A/V01b owns the editor). */
+
+//: The Gaussian beamsplitter's 2x2 unitary (cvsim/symplectic.py, S_beamsplitter):
+//: U = [[c, e^{iφ}s], [−e^{−iφ}s, c]] with c = cos θ, s = sin θ. Recomputed here
+//: (not imported) so the assertion is on the documented physics, and a port-swap
+//: caused by clamping the angle has to show up.
+function bsUnitary(theta, phi = 0) {
+  const c = Math.cos(theta), s = Math.sin(theta);
+  return [
+    [{ re: c, im: 0 }, { re: Math.cos(phi) * s, im: Math.sin(phi) * s }],
+    [{ re: -Math.cos(phi) * s, im: Math.sin(phi) * s },
+      { re: c, im: 0 }],
+  ];
+}
+
+/** Amplitude out of (out0, out1) for a single upper-port input a=1, b=0. */
+function bsSinglePortOutput(theta) {
+  const U = bsUnitary(theta);
+  return [U[0][0].re, U[1][0].re];
+}
+
+test("P0: beamsplitter keeps negative theta through edit and reload", () => {
+  const NEG = -Math.PI / 4;
+  // 1) clamp — no longer squashed to 0, and never snapped to the slider step
+  assert.equal(clampParam("beamsplitter", "theta", NEG), NEG);
+  assert.equal(clampParam("beamsplitter", "theta", -0.7137), -0.7137);
+  // zero / positive stay, out-of-range clamps to the declared interval
+  assert.equal(clampParam("beamsplitter", "theta", 0), 0);
+  assert.equal(clampParam("beamsplitter", "theta", Math.PI / 4), Math.PI / 4);
+  assert.equal(clampParam("beamsplitter", "theta", 10), TAU);
+  assert.equal(clampParam("beamsplitter", "theta", -10), -TAU);
+  assert.equal(clampParam("beamsplitter", "theta", "x"), null); // still rejects NaN
+  // the old ranges must not move with it
+  assert.equal(clampParam("loss", "T", 1.5), 1);
+  assert.equal(clampParam("loss", "T", 0), 0.01); // UI teaching range, unchanged
+  assert.equal(OPS.beamsplitter.params.theta.def, Math.PI / 4);
+  assert.deepEqual(OPS.beamsplitter.params.theta.sweep, [0, Math.PI]);
+
+  // 2) update the node
+  const base = {
     schema: "circuit_v1", nmode: 2, seed: 0,
     view: { wigner_mode: 0, lim: 5.0, n: 64 },
-    ops: [{ id: "d", op: "displace", modes: [0], params: { alpha: [0.3, -0.4] } }],
+    ops: [{ id: "bs", op: "beamsplitter", modes: [0, 1], params: { theta: NEG, phi: 0 } }],
   };
-  const { state, error } = stateFromJson(payload);
-  assert.equal(error, undefined);
-  assert.equal(state.nodes.find((n) => n.op === "displace").params.alpha, 0.3);
-  // save again: back to v1 with a real scalar (UI real-part semantics)
-  const again = toV1Json(state);
-  assert.equal(again.ops.find((o) => o.op === "displace").params.alpha, 0.3);
+  const loaded = stateFromJson(base);
+  assert.equal(loaded.error, undefined);
+  const nodes = updateParam(loaded.state.nodes[0], "theta", NEG);
+  assert.equal(nodes.params.theta, NEG);
+
+  // 3) save + 4) reload — the angle survives both directions
+  const saved = toV1Json({ ...loaded.state, nodes: [nodes] });
+  assert.equal(saved.ops[0].params.theta, NEG);
+  const reloaded = stateFromJson(saved);
+  assert.equal(reloaded.error, undefined);
+  assert.equal(reloaded.state.nodes[0].params.theta, NEG);
+  assert.equal(toV1Json(reloaded.state).ops[0].params.theta, NEG);
+
+  // 5) the sign is physical: θ = −π/4 is the "upper minus / upper plus"
+  // convention, θ = +π/4 swaps the other way. Clamping to 0 would put all the
+  // light in port 0 and silently destroy the interferometer.
+  const [neg0, neg1] = bsSinglePortOutput(-Math.PI / 4);
+  const [pos0, pos1] = bsSinglePortOutput(Math.PI / 4);
+  assert.ok(Math.abs(neg0 - 1 / Math.SQRT2) < 1e-15);
+  assert.ok(Math.abs(neg1 - 1 / Math.SQRT2) < 1e-15); // (a−b)/√2, (a+b)/√2
+  assert.ok(Math.abs(pos0 - 1 / Math.SQRT2) < 1e-15);
+  assert.ok(Math.abs(pos1 + 1 / Math.SQRT2) < 1e-15); // sign flipped
+  const [zero0, zero1] = bsSinglePortOutput(0);
+  assert.ok(Math.abs(zero0 - 1) < 1e-15);
+  assert.ok(Math.abs(zero1) < 1e-15); // the clamped angle is a no-op beamsplitter
+});
+
+test("P0: displace [re, im] alpha survives two save/reload cycles", () => {
+  const cases = [
+    [0, 1],
+    [0.3, -0.4],
+    [0.3, 0],
+    0.3,
+  ];
+  for (const alpha of cases) {
+    const payload = {
+      schema: "circuit_v1", nmode: 2, seed: 0,
+      view: { wigner_mode: 0, lim: 5.0, n: 64 },
+      ops: [{ id: "d", op: "displace", modes: [0], params: { alpha } }],
+    };
+    const first = stateFromJson(payload);
+    assert.equal(first.error, undefined, JSON.stringify(alpha));
+    // shape preserved exactly — an array must not collapse to a scalar
+    assert.deepEqual(first.state.nodes[0].params.alpha, alpha);
+    const savedOnce = toV1Json(first.state);
+    assert.deepEqual(savedOnce.ops[0].params.alpha, alpha);
+    const second = stateFromJson(savedOnce);
+    assert.equal(second.error, undefined, JSON.stringify(alpha));
+    assert.deepEqual(second.state.nodes[0].params.alpha, alpha);
+    const savedTwice = toV1Json(second.state);
+    assert.deepEqual(savedTwice.ops[0].params.alpha, alpha);
+    // an array is never mistaken for a $ref object, nor rewritten as one
+    assert.equal(typeof savedTwice.ops[0].params.alpha, typeof alpha);
+  }
+});
+
+test("P0: invalid complex alpha lengths are rejected, not truncated", () => {
+  for (const alpha of [[0], [0, 1, 2], [0, "x"], [0, Number.NaN]]) {
+    const payload = {
+      schema: "circuit_v1", nmode: 1,
+      view: { wigner_mode: 0, lim: 5.0, n: 64 },
+      ops: [{ id: "d", op: "displace", modes: [0], params: { alpha } }],
+    };
+    const r = stateFromJson(payload);
+    assert.ok(r.error, `alpha ${JSON.stringify(alpha)} must be rejected`);
+  }
+});
+
+test("P0: adaptive phi $ref survives two JSON round trips", () => {
+  // the exact T3 reproduction request (non-zero displacement + adaptive angle)
+  const payload = {
+    schema: "circuit_v1", nmode: 2, seed: 0,
+    view: { wigner_mode: 0, lim: 4.0, n: 32 },
+    ops: [
+      { op: "displace", modes: [1], params: { alpha: [0, 1] } },
+      { op: "measure_homodyne", modes: [0], params: { phi: 0, name: "first" } },
+      {
+        op: "measure_homodyne", modes: [1],
+        params: { phi: { $ref: "first", gain: 2 }, name: "second" },
+      },
+    ],
+  };
+  let doc = payload;
+  for (let i = 0; i < 2; i++) {
+    const r = stateFromJson(doc);
+    assert.equal(r.error, undefined);
+    const node = r.state.nodes.find((n) => n.id && n.op === "homodyne"
+      && n.params.name === "second")
+      || r.state.nodes.filter((n) => n.op === "homodyne")[1];
+    assert.deepEqual(node.params.phi, { $ref: "first", gain: 2 }, `cycle ${i}`);
+    assert.equal(node.params.name, "second", `cycle ${i}`);
+    doc = toV1Json(r.state);
+    const second = doc.ops.filter((o) => o.op === "measure_homodyne")[1];
+    assert.deepEqual(second.params.phi, { $ref: "first", gain: 2 }, `cycle ${i}`);
+    assert.equal(second.params.name, "second", `cycle ${i}`);
+  }
+  // The complex displacement survived the same two cycles.
+  assert.deepEqual(doc.ops[0].params.alpha, [0, 1]);
+});
+
+test("P0: an explicit phi reference on a later measurement is preserved verbatim", () => {
+  // `name` and node id differ — the reference resolves by measurement name.
+  const payload = {
+    schema: "circuit_v1", nmode: 2, seed: 1,
+    view: { wigner_mode: 0, lim: 4.0, n: 16 },
+    ops: [
+      { id: "nodeA", op: "measure_homodyne", modes: [0], params: { name: "sig" } },
+      {
+        id: "nodeB", op: "measure_homodyne", modes: [1],
+        params: { phi: { $ref: "sig", gain: 0.5 }, name: "out" },
+      },
+    ],
+  };
+  const r = stateFromJson(payload);
+  assert.equal(r.error, undefined);
+  const out = toV1Json(r.state).ops[1];
+  assert.deepEqual(out.params.phi, { $ref: "sig", gain: 0.5 });
+  assert.equal(out.params.name, "out");
+});
+
+test("P0: a malformed $ref freezes the graph instead of defaulting to 0", () => {
+  for (const phi of [{ $ref: "" }, { $ref: 5 }, { $ref: "first", gain: "x" },
+    { $ref: "first", extra: 1 }]) {
+    const payload = {
+      schema: "circuit_v1", nmode: 2,
+      view: { wigner_mode: 0, lim: 4.0, n: 16 },
+      ops: [{ id: "h", op: "measure_homodyne", modes: [0], params: { phi, name: "h" } }],
+    };
+    const r = stateFromJson(payload);
+    assert.ok(r.error, `phi ${JSON.stringify(phi)} must be rejected`);
+    assert.ok(/phi/.test(r.error), `error must name the field: ${r.error}`);
+  }
+});
+
+test("P0: optional numeric params reject arrays/strings/booleans/non-finite", () => {
+  const base = {
+    schema: "circuit_v1", nmode: 2,
+    view: { wigner_mode: 0, lim: 4.0, n: 16 },
+  };
+  const homodyne = (phi) => stateFromJson({
+    ...base,
+    ops: [{ id: "h", op: "measure_homodyne", modes: [0], params: { name: "h", phi } }],
+  });
+  for (const phi of [[0, 1], "x", true, false, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const r = homodyne(phi);
+    assert.ok(r.error, `phi ${String(phi)} 必须被拒`);
+    assert.ok(r.error.includes("phi"), `报错应指向 phi，得到 ${r.error}`);
+  }
+  // 缺省 / null 仍回落默认 0
+  for (const params of [{ name: "h" }, { name: "h", phi: null }]) {
+    const r = stateFromJson({
+      ...base,
+      ops: [{ id: "h", op: "measure_homodyne", modes: [0], params }],
+    });
+    assert.equal(r.error, undefined);
+    assert.equal(r.state.nodes[0].params.phi, 0);
+  }
+  // 合法 $ref 仍原样保留
+  const ref = { $ref: "sig", gain: 2 };
+  const okRef = homodyne(ref);
+  assert.equal(okRef.error, undefined);
+  assert.deepEqual(okRef.state.nodes[0].params.phi, ref);
+  // 其他可选数值参数（advanced loss.nbar）同样不能静默回落
+  const nbarBad = stateFromJson({
+    ...base,
+    ops: [{ id: "l", op: "loss", modes: [0], params: { T: 0.8, nbar: "x" } }],
+  });
+  assert.ok(nbarBad.error);
+  assert.ok(nbarBad.error.includes("nbar"), `报错应指向 nbar，得到 ${nbarBad.error}`);
+  for (const params of [{ T: 0.8 }, { T: 0.8, nbar: null }]) {
+    const r = stateFromJson({
+      ...base,
+      ops: [{ id: "l", op: "loss", modes: [0], params }],
+    });
+    assert.equal(r.error, undefined);
+    assert.equal(r.state.nodes[0].params.nbar, 0);
+  }
+  const nbarRef = stateFromJson({
+    ...base,
+    ops: [{ id: "l", op: "loss", modes: [0], params: { T: 0.8, nbar: { $ref: "sig", gain: 1 } } }],
+  });
+  assert.equal(nbarRef.error, undefined);
+  assert.deepEqual(nbarRef.state.nodes[0].params.nbar, { $ref: "sig", gain: 1 });
+});
+
+test("P0: updateParam never overwrites a read-only complex/ref value", () => {
+  const node = {
+    id: "d", op: "displace", mode: 0,
+    params: { alpha: [0.3, -0.4] }, ui: { x: 0 },
+  };
+  const after = updateParam(node, "alpha", 1.0);
+  assert.deepEqual(after.params.alpha, [0.3, -0.4], "the slider must not clobber it");
+  const refNode = {
+    id: "h", op: "homodyne", mode: 0,
+    params: { phi: { $ref: "first", gain: 2 }, name: "h" }, ui: { x: 0 },
+  };
+  const refAfter = updateParam(refNode, "phi", 0.7);
+  assert.deepEqual(refAfter.params.phi, { $ref: "first", gain: 2 });
 });
 
 /* ── F7: backend / initial / cutoff JSON sync ───────────── */
@@ -1471,4 +1709,49 @@ test("09-21: 每个 OPS op 的 arity 都有处理器（applyArity 不变式）",
   // 未知 arity 确实被拒（直接构造一个假 schema 条目验证）
   const bad = stateFromJson({ ...v1doc([{ op: "squeeze", modes: [0], params: { r: 0.4, phi: 0 } }], 1) });
   assert.equal(bad.error, undefined); // 对照：正常 op 仍可载
+});
+
+/* ── P0: phase_noise 提示按后端区分 ───────────────────────────────────────
+   Gaussian/Bosonic 的 phase_noise 是 T=e^{−σ²} 兼容真空损耗；Fock 的
+   phase_noise（cvsim/fock/channels.py）才是真实的随机相位扩散。托盘提示
+   必须按当前 backend 选文案，不能三者共用一段。 */
+test("P0: phase_noise 按 backend 选提示，schema 派生/发布后仍保留", () => {
+  const g = tipFor("phase_noise", "gaussian");
+  const b = tipFor("phase_noise", "bosonic");
+  const f = tipFor("phase_noise", "fock");
+  // gaussian/bosonic：兼容真空损耗，明确不是随机相位旋转平均
+  for (const tip of [g, b]) {
+    assert.ok(tip.includes("T=e^(−σ²)"), tip);
+    assert.ok(tip.includes("X=e^(−σ²/2)I"), tip);
+    assert.ok(tip.includes("Y=(1−e^(−σ²))I/2"), tip);
+    assert.ok(tip.includes("不是随机相位旋转平均"), tip);
+    assert.ok(tip.includes("工程相位扩散未在 P0 放行"), tip);
+  }
+  // fock：真实随机相位扩散，ρ′ₙₘ 公式与对角不变
+  assert.ok(f.includes("真实随机相位扩散"), f);
+  assert.ok(f.includes("ρ′ₙₘ=ρₙₘ·e^(−σ²(n−m)²/2)"), f);
+  assert.ok(f.includes("对角不变"), f);
+  assert.notEqual(f, g);
+  assert.notEqual(f, b);
+  // 其他 op / 未知 backend 回退 OPS[op].tip
+  assert.equal(tipFor("phase", "fock"), OPS.phase.tip);
+  assert.equal(tipFor("phase_noise", "unknown"), OPS.phase_noise.tip);
+  assert.equal(tipFor("nope", "fock"), "");
+  // schema 合并（deriveOps）保留 tips；发布后 palette 仍按 backend 取到提示
+  const derived = deriveOps(MOCK_SCHEMA);
+  assert.deepEqual(derived.phase_noise.tips, OPS.phase_noise.tips);
+  publishSchema(MOCK_SCHEMA, { ops: derived, uiToOp: {}, uiToParam: {}, fockUiToParam: {} });
+  for (const backend of ["gaussian", "fock", "bosonic"]) {
+    assert.ok(opsForBackend(backend).includes("phase_noise"), backend);
+  }
+  assert.equal(tipFor("phase_noise", "fock"), f);
+  assert.equal(tipFor("phase_noise", "gaussian"), g);
+  assert.equal(tipFor("phase_noise", "bosonic"), b);
+});
+
+test("P0: palette card.title 用当前 state.backend 调用 tipFor", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../cvsim/lab/static/editor.js", import.meta.url), "utf8");
+  assert.ok(/card\.title = tipFor\(op, state\.backend\)/.test(src),
+    "palette 的 hover 提示必须按当前后端选文案");
 });

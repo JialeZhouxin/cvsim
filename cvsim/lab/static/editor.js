@@ -3,7 +3,7 @@
    inside initEditor. */
 "use strict";
 
-import { OPS, addNode, cellOccupied, completePlacing, moveNodeX, opGroup, paramsFromOp, placeSingle, removeMode, removeNode, toV1Json, updateParam } from "./ops.js";
+import { OPS, addNode, cellOccupied, completePlacing, isComplexArray, isRefObject, moveNodeX, opGroup, paramsFromOp, placeSingle, removeMode, removeNode, tipFor, toV1Json, updateParam } from "./ops.js";
 import { clampInitial, dropMode, initialCacheKey, parseInitial, remapForBackend, vacuumDefault, bosonicSourceOptions } from "./initial.js";
 import { opsForBackend } from "./schema_store.js";
 import { initialInputKind } from "./backend_panels.js";
@@ -284,8 +284,15 @@ function stateFromV1(payload) {
       // B6: bosonic feedforward — alpha is {$ref, gain} object, kept verbatim
       node.params.alpha = { ...params.alpha };
     } else if (uiOp === "displace" && Array.isArray(params.alpha)) {
-      // v1 alpha is [re, im]; the UI slider controls the real part only
-      params.alpha = typeof params.alpha[0] === "number" ? params.alpha[0] : NaN;
+      // P0/V01a: v1 alpha is [re, im]. The P0 editor has no complex widget, so
+      // the pair is carried through **verbatim** (read-only in the UI, see
+      // staff.js) — reading only the real part and saving the scalar silently
+      // changed the state (architecture §2.4 "分束角及复位移").
+      if (!isComplexArray(params.alpha)) {
+        return { error: `ops[${i}].params.alpha 必须是数值或 [re, im] 复数对` };
+      }
+      params.alpha = [...params.alpha];
+      node.params.alpha = params.alpha; // read-only pair, carried by toV1Json as-is
     }
     for (const [k, d] of Object.entries(meta.params)) {
       // phase: IR speaks theta, UI speaks phi
@@ -304,12 +311,43 @@ function stateFromV1(payload) {
           node.params[k] = typeof v === "string" && v.length ? v : d.def;
           continue;
         }
-        node.params[k] = typeof v === "number" && Number.isFinite(v) ? v : d.def;
-        continue;
+        // P0/V01a: optional numeric params accept only a finite number,
+        // missing/null (→ declared default), or a valid $ref object. Anything
+        // else must freeze instead of silently becoming d.def.
+        if (v === undefined || v === null) {
+          node.params[k] = d.def;
+          continue;
+        }
+        if (isRefObject(v)) {
+          node.params[k] = { ...v };
+          continue;
+        }
+        if (typeof v === "number" && Number.isFinite(v)) {
+          node.params[k] = v;
+          continue;
+        }
+        if (v !== undefined && v !== null && typeof v === "object" && !Array.isArray(v)) {
+          return {
+            error: `ops[${i}].params.${k} 的引用对象非法（需要 {$ref: "名称", gain?: 数值}）`,
+          };
+        }
+        return {
+          error: `ops[${i}].params.${k} 必须是有限数值、缺省/null 或合法引用对象 {$ref: "名称", gain?: 数值}`,
+        };
       }
       if (isBosonic && uiOp === "displace" && k === "alpha"
           && node.params.alpha && typeof node.params.alpha === "object") {
         continue; // feedforward object already preserved above
+      }
+      if (uiOp === "displace" && k === "alpha" && isComplexArray(node.params.alpha)) {
+        continue; // P0: complex pair preserved verbatim (read-only in the UI)
+      }
+      if (isRefObject(v)) {
+        // A ref on a param the P0 editor does not model as adaptive: refuse
+        // rather than run with the default 0 (core accepts it; Lab 422s on it).
+        return {
+          error: `ops[${i}].params.${k}: 该参数暂不支持 $ref（P0 只保留测量角 phi 的引用）`,
+        };
       }
       if (typeof v !== "number" || !Number.isFinite(v)) {
         return { error: `ops[${i}].params.${k} 必须是有限数值` };
@@ -646,7 +684,7 @@ export function initEditor(root, hooks) {
         card.draggable = true;
         card.dataset.op = op;
         card.textContent = OPS[op].label;
-        card.title = OPS[op].tip || ""; // #3: hover 提示物理含义
+        card.title = tipFor(op, state.backend); // #3: hover 提示物理含义（按后端区分）
         const tryAdd = () => {
           const meta = OPS[op];
           if (meta.kind === "two" && state.nmode < 2) {

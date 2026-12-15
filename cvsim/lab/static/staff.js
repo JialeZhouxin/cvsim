@@ -3,7 +3,7 @@
    DOM/DnD work lives only inside initStaff. */
 "use strict";
 
-import { OPS, clampParam, cellOccupied, modeListOf, stateNmode, visibleParams } from "./ops.js";
+import { OPS, clampParam, cellOccupied, isComplexArray, modeListOf, stateNmode, visibleParams } from "./ops.js";
 
 export const GATE_W = 72;   // px per x unit (gate cell width)
 export const ROW_H = 44;    // px per lane
@@ -412,6 +412,17 @@ export function initStaff(root, api) {
       const lab = document.createElement("span");
       lab.className = "param__name mono";
       lab.textContent = k;
+      // P0/V01a: read-only values, arrays **before** objects — an array is an
+      // object, and showing `[0, 1]` as `$ref → ?` hid the imaginary part.
+      if (isComplexArray(node.params[k])) {
+        const pair = node.params[k];
+        const badge = document.createElement("span");
+        badge.className = "param__name mono gate-card__feed";
+        badge.textContent = `${pair[0]} + ${pair[1]}i（JSON 编辑）`;
+        wrap.append(lab, badge);
+        body.appendChild(wrap);
+        continue;
+      }
       // B6: bosonic feedforward alpha = {$ref, gain} object — read-only badge
       if (node.params[k] && typeof node.params[k] === "object") {
         const o = node.params[k];

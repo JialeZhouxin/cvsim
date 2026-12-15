@@ -78,7 +78,9 @@ BEHAVIOUR_TESTS = {
     "test_default_scene_runs",
     "test_view_bounds_enforced",
     "test_default_scene_to_v1_byte_frozen",
+    "test_default_scene_complex_alpha_encodings_agree",
     "test_plane_survives_json_round_trip",
+    "test_adaptive_phi_survives_json_round_trip",
     "test_plane_rejections_happen_at_import_not_at_run",
     "test_shape_guards_are_declared_not_silently_behavioural",
 }
@@ -444,6 +446,24 @@ def test_wigner_side_column_is_width_capped():
     )
 
 
+def test_default_scene_complex_alpha_encodings_agree():
+    """``alpha: 1`` and ``alpha: [1, 0]`` are the same displacement (P0 V01a).
+
+    Proof that the byte-level change in ``test_default_scene_to_v1_byte_frozen``
+    is a *shape* change, not a physics change: the served state is identical.
+    """
+    base = load_default_scene()
+    scalar = dict(
+        base,
+        ops=[{**op, "params": {"alpha": 1.0}} for op in base["ops"]],
+    )
+    a = client.post("/run", json=base)
+    b = client.post("/run", json=scalar)
+    assert a.status_code == 200 and b.status_code == 200
+    assert a.json()["V"] == b.json()["V"]
+    assert a.json()["rbar"] == b.json()["rbar"]
+
+
 def test_default_scene_runs():
     """The exact scene shipped in app.js must be a valid circuit (A9-adjacent)."""
     payload = load_default_scene()
@@ -482,11 +502,20 @@ def test_a3_logneg_freeze():
 def test_default_scene_to_v1_byte_frozen():
     """AC4 回归锁（ADR-0014）：默认场景经真实导入路径 (loadJson → toV1Json)
     的导出字节恒定。前端唯一产出 circuit_v1 的路径，退役源节点不得改其输出
-    （core IR 零扰动）。"""
+    （core IR 零扰动）。
+
+    **P0/V01a 有意改变这条断言**（记录旧断言、新断言与物理依据）：
+
+    * 旧断言 ``"alpha":1`` —— 编辑器把 ``[re, im]`` 读成实部、导出成标量；
+    * 新断言 ``"alpha":[1,0]`` —— 形状原样保留（架构 §2.4「复位移」）；
+    * 物理依据：``1`` 与 ``[1, 0]`` 是同一个相干位移（Im α = 0），``/run`` 输出
+      逐位相同（见 ``test_default_scene_complex_alpha_encodings_agree``）。
+      旧行为正是 P0 登记的有损归一化，不是需要保护的正确行为。
+    """
     golden = (
         '{"schema":"circuit_v1","nmode":2,"seed":0,"ops":['
-        '{"id":"d0","op":"displace","params":{"alpha":1},"modes":[0]},'
-        '{"id":"d1","op":"displace","params":{"alpha":1},"modes":[1]}],'
+        '{"id":"d0","op":"displace","params":{"alpha":[1,0]},"modes":[0]},'
+        '{"id":"d1","op":"displace","params":{"alpha":[1,0]},"modes":[1]}],'
         '"view":{"wigner_mode":0,"lim":5,"n":64},"ui":{"staff":{"d0":0,"d1":0}}}'
     )
     try:
@@ -503,6 +532,70 @@ def test_default_scene_to_v1_byte_frozen():
         raise AssertionError("node 不可用 —— node 是前端测试链硬依赖") from e
     assert proc.returncode == 0, proc.stderr[:500]
     assert proc.stdout.strip() == golden
+
+
+#: P0/V08a: the exact adaptive-homodyne request from the P0 plan (T3/T4). The
+#: editor used to rewrite both the complex displacement and the ``$ref`` angle,
+#: so a page round trip silently changed the physics.
+_ADAPTIVE_PHI_PAYLOAD = {
+    "schema": "circuit_v1",
+    "nmode": 2,
+    "seed": 0,
+    "ops": [
+        {"op": "displace", "modes": [1], "params": {"alpha": [0, 1]}},
+        {"op": "measure_homodyne", "modes": [0], "params": {"phi": 0, "name": "first"}},
+        {
+            "op": "measure_homodyne",
+            "modes": [1],
+            "params": {"phi": {"$ref": "first", "gain": 2}, "name": "second"},
+        },
+    ],
+    "view": {"wigner_mode": 0, "lim": 4.0, "n": 32},
+}
+
+
+def test_adaptive_phi_survives_json_round_trip():
+    """Two editor round trips must not change the adaptive measurement.
+
+    Drives the real leaves (``stateFromJson`` → ``toV1Json``) in node — twice —
+    then re-samples the *round-tripped* document on the real endpoint. Architecture
+    §2.4 records both losses: the pure-imaginary displacement collapsed to 0 and
+    the ``$ref`` angle fell back to 0 (the editor's "optional numeric" branch
+    treated a reference object as a missing value).
+    """
+    js = (
+        'import { stateFromJson } from "./editor.js";'
+        'import { toV1Json } from "./ops.js";'
+        f"let doc = {json.dumps(_ADAPTIVE_PHI_PAYLOAD)};"
+        "for (let i = 0; i < 2; i++) {"
+        "  const r = stateFromJson(doc);"
+        "  if (r.error) { console.log(JSON.stringify({ error: r.error })); break; }"
+        "  doc = toV1Json(r.state);"
+        "}"
+        "console.log(JSON.stringify(doc));"
+    )
+    out = json.loads(_run_node(js))
+    assert "error" not in out, f"editor rejected the adaptive request: {out}"
+
+    # Both physics parameters survived verbatim.
+    assert out["ops"][0]["params"]["alpha"] == [0, 1], out["ops"][0]
+    second = out["ops"][2]
+    assert second["params"]["phi"] == {"$ref": "first", "gain": 2}, second
+    assert second["params"]["name"] == "second", second
+    assert out["ops"][1]["params"]["name"] == "first", out["ops"][1]
+
+    # Re-sampling the round-tripped document reproduces the T3 numbers.
+    resp = client.post("/sample", json=out)
+    assert resp.status_code == 200, resp.text[:300]
+    body = resp.json()
+    assert body["measured"][0]["outcome"] == 0.0889046919352223
+    assert abs(body["measured"][1]["phi"] - 0.1778093838704446) < 1e-15
+    assert body["measured"][1]["outcome"] == 0.15672525427103945
+
+    # And /run (mean path): the second angle is the first readout × gain, so the
+    # two endpoints agree on the *resolved* angle rather than on the default 0.
+    run = client.post("/run", json=out).json()
+    assert abs(run["measured"][1]["phi"] - 2 * run["measured"][0]["outcome"]) < 1e-15
 
 
 def _run_node(script: str) -> str:
