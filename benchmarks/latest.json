@@ -3,12 +3,12 @@
   "m": 100,
   "depth": 100,
   "seed": 42,
-  "commit": "0653b30e5b335262f7ea9a22407e38f1ec2cbd18",
-  "timestamp": "2026-08-07T06:53:58+00:00",
-  "t_compile_s": 0.000103,
-  "t_compiled_run_s": 0.119744,
-  "t_naive_s": 0.360527,
-  "speedup": 3.011,
+  "commit": "8f90d010a14642db051de9d25a6be541fac2a239",
+  "timestamp": "2026-10-23T12:38:17+00:00",
+  "t_compile_s": 8.6e-05,
+  "t_compiled_run_s": 0.069156,
+  "t_naive_s": 0.140536,
+  "speedup": 2.032,
   "budget_s": 2.0,
   "passed": true
 }
