@@ -238,13 +238,55 @@ print("outcomes:", {k: round(v, 4) for k, v in results.items()}, "| 剩余模式
     ),
     md(
         r"""
+## v1.5：从簇态单元序列综合任意单模高斯酉
+
+任意单模高斯酉都能写成 Cartan/KAK 形式 $R(\phi_1)\,S(\lambda)\,R(\phi_2)$。
+`cvsim.mbqc.synthesize_gate` 用**三个簇态单元**把它实现成一条普通的 `GaussianCircuit`：
+
+- 单元 = 两个动量压缩节点 + 一条 CZ 边（权重 $w$）+ 一个 50:50 BS + 两个零差 + 前馈；
+- 边权 $w$ 是压缩旋钮（$w=e^{-\lambda}$ 给出 $S(\lambda)$），测量角是旋转旋钮；
+- $r$ 是资源压缩度：均值映射与门模型**精确**一致，协方差偏差随 $r$ 按 $e^{-2r}$ 收敛。
+
+下面直接和门模型对拍（同一目标酉、同一输入）。
+"""
+    ),
+    code(
+        r"""
+from cvsim.mbqc import synthesize_gate
+
+phi1, lam, phi2 = 0.4, 0.7, -1.1
+alpha = 0.7 + 0.4j
+rot = lambda t: np.array([[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]])  # noqa: E731
+target = rot(phi1) @ np.diag([np.exp(-lam), np.exp(lam)]) @ rot(phi2)
+
+plan = synthesize_gate(target, alpha=alpha, r=6.0)
+print(f"cells = {len(plan.cells)} | modes = {plan.nmode} | KAK lam = {plan.lam:.6f}")
+
+gate = GaussianCircuit(1)
+gate.displace(0, alpha=alpha)
+gate.phase(0, theta=phi2)
+gate.squeeze(0, r=lam, phi=0.0)
+gate.phase(0, theta=phi1)
+want = gate.run().rbar
+
+rng = np.random.default_rng(0)
+mean = np.mean([plan.run(rng=rng)[0].rbar for _ in range(600)], axis=0)
+print(f"gadget mean = {mean}")
+print(f"gate   mean = {want}")
+assert np.abs(mean - want).max() < 0.05
+"""
+    ),
+    md(
+        r"""
 ## 边界（诚实版，别当 bug）
 
 - **只有高斯资源 + 高斯测量 ⇒ 只能到 CV Clifford。** 想跑通用算法（非高斯门）必须换
   非高斯资源（GKP / 立方相位），那是二阶段的事。好消息：换资源**不需要改测量模式层**。
-- **v1 交付的是「门传态」（旋转族），不是「1D 簇态综合任意单模高斯酉」。**
-  簇态本身（图 + 制备 + nullifier 自检）已经完整可用，但从 1D 簇态自动综合任意目标酉
-  留到 v1.5。
+- **v1 交付的是「门传态」（旋转族）；v1.5 已用「簇态单元序列」补齐任意单模高斯酉。**
+  `synthesize_gate` 把任意目标酉拆成 `R(φ₁)S(λ)R(φ₂)`，用三个 2 节点簇态单元
+  （每单元 = 2 节点簇态 + BS + 两零差 + 前馈）串起来；均值映射与门模型精确对拍，
+  协方差偏差按 $e^{-2r}$ 收敛。**单条预制备长链 + 跨单元 CZ 的 macronode 方案没做**
+  （见 vision §6.2，v2 候选）。
 - **IR / Lab 不支持复数 gain**：`circuit_v1` 的 `$ref` gain 仍是实数，所以 MBQC 模式
   暂时只在 Python 电路 API 里用（Lab 的测量走自己的路径，也不解析自适应基）。
 - **多源线性前馈缺失**：`a·m1 + b·m2` 需要先用 50:50 BS 把「和/差」折成一个数

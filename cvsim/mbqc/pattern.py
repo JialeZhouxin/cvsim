@@ -72,6 +72,11 @@ class MeasurementPattern:
         self._ops: list[Measure | Feedforward] = []
         self._names: set[str] = set()
 
+    def _check_node(self, node: int) -> None:
+        """Reject an index that would silently wrap (``-1`` is the last mode)."""
+        if not 0 <= node < self._circuit.nmode:
+            raise IndexError(f"mode {node} out of range for nmode={self._circuit.nmode}")
+
     # -- declaration -----------------------------------------------------
 
     def measure(
@@ -82,6 +87,7 @@ class MeasurementPattern:
         name: str | None = None,
     ) -> MeasurementPattern:
         """Append a homodyne measurement of ``node`` (default name ``m<node>``)."""
+        self._check_node(node)
         if name is None:
             name = f"m{node}"
         if name in self._names:
@@ -99,6 +105,7 @@ class MeasurementPattern:
         gain: float | complex = 1.0,
     ) -> MeasurementPattern:
         """Append ``displace(node, ParamRef(source, gain))``."""
+        self._check_node(node)
         self._circuit.displace(node, alpha=ParamRef(source, gain=gain))
         self._ops.append(Feedforward(node, source, gain))
         return self

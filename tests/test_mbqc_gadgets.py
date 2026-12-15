@@ -45,12 +45,35 @@ def _gate_model_mean(phi: float) -> np.ndarray:
     return circuit.run().rbar
 
 
+def _squeezed_input_covariance() -> np.ndarray:
+    """Input V of the *state-dependent* variant (displacement does not change V)."""
+    circuit = GaussianCircuit(1)
+    circuit.squeeze(0, r=1.5, phi=0.3)
+    return np.asarray(circuit.run().V, dtype=float)
+
+
+def _squeezed_resource(r: float) -> MeasurementPattern:
+    """A custom (non-TMSV) resource: squeezed input + TMSV ancilla + BS."""
+    circuit = GaussianCircuit(3)
+    circuit.squeeze(0, r=1.5, phi=0.3)
+    circuit.displace(0, alpha=0.6 - 0.2j)
+    circuit.two_mode_squeeze(1, 2, r=r)
+    circuit.beamsplitter(0, 1, theta=np.pi / 4)
+    pattern = MeasurementPattern(circuit)
+    pattern.measure(1, phi=PHI, name="m1")
+    pattern.measure(0, phi=PHI + np.pi / 2, name="m2")
+    pattern.feedforward(2, source="m1", gain=-np.cos(PHI) + 1j * np.sin(PHI))
+    pattern.feedforward(2, source="m2", gain=np.sin(PHI) + 1j * np.cos(PHI))
+    return pattern
+
+
 # -- F-MBQC-6: teleportation ------------------------------------------------
 
 
-def test_teleportation_output_covariance_is_the_input_covariance() -> None:
-    """A coherent input keeps V = I/2 exactly (the error is a displacement)."""
-    state, results = teleportation(ALPHA, r=2.0).run(rng=np.random.default_rng(0))
+@pytest.mark.parametrize("r", [1.0, 2.0, 3.0])
+def test_teleportation_output_covariance_is_the_input_covariance(r: float) -> None:
+    """A coherent input keeps V = I/2 exactly at every r (the error is a displacement)."""
+    state, results = teleportation(ALPHA, r=r).run(rng=np.random.default_rng(0))
     assert np.abs(state.V - 0.5 * np.eye(2)).max() < 1e-12
     assert set(results) == {"mx", "mp"}
 
@@ -92,22 +115,23 @@ def test_gate_teleportation_matches_the_gate_model_at_large_r() -> None:
     assert np.abs(measured - wrong).max() > 0.3  # sign matters
 
 
-def test_gate_teleportation_converges_monotonically_with_squeezing() -> None:
-    """The finite-squeezing error must shrink with r (no self-derived formula).
+def test_gate_teleportation_covariance_converges_as_exp_minus_2r() -> None:
+    """AC7 scaling law on the *covariance*, where there is no shot noise.
 
-    AC7 also asks for the *scaling law*: +2 in r should shrink the residual by
-    about ``e^2`` (the resource's e^{-2r} noise).
+    The conditional covariance of a homodyne-conditioned Gaussian state is
+    outcome-independent, so one run is exact.  The deviation from the ideal
+    ``R V R^T`` decays like ``e^{-2r}``: the per-unit-``r`` ratio approaches
+    ``e^2`` (sub-leading corrections are still visible at r = 2 and gone by r = 4).
     """
-    ideal = _gate_model_mean(PHI)
-    residuals = []
-    for r in (2.0, 4.0, 6.0):
-        _, _, _, states = _run_gadget(gate_teleportation(ALPHA, phi=PHI, r=r), 400, 22)
-        residuals.append(np.abs(np.mean([st.rbar for st in states], axis=0) - ideal).max())
-    assert residuals[0] > 1e-2
-    assert residuals[0] > residuals[1] > residuals[2]
-    assert residuals[2] < 1e-3
-    for a, b in zip(residuals[:-1], residuals[1:], strict=True):
-        assert a / b == pytest.approx(np.e**2, rel=0.5)
+    ideal = S_phase(1, -2 * PHI) @ _squeezed_input_covariance() @ S_phase(1, -2 * PHI).T
+    devs: dict[float, float] = {}
+    for r in (2.0, 3.0, 4.0, 6.0):
+        state = _squeezed_resource(r).run(rng=np.random.default_rng(0))[0]
+        devs[r] = float(np.abs(np.asarray(state.V) - ideal).max())
+    assert devs[2.0] > devs[3.0] > devs[4.0] > devs[6.0]
+    assert devs[6.0] < 5e-3
+    assert devs[3.0] / devs[4.0] == pytest.approx(np.e**2, rel=0.15)
+    assert devs[4.0] / devs[6.0] == pytest.approx(np.e**4, rel=0.15)
 
 
 def test_gate_teleportation_coherent_input_keeps_the_input_covariance() -> None:
@@ -127,33 +151,12 @@ def test_gate_teleportation_is_state_dependent_for_a_squeezed_input() -> None:
 
     Built on a custom (non-cluster) resource — the documented extension point.
     ``V_in`` is read from the prepared input state (displacement does not change
-    V), so the ideal map ``R V R^T`` stays an independent formula.
+    V), so the ideal map ``R V R^T`` stays an independent formula.  The
+    conditional covariance does not depend on the outcome, so one run suffices.
     """
-    input_circuit = GaussianCircuit(1)
-    input_circuit.squeeze(0, r=1.5, phi=0.3)
-    v_in = input_circuit.run().V
-    ideal_v = S_phase(1, -2 * PHI) @ v_in @ S_phase(1, -2 * PHI).T
-
-    def squeezed_resource(r: float) -> MeasurementPattern:
-        circuit = GaussianCircuit(3)
-        circuit.squeeze(0, r=1.5, phi=0.3)
-        circuit.displace(0, alpha=0.6 - 0.2j)
-        circuit.two_mode_squeeze(1, 2, r=r)
-        circuit.beamsplitter(0, 1, theta=np.pi / 4)
-        pattern = MeasurementPattern(circuit)
-        pattern.measure(1, phi=PHI, name="m1")
-        pattern.measure(0, phi=PHI + np.pi / 2, name="m2")
-        pattern.feedforward(2, source="m1", gain=-np.cos(PHI) + 1j * np.sin(PHI))
-        pattern.feedforward(2, source="m2", gain=np.sin(PHI) + 1j * np.cos(PHI))
-        return pattern
-
-    def mean_v(r: float) -> np.ndarray:
-        rng = np.random.default_rng(31)
-        states = [squeezed_resource(r).run(rng=rng)[0] for _ in range(300)]
-        return np.mean([st.V for st in states], axis=0)
-
-    v_small = mean_v(3.0)
-    v_large = mean_v(7.0)
+    ideal_v = S_phase(1, -2 * PHI) @ _squeezed_input_covariance() @ S_phase(1, -2 * PHI).T
+    v_small = np.asarray(_squeezed_resource(3.0).run(rng=np.random.default_rng(31))[0].V)
+    v_large = np.asarray(_squeezed_resource(7.0).run(rng=np.random.default_rng(31))[0].V)
     assert np.abs(v_small - ideal_v).max() > 0.02  # not the ideal map yet
     assert np.abs(v_large - ideal_v).max() < 5e-3  # recovered as r -> inf
     assert np.linalg.det(v_small) == pytest.approx(0.25, abs=1e-6)  # pure in, pure out

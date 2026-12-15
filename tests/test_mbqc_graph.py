@@ -101,7 +101,7 @@ def test_nullifier_variance_uniform_squeezing(graph: ClusterGraph) -> None:
     state = prepare(graph)
     want = np.exp(-2 * r) / 2
     got = nullifier_variances(state, graph)
-    assert np.allclose(got, want, rtol=1e-9), f"{got} vs {want}"
+    assert np.allclose(got, want, rtol=1e-9, atol=0.0), f"{got} vs {want}"
 
 
 def test_nullifier_variance_nonuniform_squeezing() -> None:
@@ -109,14 +109,14 @@ def test_nullifier_variance_nonuniform_squeezing() -> None:
     r = np.array([0.5, 1.5, 2.5, 1.0])
     graph = chain(4, squeezing=tuple(r))
     got = nullifier_variances(prepare(graph), graph)
-    assert np.allclose(got, np.exp(-2 * r) / 2, rtol=1e-9)
+    assert np.allclose(got, np.exp(-2 * r) / 2, rtol=1e-9, atol=0.0)
 
 
 def test_nullifier_variance_nonunit_weight() -> None:
     """AC2: the nullifier tracks the declared weight (w ≠ 1)."""
     graph = chain(3, squeezing=1.2, weight=0.6)
     got = nullifier_variances(prepare(graph), graph)
-    assert np.allclose(got, np.exp(-2 * 1.2) / 2, rtol=1e-9)
+    assert np.allclose(got, np.exp(-2 * 1.2) / 2, rtol=1e-9, atol=0.0)
 
 
 def test_nullifier_check_detects_a_wrong_graph() -> None:

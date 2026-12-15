@@ -12,6 +12,7 @@ homodyne mean is ``x̄ cos φ + p̄ sin φ`` with ``(x̄, p̄) = √2 (Re α, Im
 
 * threshold on a bright coherent state -> click = 1 (P(miss) = e^{-25})
 * PNR on |1>                           -> n = 1
+* PNR on |2>                           -> n = 2 (AC3 non-vacuity: gain * outcome)
 """
 
 from __future__ import annotations
@@ -101,3 +102,24 @@ def test_complex_basis_angle_is_rejected() -> None:
     c.measure_homodyne(0, phi=ParamRef("click", gain=1j), name="m")
     with pytest.raises(ValueError, match="must be real"):
         c.run(rng=np.random.default_rng(0))
+
+
+def test_adaptive_basis_resolves_gain_times_outcome() -> None:
+    """AC3 non-vacuity: the prior outcome must *multiply* the gain.
+
+    PNR on |2> gives n = 2 deterministically, so ``gain=0.5`` resolves to the
+    angle 1.0 (not 0.5).  The imaginary mean makes the homodyne signal
+    ``sqrt(2) sin(phi)``, which is odd in phi — so a dropped sign is visible too.
+    """
+    def outcomes(gain: float) -> np.ndarray:
+        c = FockCircuit(2, cutoff=20, initial=[2, 0])
+        c.measure_pnr(0, name="n0")
+        c.displace(1, alpha=1j)
+        c.measure_homodyne(1, phi=ParamRef("n0", gain=gain), name="m1")
+        samples, runs = _sample_means(c, "m1", shots=1500)
+        assert all(r["n0"] == 2 for r in runs), "prior outcome must be deterministic"
+        return samples
+
+    want = np.sqrt(2) * np.sin(1.0)
+    assert outcomes(0.5).mean() == pytest.approx(want, abs=0.08)
+    assert outcomes(-0.5).mean() == pytest.approx(-want, abs=0.08)

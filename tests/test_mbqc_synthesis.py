@@ -211,6 +211,12 @@ def test_plan_is_a_three_cell_chain() -> None:
     assert plan.cells[0].weight == 1.0 and plan.cells[2].weight == 1.0
     assert plan.cells[1].weight == pytest.approx(float(np.exp(-plan.lam)))
     assert np.abs(plan.ideal_symplectic() - plan.symplectic).max() < 1e-10
+    # Cell.symplectic is public API; the per-cell formula must compose back to
+    # the plan's target (independent anchor: the target itself).
+    composed = np.eye(2)
+    for cell in plan.cells:
+        composed = cell.symplectic() @ composed
+    assert np.abs(composed - plan.ideal_symplectic()).max() < 1e-12
 
 
 def test_plan_rejects_bad_arguments() -> None:

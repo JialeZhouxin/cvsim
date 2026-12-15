@@ -111,3 +111,13 @@ def test_pattern_rejects_feedforward_from_unmeasured_source() -> None:
 def test_pattern_rejects_unknown_resource_type() -> None:
     with pytest.raises(TypeError, match="ClusterGraph or a GaussianCircuit"):
         MeasurementPattern("not a resource")  # type: ignore[arg-type]
+
+
+def test_pattern_rejects_out_of_range_nodes() -> None:
+    """A negative index must not silently wrap to the last mode."""
+    pattern = MeasurementPattern(chain(3, squeezing=1.0))
+    for bad in (-1, 3):
+        with pytest.raises(IndexError, match="out of range"):
+            pattern.measure(bad)
+        with pytest.raises(IndexError, match="out of range"):
+            pattern.feedforward(bad, source="m0", gain=1.0)

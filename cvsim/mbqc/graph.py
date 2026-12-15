@@ -100,7 +100,8 @@ class ClusterGraph:
         """Build from a symmetric adjacency matrix.
 
         v1 carries a single uniform CZ weight per graph, so every non-zero
-        coupling must have the same value (use ``weight=`` for that value).
+        coupling must have the same value; that common value becomes the
+        graph's ``weight`` (there is no separate parameter to override it).
         """
         A = np.asarray(adjacency, dtype=float)
         if A.ndim != 2 or A.shape[0] != A.shape[1]:
