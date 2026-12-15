@@ -221,9 +221,12 @@ class CompiledCircuit:
 
         ``on_break(op, state, results, ir_idx)`` returns ``(state, results)``.
         Merged segments are applied here (they carry no caller-visible
-        semantics); ``ir_idx`` counts source ops consumed so far, so a caller
-        can align each break point with its IR node without reading the
-        segment layout.
+        semantics). ``ir_idx`` is the index of the expanded builder op passed
+        to the compiler, not a source-IR node index: one source node may
+        expand to several builder ops (for example ``mz`` expands to three).
+        Callers that need the originating source IR node must supply their own
+        expanded-op-to-source mapping; Gaussian circuits can reuse the
+        ``sources`` tuple returned by ``from_ir_with_sources``.
         """
         st = self._init_state()
         results: dict[str, Any] = {}

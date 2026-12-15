@@ -8,7 +8,14 @@ import numpy as np
 import pytest
 
 from cvsim.gaussian import GaussianCircuit, ParamRef
-from cvsim.gaussian.ir import OP_META, SCHEMA, from_ir, to_ir, validate_ir
+from cvsim.gaussian.ir import (
+    OP_META,
+    SCHEMA,
+    from_ir,
+    from_ir_with_sources,
+    to_ir,
+    validate_ir,
+)
 
 ALL_OPS = {
     "squeeze",
@@ -207,6 +214,151 @@ def test_unknown_top_level_field_rejected():
     }
     with pytest.raises(ValueError, match=r"unknown top-level field 'edges'"):
         validate_ir(data)
+
+
+# --- P0/V01a T2: expanded-op → source-node index map -------------------------
+
+
+def test_expanded_source_indices():
+    """``from_ir_with_sources`` maps each *builder* op back to its source node.
+
+    ``mz`` expands to BS(θ) → phase(φ) → BS(θ), so ``[mz, loss, mz, measure]``
+    yields eight builder ops and the map ``(0,0,0,1,2,2,2,3)``. The map is
+    produced by measuring ``len(circuit)`` around each node — never by a
+    hand-written offset — so a future multi-op expansion stays correct.
+    """
+    data = {
+        "schema": "circuit_v1",
+        "nmode": 2,
+        "ops": [
+            {"id": "a", "op": "mz", "modes": [0, 1], "params": {"theta": 0.4, "phi": 0.3}},
+            {"id": "l", "op": "loss", "modes": [0], "params": {"T": 0.9}},
+            {"id": "b", "op": "mz", "modes": [0, 1], "params": {"theta": 0.2, "phi": 0.1}},
+            {"id": "h", "op": "measure_homodyne", "modes": [0], "params": {"name": "h"}},
+        ],
+    }
+    circuit, sources = from_ir_with_sources(data)
+    assert sources == (0, 0, 0, 1, 2, 2, 2, 3)
+    assert len(sources) == len(circuit) == 8
+    # The plain entry point returns the same circuit (single build path).
+    assert to_ir(from_ir(data)) == to_ir(circuit)
+
+
+def test_expanded_source_indices_track_every_node():
+    """Any op mix: one source entry per builder op, monotonically in node order."""
+    data = {
+        "schema": "circuit_v1",
+        "nmode": 3,
+        "ops": [
+            {"op": "squeeze", "modes": [0], "params": {"r": 0.2}},
+            {"op": "displace", "modes": [1], "params": {"alpha": [0.3, -0.4]}},
+            {"op": "mz", "modes": [0, 1], "params": {"theta": 0.3, "phi": 0.0}},
+            {"op": "two_mode_squeeze", "modes": [1, 2], "params": {"r": 0.1}},
+            {"op": "mach_zehnder", "modes": [0, 2], "params": {"theta": 0.5, "phi": 0.7}},
+            {"op": "loss", "modes": [2], "params": {"T": 0.5}},
+        ],
+    }
+    circuit, sources = from_ir_with_sources(data)
+    assert len(sources) == len(circuit)
+    assert sources == tuple(sorted(sources))  # node order preserved
+    assert set(sources) == set(range(len(data["ops"])))  # every node present
+
+
+# --- P0/V01a T2: the two MZI definitions stay distinct ----------------------
+
+
+def _mzi_state(ops: list[dict[str, object]]) -> tuple[np.ndarray, np.ndarray]:
+    """Run an IR doc after two non-zero coherent inputs; return (V, rbar)."""
+    doc = {
+        "schema": "circuit_v1",
+        "nmode": 2,
+        "ops": [
+            {"op": "displace", "modes": [0], "params": {"alpha": [0.7, 0.2]}},
+            {"op": "displace", "modes": [1], "params": {"alpha": [-0.3, 0.55]}},
+            *ops,
+        ],
+    }
+    st = from_ir(doc).run()
+    assert not isinstance(st, tuple)
+    return st.V, st.rbar
+
+
+@pytest.mark.parametrize("theta", [np.pi / 4, 0.6])
+def test_mzi_definitions_match_their_own_expansions(theta):
+    """``mz`` and ``mach_zehnder`` are two devices: each must match its own
+    hand-written per-element circuit, and they only coincide at θ = π/4.
+
+    Architecture §2.4 keeps both meanings on purpose — ``mz`` expands to
+    BS(θ) → phase(φ) → BS(θ) (``gaussian/ir.py::_expand_mz``) while
+    ``mach_zehnder`` is BS(θ) → phase(φ) → BS(π/4) (``symplectic.S_mach_zehnder``).
+    """
+    phi = 1.1
+
+    def bs(a: int, b: int, t: float) -> dict[str, object]:
+        return {"op": "beamsplitter", "modes": [a, b], "params": {"theta": t}}
+
+    mz_doc = [{"op": "mz", "modes": [0, 1], "params": {"theta": theta, "phi": phi}}]
+    mz_hand = [
+        bs(0, 1, theta),
+        {"op": "phase", "modes": [0], "params": {"theta": phi}},
+        bs(0, 1, theta),
+    ]
+    mach_doc = [
+        {"op": "mach_zehnder", "modes": [0, 1], "params": {"theta": theta, "phi": phi}}
+    ]
+    mach_hand = [
+        bs(0, 1, theta),
+        {"op": "phase", "modes": [0], "params": {"theta": phi}},
+        bs(0, 1, np.pi / 4),
+    ]
+
+    V_mz, r_mz = _mzi_state(mz_doc)
+    V_mz_ref, r_mz_ref = _mzi_state(mz_hand)
+    np.testing.assert_allclose(V_mz, V_mz_ref, atol=1e-12, rtol=0)
+    np.testing.assert_allclose(r_mz, r_mz_ref, atol=1e-12, rtol=0)
+
+    V_mach, r_mach = _mzi_state(mach_doc)
+    V_mach_ref, r_mach_ref = _mzi_state(mach_hand)
+    np.testing.assert_allclose(V_mach, V_mach_ref, atol=1e-12, rtol=0)
+    np.testing.assert_allclose(r_mach, r_mach_ref, atol=1e-12, rtol=0)
+
+    same_device = theta == np.pi / 4
+    delta = float(np.max(np.abs(V_mz - V_mach))) + float(np.max(np.abs(r_mz - r_mach)))
+    if same_device:
+        assert delta < 1e-12, "balanced MZI: both definitions must coincide"
+    else:
+        assert delta > 1e-2, "unbalanced probe must distinguish the two definitions"
+
+
+@pytest.mark.parametrize("theta", [np.pi / 4, 0.3])
+def test_mzi_cross_block_on_correlated_input(theta):
+    """TMSV cross block: same device at θ=π/4, different devices otherwise."""
+    phi = 1.1
+    base = [{"op": "two_mode_squeeze", "modes": [0, 1], "params": {"r": 0.6}}]
+    mz_doc = {
+        "schema": "circuit_v1",
+        "nmode": 2,
+        "ops": base + [{"op": "mz", "modes": [0, 1], "params": {"theta": theta, "phi": phi}}],
+    }
+    mach_doc = {
+        "schema": "circuit_v1",
+        "nmode": 2,
+        "ops": base
+        + [{"op": "mach_zehnder", "modes": [0, 1], "params": {"theta": theta, "phi": phi}}],
+    }
+    st_mz = from_ir(mz_doc).run()
+    st_mach = from_ir(mach_doc).run()
+    assert not isinstance(st_mz, tuple) and not isinstance(st_mach, tuple)
+    cross = np.array([[st_mz.V[0, 1], st_mz.V[0, 3]], [st_mz.V[2, 1], st_mz.V[2, 3]]])
+    cross_ref = np.array(
+        [[st_mach.V[0, 1], st_mach.V[0, 3]], [st_mach.V[2, 1], st_mach.V[2, 3]]]
+    )
+    assert np.max(np.abs(cross)) > 1e-3  # the cross block is genuinely populated
+    delta = float(np.max(np.abs(cross - cross_ref)))
+    if theta == np.pi / 4:
+        assert delta < 1e-12, "balanced MZI: both definitions must coincide"
+    else:
+        assert delta > 1e-3, "unbalanced MZI: cross blocks must differ"
 
 
 # --- validation matrix ---------------------------------------------------------

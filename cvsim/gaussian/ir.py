@@ -353,9 +353,42 @@ def from_ir(data: dict[str, Any]) -> GaussianCircuit:
     Ops are applied in array order (execution order); ``mz`` expands to
     three builder ops (semantically lossless, structurally not a round-trip).
     """
+    return from_ir_with_sources(data)[0]
+
+
+def from_ir_with_sources(data: dict[str, Any]) -> tuple[GaussianCircuit, tuple[int, ...]]:
+    """Rebuild a circuit **and** map every expanded op back to its source node.
+
+    One ``circuit_v1`` node may expand to several builder ops (``mz`` → three),
+    so a compiled break-point index — which counts *builder* ops — cannot index
+    ``CircuitV1.ops`` (source nodes) directly. The second return value has one
+    entry per builder op: the position of the ``doc.ops`` entry that produced
+    it. The map is built from ``len(circuit)`` deltas, never from a hand-written
+    per-op offset, so a future multi-op expansion stays correct by construction.
+
+    ``from_ir`` is this function minus the map (single build path).
+
+    Args:
+        data: ``circuit_v1`` JSON dict; validated structurally by
+            ``validate_ir``.
+
+    Returns:
+        ``(circuit, sources)`` where ``circuit`` is the rebuilt
+        :class:`GaussianCircuit` and ``sources`` is a tuple with one entry per
+        expanded builder op (``len(sources) == len(circuit)``), each the
+        position in ``doc.ops`` of the source node that produced that builder
+        op.
+
+    Raises:
+        ValueError: if ``data`` fails circuit_v1 structural validation, or if a
+            builder rejects a decoded parameter (for example an incompatible
+            matrix shape).
+    """
     doc = validate_ir(data)
     circuit = GaussianCircuit(doc.nmode)
-    for node in doc.ops:
+    sources: list[int] = []
+    for pos, node in enumerate(doc.ops):
+        before = len(circuit)
         meta = OP_META[node.op]
         kw = dict(meta.defaults)
         for k, v in node.params.items():
@@ -364,4 +397,5 @@ def from_ir(data: dict[str, Any]) -> GaussianCircuit:
             _expand_mz(circuit, node.modes, kw)
         else:
             _build_op(circuit, node.op, node.modes, kw)
-    return circuit
+        sources.extend([pos] * (len(circuit) - before))
+    return circuit, tuple(sources)

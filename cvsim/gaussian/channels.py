@@ -173,17 +173,22 @@ def phase_noise(
     sigma: float,
     mode: int | None = None,
 ) -> GaussianState:
-    """Phase diffusion via random-rotation average (ħ=1).
+    """Legacy compat channel: **vacuum loss with T = e^{−σ²}** (ħ=1).
 
-    Model: the mode undergoes a random phase rotation R(φ) with
-    φ ∼ N(0, σ²) that is then averaged out. Averaging a Gaussian over φ
-    gives a contraction X = e^{−σ²/2} · I₂ plus isotropic noise
-    Y = (1 − e^{−σ²}) · ½ · I₂ on the acted mode. This is the textbook
-    "phase diffusion" channel (matches Strawberry Fields / MrMustard form,
-    loss-like with T = e^{−σ²}).
+    ``X = e^{−σ²/2}·I₂``, ``Y = (1 − e^{−σ²})·½·I₂`` on the acted mode.
 
-    ``sigma=0`` ⇒ identity. ``mode=None`` ⇒ all modes. Special case of
-    ``apply_gaussian_channel``.
+    .. warning:: This is **not** a random-phase rotation average
+       (``E_φ[R_φ V R_φᵀ]``), which would leave a rotationally symmetric state
+       unchanged. The shipped numbers are a given-transmissivity attenuator, so
+       the operation name is a compatibility label, not a physics claim: a
+       thermal state with ``V = 1.5·I`` comes out at ``(0.5 + e^{−σ²})·I``
+       (≈1.278800783 at σ=0.5) instead of staying at 1.5. P0 keeps the old
+       name/IR/numbers so existing circuits reproduce byte-for-byte, and
+       **isolates** engineering phase diffusion until a separate model lands
+       (architecture §2.3 last row; counterexample test
+       ``test_legacy_phase_noise_thermal_counterexample``).
+
+    ``sigma=0`` ⇒ identity. ``mode=None`` ⇒ all modes.
     """
     if sigma < 0.0:
         raise ValueError(f"sigma must be >= 0, got {sigma}")

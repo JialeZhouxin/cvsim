@@ -1,0 +1,437 @@
+{
+  "format": "cvsim_p0_xingqi_reference_v1",
+  "derivation": {
+    "source": "docs/cvsim-system-architecture.md §13.2–13.6",
+    "method": "closed-form per-quadrature coefficient propagation: each beam splitter recombines wires as (a-b)/sqrt(2), (a+b)/sqrt(2); each loss scales by sqrt(T) and adds one independent vacuum coordinate; the covariance is L diag(v) L^T. No cvsim gate/channel/symplectic/circuit call is used.",
+    "independent_of_external_dirs": true
+  },
+  "conventions": {
+    "hbar": 1.0,
+    "quadrature_order": "xxpp",
+    "vacuum_variance": 0.5,
+    "beamsplitter": "upper output = (a-b)/sqrt(2), lower output = (a+b)/sqrt(2); same map on x and p",
+    "beamsplitter_theta": -0.7853981633974483,
+    "beamsplitter_phi": 0.0,
+    "squeeze_r_per_source": [
+      -1.151292546497023,
+      1.151292546497023,
+      -1.151292546497023,
+      1.151292546497023
+    ],
+    "squeeze_axis": "+r squeezes x (Var(x) = 0.5*exp(-2r)); sources 1 and 3 use -r0 and therefore squeeze p",
+    "squeeze_power_db": 10.0,
+    "loss_semantics": "power transmissivity T = 10^(-L_db/10); X=sqrt(T), Y=(1-T)/2"
+  },
+  "topology": {
+    "short_arm_delay": 1,
+    "long_arm_delay": 128,
+    "readout_offset": 128,
+    "source_slot_pattern": [
+      "-d",
+      "-1",
+      "0",
+      "1",
+      "128"
+    ],
+    "source_slots_by_case": {
+      "vacuum": [
+        -128,
+        -1,
+        0,
+        1,
+        128
+      ],
+      "lossless": [
+        -128,
+        -1,
+        0,
+        1,
+        128
+      ],
+      "baseline": [
+        -128,
+        -1,
+        0,
+        1,
+        128
+      ],
+      "delay_127": [
+        -127,
+        -1,
+        0,
+        1,
+        128
+      ],
+      "tap_a_to_b": [
+        -128,
+        -1,
+        0,
+        1,
+        128
+      ]
+    },
+    "readout_ports": [
+      "A",
+      "B",
+      "C",
+      "D",
+      "A",
+      "B",
+      "C",
+      "D"
+    ],
+    "readout_slots": [
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      128,
+      128
+    ],
+    "readout_order": [
+      "A_0",
+      "B_0",
+      "C_0",
+      "D_0",
+      "A_1",
+      "B_1",
+      "C_128",
+      "D_128"
+    ],
+    "loss_segments_db": {
+      "source_to_bs": 0.2,
+      "bs_to_bs_inner": 0.07,
+      "bs_to_bs_tapped": 0.11365,
+      "short_arm": 0.5177338094999999,
+      "long_arm": 0.992727616,
+      "output_tapped": 0.31365000000000004,
+      "output_plain": 0.27
+    },
+    "loss_segment_counts": {
+      "source_to_bs": 4,
+      "bs_to_bs_inner": 2,
+      "bs_to_bs_tapped": 2,
+      "short_arm": 1,
+      "long_arm": 1,
+      "output_tapped": 2,
+      "output_plain": 2
+    },
+    "total_loss_segments_per_slot": 14,
+    "tap_db": 0.04365,
+    "tapped_ports": [
+      "r",
+      "z",
+      "short_arm",
+      "A",
+      "D"
+    ],
+    "efficiency": 0.95
+  },
+  "nullifiers": {
+    "delta_p_1": {
+      "block": "p",
+      "terms": [
+        [
+          "A_0",
+          1.0
+        ],
+        [
+          "B_0",
+          1.0
+        ],
+        [
+          "A_1",
+          -0.7071067811865475
+        ],
+        [
+          "B_1",
+          0.7071067811865475
+        ],
+        [
+          "C_128",
+          0.7071067811865475
+        ],
+        [
+          "D_128",
+          0.7071067811865475
+        ]
+      ]
+    },
+    "delta_x_1": {
+      "block": "x",
+      "terms": [
+        [
+          "A_0",
+          1.0
+        ],
+        [
+          "B_0",
+          1.0
+        ],
+        [
+          "A_1",
+          0.7071067811865475
+        ],
+        [
+          "B_1",
+          -0.7071067811865475
+        ],
+        [
+          "C_128",
+          -0.7071067811865475
+        ],
+        [
+          "D_128",
+          -0.7071067811865475
+        ]
+      ]
+    },
+    "delta_p_2": {
+      "block": "p",
+      "terms": [
+        [
+          "C_0",
+          1.0
+        ],
+        [
+          "D_0",
+          -1.0
+        ],
+        [
+          "A_1",
+          -0.7071067811865475
+        ],
+        [
+          "B_1",
+          0.7071067811865475
+        ],
+        [
+          "C_128",
+          -0.7071067811865475
+        ],
+        [
+          "D_128",
+          -0.7071067811865475
+        ]
+      ]
+    },
+    "delta_x_2": {
+      "block": "x",
+      "terms": [
+        [
+          "C_0",
+          1.0
+        ],
+        [
+          "D_0",
+          -1.0
+        ],
+        [
+          "A_1",
+          0.7071067811865475
+        ],
+        [
+          "B_1",
+          -0.7071067811865475
+        ],
+        [
+          "C_128",
+          0.7071067811865475
+        ],
+        [
+          "D_128",
+          0.7071067811865475
+        ]
+      ]
+    }
+  },
+  "readouts": {
+    "R": [
+      "A_0",
+      "B_0"
+    ],
+    "Z": [
+      "C_0",
+      "D_0"
+    ],
+    "S": [
+      "A_1",
+      "B_1"
+    ],
+    "L": [
+      "C_128",
+      "D_128"
+    ],
+    "definitions": {
+      "delta_p_1": "R_p + S_p + L_p",
+      "delta_x_1": "R_x - S_x - L_x",
+      "delta_p_2": "Z_p + S_p - L_p",
+      "delta_x_2": "Z_x - S_x + L_x"
+    },
+    "vacuum_norm": 2.0
+  },
+  "cases": [
+    {
+      "id": "vacuum",
+      "description": "同一切线但四路为真空（10 dB 压缩关掉）：四条零化子必须为 0 dB",
+      "squeeze_db": 0.0,
+      "include_losses": true,
+      "efficiency": 0.95,
+      "long_arm_delay": 128,
+      "readout_offset": 128,
+      "tap_a_to_b": false,
+      "source_slots": [
+        -128,
+        -1,
+        0,
+        1,
+        128
+      ],
+      "note": "真空输入下所有分束器与损耗都保真空：每个端口方差 0.5，零化子 = 真空基准 2。",
+      "expected": {
+        "nullifier_db": [
+          2.410818666383218e-15,
+          2.410818666383218e-15,
+          2.410818666383218e-15,
+          2.410818666383218e-15
+        ],
+        "port_var_x": {
+          "A_0": 0.4999999999999997,
+          "B_0": 0.4999999999999996
+        },
+        "tolerance_db": 1e-10,
+        "tolerance_var": 1e-10
+      }
+    },
+    {
+      "id": "lossless",
+      "description": "10 dB 压缩、所有损耗与取光关闭、效率 1：四条零化子为 10 dB",
+      "squeeze_db": 10.0,
+      "include_losses": false,
+      "efficiency": 1.0,
+      "long_arm_delay": 128,
+      "readout_offset": 128,
+      "tap_a_to_b": false,
+      "source_slots": [
+        -128,
+        -1,
+        0,
+        1,
+        128
+      ],
+      "note": "理想 4 源网络：wᵀ V w = 0.2 = 0.1 × 真空基准 2。",
+      "expected": {
+        "nullifier_db": [
+          10.0,
+          9.99999999999996,
+          10.0,
+          9.99999999999996
+        ],
+        "port_var_x": {
+          "A_0": 2.525,
+          "B_0": 2.525
+        },
+        "tolerance_db": 1e-10,
+        "tolerance_var": 1e-10
+      }
+    },
+    {
+      "id": "baseline",
+      "description": "设计输入：10 dB 压缩 + 全部 14 段损耗 + 五处取光 + 0.95 效率",
+      "squeeze_db": 10.0,
+      "include_losses": true,
+      "efficiency": 0.95,
+      "long_arm_delay": 128,
+      "readout_offset": 128,
+      "tap_a_to_b": false,
+      "source_slots": [
+        -128,
+        -1,
+        0,
+        1,
+        128
+      ],
+      "note": "架构 §13.6 的“正确接线”；A 端多一处 a=0.04365 dB 取光。",
+      "expected": {
+        "nullifier_db": [
+          4.869825496966714,
+          4.8698254969667145,
+          4.869838577078534,
+          4.869838577078539
+        ],
+        "port_var_x": {
+          "A_0": 2.078923249158376,
+          "B_0": 2.0948726834731177
+        },
+        "tolerance_db": 1e-10,
+        "tolerance_var": 1e-10
+      }
+    },
+    {
+      "id": "delay_127",
+      "description": "长臂 127 槽但读出偏移仍固定 128：读出错槽",
+      "squeeze_db": 10.0,
+      "include_losses": true,
+      "efficiency": 0.95,
+      "long_arm_delay": 127,
+      "readout_offset": 128,
+      "tap_a_to_b": false,
+      "source_slots": [
+        -127,
+        -1,
+        0,
+        1,
+        128
+      ],
+      "note": "只改长臂延时，禁止为迁就错误延时挪动读出槽。",
+      "expected": {
+        "nullifier_db": [
+          -3.3368366172829447,
+          -3.3499404847040735,
+          -3.3499385139415128,
+          -3.3368346405650664
+        ],
+        "port_var_x": {
+          "A_0": 2.078923249158376,
+          "B_0": 2.0948726834731177
+        },
+        "tolerance_db": 1e-10,
+        "tolerance_var": 1e-10
+      }
+    },
+    {
+      "id": "tap_a_to_b",
+      "description": "只把末级 A 端额外的 a 取光损耗移给 B",
+      "squeeze_db": 10.0,
+      "include_losses": true,
+      "efficiency": 0.95,
+      "long_arm_delay": 128,
+      "readout_offset": 128,
+      "tap_a_to_b": true,
+      "source_slots": [
+        -128,
+        -1,
+        0,
+        1,
+        128
+      ],
+      "note": "只把末级 A 端额外的 a 取光损耗移给 B；端口方差互换，四条零化子相对基线最大差约 1.8e-15 dB（<2e-15 dB）。",
+      "expected": {
+        "nullifier_db": [
+          4.869825496966713,
+          4.8698254969667145,
+          4.869838577078534,
+          4.8698385770785375
+        ],
+        "port_var_x": {
+          "A_0": 2.0948726834731177,
+          "B_0": 2.078923249158376
+        },
+        "tolerance_db": 1e-10,
+        "tolerance_var": 1e-10
+      }
+    }
+  ]
+}

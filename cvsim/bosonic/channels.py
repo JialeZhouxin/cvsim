@@ -93,10 +93,16 @@ def phase_noise(
     sigma: float,
     mode: int | None = None,
 ) -> BosonicState:
-    """Phase diffusion via random-rotation average (Option B).
+    """Legacy compat channel: **vacuum loss with T = e^{−σ²}** (not a rotation).
 
-    Mode undergoes random phase rotation R(φ), φ ∼ N(0, σ²), averaged out:
-    X = e^{−σ²/2} · I₂, Y = (1 − e^{−σ²}) · ½ · I₂ per acted mode.
+    ``X = e^{−σ²/2}·I₂``, ``Y = (1 − e^{−σ²})·½·I₂`` per acted mode — the same
+    numbers as the Gaussian representation's identically-named channel, which is
+    why the two representations agreeing proves nothing about phase diffusion:
+    both implement the same attenuator. A true random-rotation average would
+    leave a rotationally symmetric state untouched. Kept unchanged for old
+    circuits; engineering phase diffusion is not available in P0 (§2.3 of the
+    system architecture).
+
     sigma=0 → identity. mode=None → all modes.
     """
     if sigma < 0.0:

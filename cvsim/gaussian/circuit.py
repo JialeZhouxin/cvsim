@@ -153,7 +153,10 @@ class GaussianCircuit:
         mode: int | None = None,
         sigma: float | str = 0.0,
     ) -> GaussianCircuit:
-        """Phase diffusion (rotation-average). ``mode=None`` ⇒ all modes."""
+        """Legacy compat channel — vacuum loss with T = e^{−σ²}, **not** a
+        random-phase rotation average. Kept unchanged for existing circuits;
+        engineering phase diffusion is isolated (see
+        ``gaussian.channels.phase_noise``). ``mode=None`` ⇒ all modes."""
         modes = [] if mode is None else [mode]
         self._ops.append(self._partition("phase_noise", modes, sigma=sigma))
         return self

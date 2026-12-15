@@ -254,6 +254,48 @@ def test_phase_noise_single_mode_leaves_other():
     assert abs(st2.rbar[3] - st.rbar[3]) < 1e-12
 
 
+def test_legacy_phase_noise_thermal_counterexample():
+    """P0/V01a T5: the legacy ``phase_noise`` is a **loss** channel, not a rotation.
+
+    A true random-phase rotation average ``E_φ[R_φ V R_φᵀ]`` leaves any
+    rotationally symmetric state untouched, so a thermal state with
+    ``V = 1.5·I`` must stay at ``1.5·I``.
+
+    The shipped model instead uses ``X = e^{−σ²/2}I``, ``Y = (1 − e^{−σ²})I/2``
+    — exactly a vacuum-loss channel with ``T = e^{−σ²}`` — which gives
+    ``(0.5 + e^{−σ²})·I``: at σ = 0.5 that is ``1.278800783071405``. The two
+    models therefore *disagree*, and the legacy function may not be used as an
+    ideal phase-diffusion reference (architecture §2.3 last row).
+
+    The old operation name, IR and numbers are kept: P0 isolates the
+    engineering use, it does not change the values older circuits recorded.
+    """
+    sigma = 0.5
+    st = GaussianState(V=1.5 * np.eye(2), rbar=np.zeros(2))
+    legacy = phase_noise(st, sigma)
+    legacy_diag = float(legacy.V[0, 0])
+
+    # 1) A true rotation average is the identity on a rotationally symmetric V.
+    R = S_phase(1, 0.37)
+    rotated = R @ st.V @ R.T
+    np.testing.assert_allclose(rotated, st.V, atol=1e-12, rtol=0)
+    ideal_diag = 1.5
+
+    # 2) The legacy numbers, exactly as documented.
+    expected_legacy = 0.5 + np.exp(-sigma * sigma)
+    assert expected_legacy == pytest.approx(1.278800783071405, abs=1e-14)
+    assert legacy_diag == pytest.approx(expected_legacy, abs=1e-14, rel=0)
+    assert legacy.V[0, 1] == 0.0 and legacy.V[1, 0] == 0.0  # no rotation, only damping
+
+    # 3) The two models must be distinguishable — a "close enough" tolerance here
+    #    would let the counterexample pass vacuously.
+    assert abs(legacy_diag - ideal_diag) > 0.2
+    # ... and the legacy channel is exactly the T = e^{−σ²} loss channel.
+    np.testing.assert_allclose(
+        legacy.V, loss(st, float(np.exp(-sigma * sigma))).V, atol=1e-12, rtol=0
+    )
+
+
 # --- composition -----------------------------------------------------------
 
 

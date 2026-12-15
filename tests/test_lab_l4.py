@@ -421,3 +421,99 @@ def test_scan_extreme_g_never_leaks_nan():
     assert r.status_code == 200
     for y in r.json()["ys"]:
         assert y is None or (isinstance(y, float) and math.isfinite(y))
+
+
+# --- P0/V01a T2: a break point must resolve to its *source* IR node -----------
+#
+# ``mz`` expands to three builder ops, so the compiled break-point index counts
+# *expanded* ops while the Lab indexes ``core.ops`` (source nodes). Before the
+# fix every ``mz`` before a measurement shifted the index and the runner read a
+# non-existent node → IndexError → HTTP 500 on a legal payload.
+
+#: Endpoints under test (mean path and sampling share the break-point callback).
+ENDPOINTS = ["/run", "/sample"]
+
+
+def test_mz_then_break_keeps_source_node():
+    """``mz → measure_homodyne`` must run on both endpoints (architecture §2.4)."""
+    data = _circuit([_mz(0.4, 0.3), {"id": "h", "op": "measure_homodyne",
+                                     "params": {"phi": 0.0, "name": "h"}, "modes": [0]}])
+    for endpoint in ENDPOINTS:
+        r = client.post(endpoint, json=data)
+        assert r.status_code == 200, f"{endpoint}: {r.status_code} {r.text[:300]}"
+        body = r.json()
+        assert body["nmode"] == 1, endpoint
+        assert [m["op"] for m in body["measured"]] == ["measure_homodyne"], endpoint
+        assert body["measured"][0]["mode"] == 0, endpoint
+
+
+def test_two_mz_then_loss_then_heterodyne_keeps_source_node():
+    """Two ``mz`` + a channel + heterodyne: all break points keep their nodes."""
+    data = _circuit(
+        [
+            {"id": "a", "op": "mz", "params": {"theta": 0.3, "phi": 0.2}, "modes": [0, 1]},
+            {"id": "b", "op": "mz", "params": {"theta": 0.5, "phi": 0.1}, "modes": [1, 2]},
+            {"id": "l0", "op": "loss", "params": {"T": 0.9}, "modes": [0]},
+            {"id": "h2", "op": "measure_heterodyne", "params": {"name": "h2"}, "modes": [2]},
+        ],
+        nmode=3,
+    )
+    for endpoint in ENDPOINTS:
+        r = client.post(endpoint, json=data)
+        assert r.status_code == 200, f"{endpoint}: {r.status_code} {r.text[:300]}"
+        body = r.json()
+        assert body["nmode"] == 2, endpoint
+        assert [m["mode"] for m in body["measured"]] == [2], endpoint
+
+
+def test_mz_after_removed_low_mode_keeps_source_node():
+    """A measurement that removes mode 0 shifts physical coords; the following
+    ``mz`` on logical modes [1, 2] must still resolve to its own node."""
+    data = _circuit(
+        [
+            {"id": "s0", "op": "squeeze", "params": {"r": 0.3, "phi": 0.0}, "modes": [0]},
+            {"id": "s1", "op": "squeeze", "params": {"r": 0.2, "phi": 0.0}, "modes": [1]},
+            {"id": "s2", "op": "squeeze", "params": {"r": 0.1, "phi": 0.0}, "modes": [2]},
+            {"id": "m0", "op": "measure_homodyne", "params": {"name": "m0"}, "modes": [0]},
+            {"id": "mz", "op": "mz", "params": {"theta": 0.35, "phi": 0.25}, "modes": [1, 2]},
+            {"id": "m2", "op": "measure_homodyne", "params": {"name": "m2"}, "modes": [1]},
+        ],
+        nmode=3,
+    )
+    for endpoint in ENDPOINTS:
+        r = client.post(endpoint, json=data)
+        assert r.status_code == 200, f"{endpoint}: {r.status_code} {r.text[:300]}"
+        body = r.json()
+        assert [m["mode"] for m in body["measured"]] == [0, 1], endpoint
+        assert body["nmode"] == 1, endpoint
+
+
+def test_mz_break_without_node_ids_runs():
+    """Source nodes need no ``id``: the mapping is positional, not id-based."""
+    data = _circuit(
+        [
+            {"op": "two_mode_squeeze", "params": {"r": 0.5}, "modes": [0, 1]},
+            {"op": "mz", "params": {"theta": 0.4, "phi": 0.2}, "modes": [0, 1]},
+            {"op": "measure_homodyne", "params": {"name": "h"}, "modes": [1]},
+        ]
+    )
+    for endpoint in ENDPOINTS:
+        assert client.post(endpoint, json=data).status_code == 200, endpoint
+
+
+def test_loss_missing_lab_param_names_the_real_loss_node():
+    """A 422 from a post-``mz`` channel must point at that channel's node, not at
+    the ``mz`` (the pre-fix index read the wrong node and raised IndexError)."""
+    data = _circuit(
+        [
+            _mz(0.4, 0.3),
+            {"id": "loss1", "op": "loss", "params": {}, "modes": [0]},
+            {"id": "h", "op": "measure_homodyne", "params": {"name": "h"}, "modes": [0]},
+        ]
+    )
+    for endpoint in ENDPOINTS:
+        r = client.post(endpoint, json=data)
+        assert r.status_code == 422, f"{endpoint}: {r.status_code} {r.text[:300]}"
+        detail = r.json()["detail"]
+        assert "loss1" in detail, f"{endpoint}: {detail!r} does not name the loss node"
+        assert "T must be a number" in detail, f"{endpoint}: {detail!r}"

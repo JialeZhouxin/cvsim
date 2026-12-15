@@ -10,13 +10,14 @@ gone (ir.py no longer imports this module).
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 
+from cvsim.circuit_common import real_phi, resolve_refs
 from cvsim.gaussian import (
-    GaussianCircuit,
     GaussianState,
     heterodyne_condition,
     heterodyne_mean,
@@ -29,6 +30,7 @@ from cvsim.gaussian import (
     partial_trace,
     purity,
 )
+from cvsim.gaussian.ir import from_ir_with_sources
 from cvsim.lab.ir import (
     _LAB_REQUIRED_PARAMS,
     MEASUREMENT_OPS,
@@ -199,8 +201,13 @@ def _apply_measure(
 
     ``rng is None`` → mean path (deterministic, uses homodyne/heterodyne_mean);
     ``rng`` given → true sampling. Semantics match the pre-unify ``_apply``:
-    homodyne removes the measured mode; heterodyne does not (mirrors
-    ``gaussian/compile.py:_run_op`` which also skips remove_mode for heterodyne).
+
+    * homodyne — ``homodyne_condition`` leaves the measured mode in place (with a
+      singular covariance); **the caller** removes it (mirrors
+      ``gaussian/compile.py:_run_op``).
+    * heterodyne — ``heterodyne_condition`` already drops the measured mode
+      itself, so the caller must not remove it a second time.
+
     threshold is rejected (Q6=C: Gaussian Lab never supported it).
     """
     outcome: float | complex
@@ -231,10 +238,57 @@ def _apply_measure(
     raise CircuitV0Error(f"{where}: unsupported measurement op {op_name!r} in Lab")
 
 
+def _effective_measure_params(
+    op: tuple[Any, ...],
+    run_results: dict[str, float | complex],
+    where: str,
+) -> dict[str, Any]:
+    """Resolve this call's measurement params into a **copy** of the op's fixed dict.
+
+    Architecture §2.4 "自适应零差": the Lab used to read only ``fixed``, so an
+    adaptive ``phi`` (``{"$ref": first, "gain": 2}``) silently became 0 and the
+    readout diverged from the Gaussian core. Resolution reuses the core helpers
+    (:func:`cvsim.circuit_common.resolve_refs` / :func:`real_phi`) so both entry
+    points share one parameter semantics — the Lab just runs a mean-vs-sample
+    split on top.
+
+    Three refusals, all reported as the Lab's 422 channel:
+
+    * a symbolic ``$param`` — the Lab binds no values, so executing with a
+      default 0 would be a silent wrong answer;
+    * a ``$ref`` whose source has not been measured *yet* (undefined or forward);
+    * a homodyne angle that is not a finite real number.
+    """
+    op_name, _modes, fixed, pnames, refs = op
+    kwargs = dict(fixed)
+    if pnames:
+        names = sorted(set(pnames.values()))
+        raise CircuitV0Error(
+            f"{where}: unbound symbolic parameter {names[0]!r} "
+            "(the Lab runs a concrete circuit; bind the value or use a literal)"
+        )
+    if refs:
+        try:
+            resolve_refs(refs, run_results, kwargs)
+        except ValueError as e:
+            raise CircuitV0Error(f"{where}: {e}") from e
+    if op_name == "measure_homodyne":
+        # Angle is used for sampling, conditioning and the ``measured`` echo —
+        # one resolved value, so those three can never disagree.
+        try:
+            phi = real_phi(kwargs.get("phi", 0.0))
+        except ValueError as e:
+            raise CircuitV0Error(f"{where}: {e}") from e
+        if not math.isfinite(phi):
+            raise CircuitV0Error(f"{where}: phi must be finite, got {phi!r}")
+        kwargs["phi"] = phi
+    return kwargs
+
+
 def _execute(circuit: LabCircuit, *, rng: np.random.Generator | None = None) -> LabResult:
     """Shared execution core: ordered ops → final GaussianState + result.
 
-    Non-measurement ops are delegated to ``GaussianCircuit.from_ir().compile()``
+    Non-measurement ops are delegated to ``from_ir_with_sources().compile()``
     merged segments — the Lab no longer keeps its own 13-branch op dispatch.
     Measurement break-point segments run via Lab's own ``_apply_measure`` to
     preserve the mean/sample path split + ``measured`` entry contract
@@ -246,11 +300,14 @@ def _execute(circuit: LabCircuit, *, rng: np.random.Generator | None = None) -> 
     entries, since segment ops already carry physical coords.
 
     The traversal itself lives in ``CompiledCircuit.run_breaks``: Lab supplies
-    the break-point callback and receives the IR-node index, so it never reads
-    the compiled object's segment layout (CONTEXT.md: 不暴露段布局).
+    the break-point callback and receives the *expanded* op index, which it maps
+    back through ``source_indices`` to the originating ``circuit_v1`` node — so
+    it never reads the compiled object's segment layout (CONTEXT.md: 不暴露段布局)
+    and never assumes one node == one builder op.
     """
     try:
-        compiled = GaussianCircuit.from_ir(circuit.raw).compile()
+        circuit_obj, source_indices = from_ir_with_sources(circuit.raw)
+        compiled = circuit_obj.compile()
     except ValueError as e:
         # compile_segments raises plain ValueError on mode-reference errors
         # (e.g. displace after measured mode); Lab error surface is
@@ -269,16 +326,23 @@ def _execute(circuit: LabCircuit, *, rng: np.random.Generator | None = None) -> 
     ) -> tuple[GaussianState, dict[str, float | complex]]:
         """One break-point op: Lab's measurement path or the core dispatcher."""
         op_name, phys_modes, fixed, _pnames, _refs = op
-        node = ir_nodes[ir_idx]
+        # ``ir_idx`` counts *builder* ops; ``mz`` contributes three of them, so
+        # it must be mapped back to the source ``circuit_v1`` node before the
+        # Lab reads declared params / the logical mode number (architecture
+        # §2.4 "MZI 后测量": indexing source nodes by the expanded count read a
+        # wrong — or non-existent — node and raised IndexError).
+        node = ir_nodes[source_indices[ir_idx]]
         where = f"ops[{node.id or '?'}]"
         if op_name in MEASUREMENT_OPS:
-            # Measurements: Lab owns the path (mean/sample split + entry).
+            # Measurements: Lab owns the path (mean/sample split + entry), but
+            # the *parameters* are resolved exactly like the core does.
+            measure_params = _effective_measure_params(op, run_results, where)
             state, entry = _apply_measure(
                 op_name,
                 state,
                 phys_modes,
                 node.modes[0],
-                fixed,
+                measure_params,
                 where,
                 rng=rng,
             )
@@ -288,7 +352,11 @@ def _execute(circuit: LabCircuit, *, rng: np.random.Generator | None = None) -> 
             # float/complex too); ``entry["outcome"]`` is the JSON-shaped
             # version — heterodyne's is a ``[re, im]`` list, which run_op's
             # ``complex(results[src] * gain)`` cannot scale. Convert back.
-            name = fixed.get("name")
+            # The result name is a fixed string (never a ref); an explicit
+            # ``name`` resolves refs even when it differs from the node id.
+            name = measure_params.get("name")
+            if name is not None and not isinstance(name, str):
+                raise CircuitV0Error(f"{where}: name must be a string, got {name!r}")
             if name is not None:
                 out = entry["outcome"]
                 run_results[name] = complex(out[0], out[1]) if isinstance(out, list) else out
