@@ -62,9 +62,9 @@ rho = pnr_condition_bosonic(bosonic_state, mode=0, n=1, cutoff=30)  # FockDensit
 |------|------|----|------|-------------|
 | **Gaussian** | vacuum / coherent / thermal / squeezed / displaced_squeezed / tmsv / product | D/R/S/BS/S₂/Fourier/MZ/CZ/CX/interferometer | loss / amplifier / phase_noise / general `(X,Y)` | Homodyne + Heterodyne；purity / ν / entropy_vn / ptrace / log_neg / fidelity |
 | **Fock** | `fock`/`fock2`/`FockDensity`/`FockSparse` | D/R/S/Kerr/BS/S₂/CZ/CX/MZ/interferometer + `FockCircuit` | loss / amplifier / phase_noise / apply_kraus | norm / ⟨n⟩ / `pnrd_probs` / PNR·Homodyne·Heterodyne / Wigner / IR roundtrip |
-| **Bosonic** | 真空 / cat / `gkp0`/`gkp1` | D/R/S/BS/S₂ | loss `(T, nbar=0)` | ∑w / 加权 ⟨n⟩ / Homodyne / sample / condition |
+| **Bosonic** | 真空 / coherent / even_cat/odd_cat / `gkp0`/`gkp1` | D/R/S/BS/S₂/Fourier/MZ/CZ/CX/interferometer/Kerr + `BosonicCircuit` | loss `(T, nbar=0)` / amplifier / phase_noise（兼容模型，Gaussian/Bosonic 语义） | ∑w / 加权 ⟨n⟩ / Homodyne / Heterodyne / PNR（`pnr_probs`/`pnr_sample`）/ sample / condition / purity / pure_fidelity |
 
-辛矩阵只在 `cvsim/symplectic.py`（G/B 共享地基）。Gaussian 有 `GaussianCircuit`（含 feedforward）。Bosonic 不 import Gaussian 包——三表示边界由 `tests/test_ast_boundaries.py` + ADR 守护。
+辛矩阵只在 `cvsim/symplectic.py`（G/B 共享地基）。Gaussian 有 `GaussianCircuit`（含 feedforward）。Bosonic 不 import Gaussian 包——三表示边界由 `tests/test_architecture.py`（AST 检查）+ ADR 守护。
 
 ## 本地图形化实验室（Lab UI）
 
@@ -72,7 +72,7 @@ rho = pnr_condition_bosonic(bosonic_state, mode=0, n=1, cutoff=30)  # FockDensit
 python -m cvsim.lab   # 启动 http://127.0.0.1:8000
 ```
 
-浏览器内可视化光路编辑、Wigner 函数、扫描、Fock/Bosonic 双后端。愿景见 [`docs/vision-gaussian-lab-ui.md`](./docs/vision-gaussian-lab-ui.md)。
+浏览器内可视化光路编辑、Wigner 函数、扫描、Gaussian/Fock/Bosonic 三后端（`cvsim/lab/schema.py` 的 `BACKENDS`）。愿景见 [`docs/vision-gaussian-lab-ui.md`](./docs/vision-gaussian-lab-ui.md)。
 
 ## 教程
 
