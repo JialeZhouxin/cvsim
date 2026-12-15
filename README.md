@@ -69,7 +69,7 @@ rho = pnr_condition_bosonic(bosonic_state, mode=0, n=1, cutoff=30)  # FockDensit
 ## 本地图形化实验室（Lab UI）
 
 ```bash
-python -m cvsim.lab   # 启动 http://127.0.0.1:8000
+uv run --frozen --extra lab python -m cvsim.lab   # 启动 http://127.0.0.1:8000
 ```
 
 浏览器内可视化光路编辑、Wigner 函数、扫描、Gaussian/Fock/Bosonic 三后端（`cvsim/lab/schema.py` 的 `BACKENDS`）。愿景见 [`docs/vision-gaussian-lab-ui.md`](./docs/vision-gaussian-lab-ui.md)。
@@ -103,9 +103,11 @@ cvsim/
 ## 开发
 
 ```bash
-python -m pytest tests/ -q          # 全量测试
-ruff check cvsim/                    # 代码风格
-mypy cvsim/                          # 类型检查
+uv sync --frozen --extra dev         # 首次配置开发环境或锁文件更新后执行
+uv run --no-sync python -m pytest tests/ -q --tb=short
+uv run --no-sync ruff check
+uv run --no-sync mypy cvsim/
+node --test tests/*.test.mjs
 ```
 
 **提交前自动跑 ruff + mypy**（与 CI 同款命令，约 5 秒）：

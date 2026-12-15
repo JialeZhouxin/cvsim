@@ -1,14 +1,18 @@
-uv run python -m cvsim.lab可拉起后端 FastAPI 和前端静态页 http://127.0.0.1:8000 。
+# cvsim 协作规则
 
-Edge headless 已能用（C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe）
+- 始终用中文沟通，尽量用大白话，先说结论。
+- 开始前读 `CONTEXT.md` 统一术语，解释前读 `user-model.md` 了解沟通偏好。不熟悉的模块先查 `.pi/dreaming/_index.md`。这些本地资料和 Trellis 工具在当前环境缺失时可跳过。
+- 当文档与现有代码存在冲突时，应遵循代码的写法，并在最后回复中列出发现的所有冲突点。
+- 改代码前后各用 `gh run list --limit 3` 查看 CI，失败时用 `gh run view <run-id> --log-failed` 查原因。核对提交号，按改动范围在本地验证，区分已有问题和本次引入的问题。
+- 一次性探针和审计脚本放在仓库根目录的 `.probe-<名字>/` 或 `.scratch-<名字>.py`。汇报前删除本次脚本和探针生成的临时文件、目录。
 
-始终用中文与我沟通，并且最好用大白话回答我问题。
+## 按需查阅
 
-浏览器探针生成的临时的 .probe*\ 文件使用完了就要删除。
+- 启动和验证见 [README](README.md)、[测试与浏览器探针](tests/README.md) 和 [CI 配置](.github/workflows/ci.yml)。
+- 修改模块先读对应设计文档，[Gaussian](docs/vision-gaussian-simulator.md)、[Fock](docs/vision-fock-simulator.md)、[Bosonic](docs/vision-bosonic-simulator.md)、[MBQC](docs/vision-mbqc-simulator.md)、[Lab](docs/vision-gaussian-lab-ui.md)。
+- 设计约定见 [领域文档指引](docs/agents/domain.md)、[架构决策](docs/adr/) 和 [API 稳定性](docs/api-stability.md)。评审时读 [代码评审指南](CODE_REVIEW_GUIDE.md)。
+- 用 `gh` 管理 [GitHub Issues](docs/agents/issue-tracker.md) 和 [分类标签](docs/agents/triage-labels.md)。部署前读 [服务器说明](docs/agents/server.md)。
 
-一次性探针/审计脚本写在仓库根 `.probe-<名字>/` 或 `.scratch-<名字>.py`（两种都已
-gitignore），跑完先删再报告。「跑完」指的是你汇报结论的那一刻，不是下个会话。
- 
 <!-- TRELLIS:START -->
 # Trellis Instructions
 
@@ -30,44 +34,3 @@ If you're using Codex or another agent-capable tool, additional project-scoped h
 Managed by Trellis. Edits outside this block are preserved; edits inside may be overwritten by a future `trellis update`.
 
 <!-- TRELLIS:END -->
-
-## 认知校准（读 AGENTS.md 必读）
-
-- **术语**（说什么）：[CONTEXT.md](./CONTEXT.md)
-- **用户模型**（怎么讲）：[user-model.md](./user-model.md) — 解释前读用户模型，按已知/不确定适配表达（规则在全局技能 `user-model` 内：protocol.md）
-
-## 提交前先看 CI，再动手
-
-改代码前、改完各跑一次 `gh run list --repo JialeZhouxin/cvsim --limit 3`，用
-`--log-failed` 看具体报错。**先分清"本来就红"和"我弄红的"** —— 2026-10 期间
-master 连续 15 次 run 只有 1 次 green，agent 在本地看到 mypy 报错却判断成
-"pre-existing，报告一下"，而 CI 已经为同一行红了好几天。本地复现同款命令：
-
-```bash
-uv run --no-sync mypy cvsim/                  # CI: Type Check job
-uv run --no-sync ruff check cvsim/ tests/ examples/ scripts/
-uv run --no-sync python -m pytest tests/ -q   # CI: Test job
-node --test tests/*.test.mjs                  # CI: Frontend job
-```
-
-## 知识在哪（按需读，不要全量读）
-
-- **代码评审标准**（judgement call：跨文件一致性、物理正确性、心理安全）：
-  [CODE_REVIEW_GUIDE.md](./CODE_REVIEW_GUIDE.md) —— 评审阶段读，写代码时不用读。
-- **历史决策与踩坑记忆**（88 条，含 API 签名约定、Lab 启动坑、子代理沙箱限制）：
-  [.pi/dreaming/_index.md](./.pi/dreaming/_index.md) —— 开始一个不熟的面之前先 grep 这个索引，
-  比 `grep cvsim/gaussian` 快得多。
-
-## Agent skills
-
-### Issue tracker
-Issues 跟踪在 GitHub Issues（repo `JialeZhouxin/cvsim`），用 `gh` CLI。见 `docs/agents/issue-tracker.md`。
-
-### Triage labels
-五角色默认标签，字符串 = 角色名。见 `docs/agents/triage-labels.md`。
-
-### Domain docs
-单上下文：根 `CONTEXT.md` + `docs/adr/`。见 `docs/agents/domain.md`。
-
-### Deploy target
-公网部署环境（Oracle Cloud，`ssh oracle1`，498 MiB 内存有特殊性）。见 `docs/agents/server.md`。
