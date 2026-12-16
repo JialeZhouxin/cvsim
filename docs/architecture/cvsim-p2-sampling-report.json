@@ -1,0 +1,485 @@
+{
+  "all_covered": true,
+  "all_valid": true,
+  "alpha": 0.05,
+  "base_seed": 0,
+  "case": "baseline",
+  "comparisons": 4,
+  "coverage": {
+    "delta_p_1": {
+      "covered": true,
+      "db_high": 5.2652925457512065,
+      "db_low": 4.587119965463738,
+      "sampled_db": 4.926206255607472,
+      "theory_db": 4.869825496966695
+    },
+    "delta_p_2": {
+      "covered": true,
+      "db_high": 5.096733608728953,
+      "db_low": 4.418561028441484,
+      "sampled_db": 4.757647318585219,
+      "theory_db": 4.869838577078525
+    },
+    "delta_x_1": {
+      "covered": true,
+      "db_high": 5.115950890016831,
+      "db_low": 4.437778309729361,
+      "sampled_db": 4.776864599873095,
+      "theory_db": 4.869825496966695
+    },
+    "delta_x_2": {
+      "covered": true,
+      "db_high": 5.337121381815182,
+      "db_low": 4.658948801527712,
+      "sampled_db": 4.998035091671447,
+      "theory_db": 4.869838577078525
+    }
+  },
+  "decision": "consistent_with_theory",
+  "expected_half_width_db_at_ratio_one": 0.3390862901437345,
+  "groups": {
+    "squeezed_p": {
+      "batches": [
+        4096
+      ],
+      "config_version": "356cb031ff60bc7fe6ccdf2f492bc916ea6b6034f008c041ffafc46e7699ef09",
+      "elapsed_seconds": 19.23773789999541,
+      "path": "batch-shared-covariance",
+      "plan_version": "18679696ccf68fa257cd2c45d613ff0c90e37fa1d4a320279bbfc5067315e09c",
+      "quadrature": "p",
+      "readout_keys": [
+        "HD_A@128",
+        "HD_B@128",
+        "HD_C@128",
+        "HD_D@128",
+        "HD_A@129",
+        "HD_B@129",
+        "HD_C@256",
+        "HD_D@256"
+      ],
+      "repeats": 4096,
+      "sampled_keys": [
+        "EventKey(instance='HD_A', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_B', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_C', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_D', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_A', port='out', slot=129, op='homodyne')",
+        "EventKey(instance='HD_B', port='out', slot=129, op='homodyne')",
+        "EventKey(instance='HD_C', port='out', slot=256, op='homodyne')",
+        "EventKey(instance='HD_D', port='out', slot=256, op='homodyne')"
+      ],
+      "seed": 1
+    },
+    "squeezed_x": {
+      "batches": [
+        4096
+      ],
+      "config_version": "64651c64997acfdc76ebb7ece254e085000e4ca41cbe337eba8bcf4809123e78",
+      "elapsed_seconds": 20.011686699988786,
+      "path": "batch-shared-covariance",
+      "plan_version": "f0c2cf566de2fab0f033aaa246e204ed53a19b20117be506199965147a1d0955",
+      "quadrature": "x",
+      "readout_keys": [
+        "HD_A@128",
+        "HD_B@128",
+        "HD_C@128",
+        "HD_D@128",
+        "HD_A@129",
+        "HD_B@129",
+        "HD_C@256",
+        "HD_D@256"
+      ],
+      "repeats": 4096,
+      "sampled_keys": [
+        "EventKey(instance='HD_A', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_B', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_C', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_D', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_A', port='out', slot=129, op='homodyne')",
+        "EventKey(instance='HD_B', port='out', slot=129, op='homodyne')",
+        "EventKey(instance='HD_C', port='out', slot=256, op='homodyne')",
+        "EventKey(instance='HD_D', port='out', slot=256, op='homodyne')"
+      ],
+      "seed": 0
+    },
+    "vacuum_p": {
+      "batches": [
+        4096
+      ],
+      "config_version": "aae0192898d3a47e41756d8023f21ea3bc076f3c410da2b89b3e7088b68e633a",
+      "elapsed_seconds": 18.95218899997417,
+      "path": "batch-shared-covariance",
+      "plan_version": "1c17486145b6e8c61ecdf5b26a96253159777ba381ca7b46687d1ae30fd13b97",
+      "quadrature": "p",
+      "readout_keys": [
+        "HD_A@128",
+        "HD_B@128",
+        "HD_C@128",
+        "HD_D@128",
+        "HD_A@129",
+        "HD_B@129",
+        "HD_C@256",
+        "HD_D@256"
+      ],
+      "repeats": 4096,
+      "sampled_keys": [
+        "EventKey(instance='HD_A', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_B', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_C', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_D', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_A', port='out', slot=129, op='homodyne')",
+        "EventKey(instance='HD_B', port='out', slot=129, op='homodyne')",
+        "EventKey(instance='HD_C', port='out', slot=256, op='homodyne')",
+        "EventKey(instance='HD_D', port='out', slot=256, op='homodyne')"
+      ],
+      "seed": 3
+    },
+    "vacuum_x": {
+      "batches": [
+        4096
+      ],
+      "config_version": "b6d7c6bf39dd6490969abd80c818a58fa3d6d03e24a3e5a2523b3e91a9cb4e40",
+      "elapsed_seconds": 19.03794090001611,
+      "path": "batch-shared-covariance",
+      "plan_version": "57274ee981ca2b6a80bff6230bf459b407db80bea763304bbc39eb3fe5aabf3b",
+      "quadrature": "x",
+      "readout_keys": [
+        "HD_A@128",
+        "HD_B@128",
+        "HD_C@128",
+        "HD_D@128",
+        "HD_A@129",
+        "HD_B@129",
+        "HD_C@256",
+        "HD_D@256"
+      ],
+      "repeats": 4096,
+      "sampled_keys": [
+        "EventKey(instance='HD_A', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_B', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_C', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_D', port='out', slot=128, op='homodyne')",
+        "EventKey(instance='HD_A', port='out', slot=129, op='homodyne')",
+        "EventKey(instance='HD_B', port='out', slot=129, op='homodyne')",
+        "EventKey(instance='HD_C', port='out', slot=256, op='homodyne')",
+        "EventKey(instance='HD_D', port='out', slot=256, op='homodyne')"
+      ],
+      "seed": 2
+    }
+  },
+  "mode": "sample",
+  "nullifier_order": [
+    "delta_p_1",
+    "delta_x_1",
+    "delta_p_2",
+    "delta_x_2"
+  ],
+  "path": "batch-shared-covariance; only the eight window homodyne events sampled per repeat",
+  "predeclared_rule": "All four 95% Bonferroni simultaneous F intervals (alpha/8 per tail) are valid and contain the unconditional theoretical dB values. No reseeding or choosing favorable subsets; any miss is reported and reviewed.",
+  "repeats": 4096,
+  "sampling_window": {
+    "end_slot_exclusive": 257,
+    "observed_keys": [
+      "EventKey(instance='HD_A', port='out', slot=128, op='homodyne')",
+      "EventKey(instance='HD_B', port='out', slot=128, op='homodyne')",
+      "EventKey(instance='HD_C', port='out', slot=128, op='homodyne')",
+      "EventKey(instance='HD_D', port='out', slot=128, op='homodyne')",
+      "EventKey(instance='HD_A', port='out', slot=129, op='homodyne')",
+      "EventKey(instance='HD_B', port='out', slot=129, op='homodyne')",
+      "EventKey(instance='HD_C', port='out', slot=256, op='homodyne')",
+      "EventKey(instance='HD_D', port='out', slot=256, op='homodyne')"
+    ],
+    "start_slot": 128
+  },
+  "slots": 257,
+  "statistics": {
+    "delta_p_1": {
+      "alpha": 0.05,
+      "comparisons": 4,
+      "db_high": 5.2652925457512065,
+      "db_low": 4.587119965463738,
+      "df_signal": 4095,
+      "df_vacuum": 4095,
+      "quadrature": "p",
+      "ratio": 0.32164690323546585,
+      "ratio_high": 0.34776670733836557,
+      "ratio_low": 0.29748888602009027,
+      "reason": null,
+      "sampled_db": 4.926206255607472,
+      "signal": {
+        "lost_count": 0,
+        "reason": null,
+        "total": 4096,
+        "valid": true,
+        "valid_count": 4096,
+        "variance": 0.6467831499298428
+      },
+      "vacuum": {
+        "lost_count": 0,
+        "reason": null,
+        "total": 4096,
+        "valid": true,
+        "valid_count": 4096,
+        "variance": 2.0108483664036916
+      },
+      "valid": true
+    },
+    "delta_p_2": {
+      "alpha": 0.05,
+      "comparisons": 4,
+      "db_high": 5.096733608728953,
+      "db_low": 4.418561028441484,
+      "df_signal": 4095,
+      "df_vacuum": 4095,
+      "quadrature": "p",
+      "ratio": 0.33437613085218504,
+      "ratio_high": 0.3615296303781883,
+      "ratio_low": 0.30926205624340747,
+      "reason": null,
+      "sampled_db": 4.757647318585219,
+      "signal": {
+        "lost_count": 0,
+        "reason": null,
+        "total": 4096,
+        "valid": true,
+        "valid_count": 4096,
+        "variance": 0.6753684110200611
+      },
+      "vacuum": {
+        "lost_count": 0,
+        "reason": null,
+        "total": 4096,
+        "valid": true,
+        "valid_count": 4096,
+        "variance": 2.019786547858034
+      },
+      "valid": true
+    },
+    "delta_x_1": {
+      "alpha": 0.05,
+      "comparisons": 4,
+      "db_high": 5.115950890016831,
+      "db_low": 4.437778309729361,
+      "df_signal": 4095,
+      "df_vacuum": 4095,
+      "quadrature": "x",
+      "ratio": 0.3328998044243975,
+      "ratio_high": 0.35993341671785517,
+      "ratio_low": 0.3078966126467594,
+      "reason": null,
+      "sampled_db": 4.776864599873095,
+      "signal": {
+        "lost_count": 0,
+        "reason": null,
+        "total": 4096,
+        "valid": true,
+        "valid_count": 4096,
+        "variance": 0.6551797599012443
+      },
+      "vacuum": {
+        "lost_count": 0,
+        "reason": null,
+        "total": 4096,
+        "valid": true,
+        "valid_count": 4096,
+        "variance": 1.9680989630921744
+      },
+      "valid": true
+    },
+    "delta_x_2": {
+      "alpha": 0.05,
+      "comparisons": 4,
+      "db_high": 5.337121381815182,
+      "db_low": 4.658948801527712,
+      "df_signal": 4095,
+      "df_vacuum": 4095,
+      "quadrature": "x",
+      "ratio": 0.31637087148582865,
+      "ratio_high": 0.34206222776487255,
+      "ratio_low": 0.2926091225527045,
+      "reason": null,
+      "sampled_db": 4.998035091671447,
+      "signal": {
+        "lost_count": 0,
+        "reason": null,
+        "total": 4096,
+        "valid": true,
+        "valid_count": 4096,
+        "variance": 0.6456971821290057
+      },
+      "vacuum": {
+        "lost_count": 0,
+        "reason": null,
+        "total": 4096,
+        "valid": true,
+        "valid_count": 4096,
+        "variance": 2.0409501642692436
+      },
+      "valid": true
+    }
+  },
+  "theory": {
+    "case": "baseline",
+    "details": {
+      "delta_p_1": {
+        "db": 4.869825496966695,
+        "reason": null,
+        "valid": true,
+        "valid_count": 257,
+        "variance": 0.6516995872941383
+      },
+      "delta_p_2": {
+        "db": 4.869838577078525,
+        "reason": null,
+        "valid": true,
+        "valid_count": 257,
+        "variance": 0.6516976245036816
+      },
+      "delta_x_1": {
+        "db": 4.869825496966695,
+        "reason": null,
+        "valid": true,
+        "valid_count": 257,
+        "variance": 0.6516995872941383
+      },
+      "delta_x_2": {
+        "db": 4.869838577078525,
+        "reason": null,
+        "valid": true,
+        "valid_count": 257,
+        "variance": 0.6516976245036816
+      }
+    },
+    "mode": "theory",
+    "nullifier_db": {
+      "delta_p_1": 4.869825496966695,
+      "delta_p_2": 4.869838577078525,
+      "delta_x_1": 4.869825496966695,
+      "delta_x_2": 4.869838577078525
+    },
+    "nullifier_order": [
+      "delta_p_1",
+      "delta_x_1",
+      "delta_p_2",
+      "delta_x_2"
+    ],
+    "nullifier_variance": {
+      "delta_p_1": 0.6516995872941383,
+      "delta_p_2": 0.6516976245036816,
+      "delta_x_1": 0.6516995872941383,
+      "delta_x_2": 0.6516976245036816
+    },
+    "port_var_x_A": 2.0789232491583776,
+    "port_var_x_B": 2.0948726834731195,
+    "resources": {
+      "p": {
+        "active_mode_peak": 133,
+        "consumed_end": 0,
+        "container_peaks": {
+          "logs": 68,
+          "moment_windows": 2,
+          "named_outputs": 34,
+          "tdm_records": 161
+        },
+        "logs_end": 0,
+        "moment_pending": 0,
+        "moment_results_retained": 0,
+        "named_outputs_end": 0,
+        "nmode_end": 129,
+        "readouts_end": 0,
+        "slices_end": 0,
+        "tdm_records": 129
+      },
+      "x": {
+        "active_mode_peak": 133,
+        "consumed_end": 0,
+        "container_peaks": {
+          "logs": 68,
+          "moment_windows": 2,
+          "named_outputs": 34,
+          "tdm_records": 161
+        },
+        "logs_end": 0,
+        "moment_pending": 0,
+        "moment_results_retained": 0,
+        "named_outputs_end": 0,
+        "nmode_end": 129,
+        "readouts_end": 0,
+        "slices_end": 0,
+        "tdm_records": 129
+      }
+    },
+    "results": {
+      "p": {
+        "config_version": "d45da67a170be2e4c5d0360926f1b44e582e443cf27922ba5c8164a2e0a11c78",
+        "network": "xingqi_baseline:p",
+        "nullifier_end_slot": 257,
+        "nullifier_reason": null,
+        "nullifier_start_slot": 128,
+        "nullifier_valid": true,
+        "output_valid": true,
+        "plan_version": "18679696ccf68fa257cd2c45d613ff0c90e37fa1d4a320279bbfc5067315e09c"
+      },
+      "x": {
+        "config_version": "579363ba80d8010e02f99fcff6ea6b1c3ca5419700a02e4be41596069ef47b85",
+        "network": "xingqi_baseline:x",
+        "nullifier_end_slot": 257,
+        "nullifier_reason": null,
+        "nullifier_start_slot": 128,
+        "nullifier_valid": true,
+        "output_valid": true,
+        "plan_version": "f0c2cf566de2fab0f033aaa246e204ed53a19b20117be506199965147a1d0955"
+      }
+    },
+    "slots_requested": 257,
+    "solver": "unconditional cross-slot moments (bounded, local gates, slot check)",
+    "spec": {
+      "efficiency": 0.95,
+      "long_delay": 128,
+      "loss_db": [
+        0.2,
+        0.2,
+        0.2,
+        0.2,
+        0.07,
+        0.07,
+        0.11365,
+        0.11365,
+        0.5177338095,
+        0.992727616,
+        0.31365,
+        0.27,
+        0.27,
+        0.31365
+      ],
+      "name": "xingqi_baseline",
+      "phi": 0.0,
+      "readout_offset": 128,
+      "short_delay": 1,
+      "squeeze_phi": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "squeeze_r": [
+        -1.151292546497023,
+        1.151292546497023,
+        -1.151292546497023,
+        1.151292546497023
+      ],
+      "theta": -0.7853981633974483
+    },
+    "unfinished_reason": null,
+    "valid_window": true,
+    "window_end_slot_exclusive": 257,
+    "window_start_slot": 128
+  },
+  "timings_seconds": {
+    "squeezed_p": 19.23773789999541,
+    "squeezed_x": 20.011686699988786,
+    "vacuum_p": 18.95218899997417,
+    "vacuum_x": 19.03794090001611
+  },
+  "total_sampling_seconds": 77.23955449997447
+}
