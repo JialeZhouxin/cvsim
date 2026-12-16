@@ -604,7 +604,7 @@ function collectSettings(updateDesign = false, pushHistory = false) {
   const warmup = parseParam({ type: "integer", domain: { kind: "integer", min: 0 } }, getVal("setting-warmup"));
   const acq = parseParam({ type: "integer", domain: { kind: "integer", min: 1 } }, getVal("setting-acquisition"));
   const repeat = parseParam({ type: "integer", domain: { kind: "integer", min: 0 } }, getVal("setting-repeat"));
-  const seed = parseParam({ type: "integer" }, getVal("setting-seed"));
+  const seed = parseParam({ type: "integer", domain: { kind: "integer", min: 0 } }, getVal("setting-seed"));
   const budgetRaw = getVal("setting-budget").trim();
   let budget;
   if (!budgetRaw) budget = { ok: true, value: null };
@@ -733,13 +733,28 @@ function renderObservations() {
       nextObs.targets[idx].name = value;
       updateObservations(nextObs);
     });
+    const unitInput = h("input", {
+      class: "input mono target-unit", type: "text", value: target.unit ?? "raw",
+      "data-target-unit": idx, placeholder: "单位",
+    });
+    unitInput.addEventListener("change", (ev) => {
+      const value = ev.target.value.trim();
+      if (!value) {
+        setStatus("目标单位不能为空", "error");
+        ev.target.value = target.unit ?? "raw";
+        return;
+      }
+      const nextObs = clone(obs);
+      nextObs.targets[idx].unit = value;
+      updateObservations(nextObs);
+    });
     const removeBtn = h("button", { type: "button", class: "btn btn--ghost btn--small" }, "删除目标");
     removeBtn.addEventListener("click", () => {
       const nextObs = clone(obs);
       nextObs.targets.splice(idx, 1);
       updateObservations(nextObs);
     });
-    card.append(h("div", { class: "target-card__head" }, nameInput, removeBtn));
+    card.append(h("div", { class: "target-card__head" }, nameInput, unitInput, removeBtn));
     for (let tidx = 0; tidx < (target.terms || []).length; tidx += 1) {
       const term = target.terms[tidx];
       const instSelect = h("select", { class: "select mono", "data-term-instance": `${idx}:${tidx}` });
@@ -1496,6 +1511,10 @@ function renderResults() {
     return;
   }
   const items = Array.isArray(res.items) ? res.items : [];
+  if (res.truncated) {
+    dom.resultsBody.append(h("p", { class: "notice notice--warn", id: "results-truncated" },
+      `结果较大，仅加载前 ${items.length} 条，共 ${res.total_items ?? "未知"} 条；其余条目已截断，可在后端按区间或游标查询剩余结果。`));
+  }
   if (selectedChannel === "records") {
     renderRecordsResults(res, items, job);
   } else if (selectedChannel === "moments") {
@@ -1581,6 +1600,12 @@ function renderMomentsResults(res, items, job) {
       h("p", { class: "mono small" }, `区间 ${summary.range}（结束槽不含）· 状态：${statusLabel}`),
       h("p", { class: "mono small" }, `目标顺序：${summary.target_names.join(", ") || "—"}`),
     );
+    const unitMap = res.target_units && typeof res.target_units === "object"
+      ? res.target_units[item.query] : null;
+    if (unitMap && summary.target_names.some((n) => unitMap[n] && unitMap[n] !== "raw")) {
+      card.append(h("p", { class: "mono small" },
+        `目标单位：${summary.target_names.map((n) => `${n}=${unitMap[n] ?? "raw"}`).join(", ")}`));
+    }
     if (!summary.valid) {
       card.append(h("p", { class: "hint" }, "无效窗口不输出统计量，也不计算零化子 dB。"));
       dom.resultsBody.append(card);
@@ -1836,6 +1861,7 @@ async function fetchResults(job, token) {
   const allItems = [];
   let first = null;
   let pages = 0;
+  let truncated = false;
   do {
     const params = new URLSearchParams({
       channel,
@@ -1873,7 +1899,10 @@ async function fetchResults(job, token) {
     cursor = body.next_cursor || null;
     pages += 1;
     if (!terminal) break;
-    if (pages >= MAX_FETCH_PAGES) break;
+    if (pages >= MAX_FETCH_PAGES) {
+      truncated = Boolean(cursor);
+      break;
+    }
   } while (cursor);
   if (state.activeJob !== job || state.jobToken !== token) return;
   if (first) {
@@ -1881,6 +1910,8 @@ async function fetchResults(job, token) {
       ...first,
       items: allItems,
       next_cursor: cursor,
+      truncated,
+      loaded_items: allItems.length,
     };
     job.resultsError = null;
     job.totalSlots = first.end_slot ?? job.totalSlots;
@@ -2001,122 +2032,458 @@ function requireViewNumber(value, label) {
   return value;
 }
 
+function isPlainObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function loadError(message) {
+  return new Error(`${message}；当前画布未改变`);
+}
+
+function rejectUnknownFields(obj, allowed, prefix) {
+  for (const key of Object.keys(obj)) {
+    if (!allowed.has(key)) {
+      const path = prefix ? `${prefix}.${key}` : key;
+      throw loadError(`文件包含不支持的字段 ${path}`);
+    }
+  }
+}
+
+function requireNonEmptyString(value, label) {
+  if (typeof value !== "string" || !value) {
+    throw loadError(`${label} 必须是非空字符串`);
+  }
+  return value;
+}
+
+function requireFiniteNumber(value, label) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw loadError(`${label} 必须是有限实数`);
+  }
+  return value;
+}
+
+function requireNonNegInt(value, label, minimum = 0) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < minimum) {
+    throw loadError(`${label} 必须是不小于 ${minimum} 的整数`);
+  }
+  return value;
+}
+
+function validateReadoutParam(value, path) {
+  if (!isPlainObject(value)) {
+    throw loadError(`${path} 必须是对象`);
+  }
+  rejectUnknownFields(
+    value,
+    new Set(["instance", "port", "gain", "offset", "visible_after", "control_delay", "initial"]),
+    path,
+  );
+  requireNonEmptyString(value.instance, `${path}.instance`);
+  if (value.port !== undefined && value.port !== null && typeof value.port !== "string") {
+    throw loadError(`${path}.port 必须是字符串或 null`);
+  }
+  if (value.gain !== undefined) requireFiniteNumber(value.gain, `${path}.gain`);
+  if (value.offset !== undefined) requireFiniteNumber(value.offset, `${path}.offset`);
+  if (value.visible_after !== undefined) {
+    requireNonNegInt(value.visible_after, `${path}.visible_after`);
+  }
+  if (value.control_delay !== undefined) {
+    requireNonNegInt(value.control_delay, `${path}.control_delay`);
+  }
+  if (value.initial !== undefined && value.initial !== null) {
+    requireFiniteNumber(value.initial, `${path}.initial`);
+  }
+}
+
+function validateParamValue(spec, value, path) {
+  if (isPlainObject(value) && "$readout" in value) {
+    if (spec.bindable !== true || Object.keys(value).length !== 1) {
+      throw loadError(`${path} 的读数引用格式非法`);
+    }
+    validateReadoutParam(value.$readout, `${path}.$readout`);
+    return;
+  }
+  if (spec.type === "complex") {
+    if (!Array.isArray(value) || value.length !== 2) {
+      throw loadError(`${path} 必须是 [re, im] 复数`);
+    }
+    requireFiniteNumber(value[0], `${path}[0]`);
+    requireFiniteNumber(value[1], `${path}[1]`);
+    return;
+  }
+  if (spec.type === "integer") {
+    if (typeof value !== "number" || !Number.isInteger(value)) {
+      throw loadError(`${path} 必须是整数`);
+    }
+    const minimum = spec.domain?.min;
+    if (typeof minimum === "number" && value < minimum) {
+      throw loadError(`${path} 必须是不小于 ${minimum} 的整数`);
+    }
+    return;
+  }
+  requireFiniteNumber(value, path);
+  if (spec.domain?.kind === "range") {
+    if (value < spec.domain.min || value > spec.domain.max) {
+      throw loadError(`${path} 必须在 [${spec.domain.min}, ${spec.domain.max}] 内`);
+    }
+  }
+}
+
+function normalizeLoadedBases(raw) {
+  if (raw === undefined || raw === null) {
+    return [{
+      name: "discrete_orthogonal",
+      kind: "discrete",
+      orthogonal: true,
+      windows: [[0, 1]],
+      period_s: null,
+    }];
+  }
+  if (!Array.isArray(raw)) throw loadError("network.bases 必须是数组");
+  if (!raw.length) throw loadError("network.bases 至少需要一个时间基底");
+  const out = [];
+  const seen = new Set();
+  raw.forEach((item, index) => {
+    const path = `network.bases[${index}]`;
+    if (!isPlainObject(item)) throw loadError(`${path} 必须是对象`);
+    rejectUnknownFields(item, new Set(["name", "kind", "orthogonal", "windows", "period_s"]), path);
+    const name = requireNonEmptyString(item.name, `${path}.name`);
+    if (seen.has(name)) throw loadError(`重复的基底 ${name}`);
+    seen.add(name);
+    const kind = item.kind ?? "discrete";
+    if (kind !== "discrete") throw loadError(`基底 ${name} 只支持离散正交时间模`);
+    if ((item.orthogonal ?? true) !== true) throw loadError(`基底 ${name} 必须正交`);
+    const windows = item.windows ?? [[0, 1]];
+    if (!Array.isArray(windows) || !windows.length) {
+      throw loadError(`${path}.windows 必须是非空数组`);
+    }
+    windows.forEach((window, widx) => {
+      const wpath = `${path}.windows[${widx}]`;
+      if (!Array.isArray(window) || window.length !== 2) {
+        throw loadError(`${wpath} 时间窗必须是 [start, end]`);
+      }
+      requireNonNegInt(window[0], `${wpath}[0]`);
+      requireNonNegInt(window[1], `${wpath}[1]`);
+      if (window[0] >= window[1]) throw loadError(`${wpath} 时间窗必须满足 start < end`);
+    });
+    if (windows.length !== 1 || windows[0][0] !== 0 || windows[0][1] !== 1) {
+      throw loadError(`${path}.windows 当前只支持每槽单个 (0, 1) 正交时间窗`);
+    }
+    let period = null;
+    if (item.period_s !== undefined && item.period_s !== null) {
+      period = requireFiniteNumber(item.period_s, `${path}.period_s`);
+      if (period <= 0) throw loadError(`${path}.period_s 必须为正`);
+    }
+    out.push({ name, kind: "discrete", orthogonal: true, windows: [[0, 1]], period_s: period });
+  });
+  return out;
+}
+
+function normalizeLoadedObservations(raw) {
+  const rawObs = raw === undefined || raw === null ? {} : raw;
+  if (!isPlainObject(rawObs)) throw loadError("observations 必须是对象");
+  rejectUnknownFields(rawObs, new Set(["targets", "start_slot", "xingqi"]), "observations");
+  const rawTargets = rawObs.targets ?? [];
+  if (!Array.isArray(rawTargets)) throw loadError("observations.targets 必须是数组");
+  const targets = rawTargets.map((item, index) => {
+    const path = `observations.targets[${index}]`;
+    if (!isPlainObject(item)) throw loadError(`${path} 必须是对象`);
+    rejectUnknownFields(item, new Set(["name", "unit", "terms"]), path);
+    const name = requireNonEmptyString(item.name, `${path}.name`);
+    const unit = item.unit === undefined ? "raw" : requireNonEmptyString(item.unit, `${path}.unit`);
+    if (!Array.isArray(item.terms)) throw loadError(`${path}.terms 必须是数组`);
+    const terms = item.terms.map((term, tidx) => {
+      const tpath = `${path}.terms[${tidx}]`;
+      if (!isPlainObject(term)) throw loadError(`${tpath} 必须是对象`);
+      rejectUnknownFields(term, new Set(["instance", "port", "offset", "weight"]), tpath);
+      const instance = requireNonEmptyString(term.instance, `${tpath}.instance`);
+      const port = term.port === undefined ? "out" : term.port;
+      if (port !== null && typeof port !== "string") {
+        throw loadError(`${tpath}.port 必须是字符串或 null`);
+      }
+      const offset = term.offset === undefined ? 0 : requireNonNegInt(term.offset, `${tpath}.offset`);
+      const weight = term.weight === undefined ? 1.0 : requireFiniteNumber(term.weight, `${tpath}.weight`);
+      return { instance, port, offset, weight };
+    });
+    return { name, unit, terms };
+  });
+  const rawStartSlot = rawObs.start_slot;
+  let startSlot = null;
+  if (rawStartSlot !== null && rawStartSlot !== undefined) {
+    if (typeof rawStartSlot !== "number" || !Number.isInteger(rawStartSlot) || rawStartSlot < 0) {
+      throw loadError("observations.start_slot 必须是非负整数");
+    }
+    startSlot = rawStartSlot;
+  }
+  const rawXg = rawObs.xingqi;
+  let xingqi = null;
+  if (rawXg !== undefined && rawXg !== null) {
+    if (!isPlainObject(rawXg)) throw loadError("observations.xingqi 必须是对象");
+    rejectUnknownFields(rawXg, new Set(["roles", "readout_offset"]), "observations.xingqi");
+    const rawRoles = rawXg.roles ?? {};
+    if (!isPlainObject(rawRoles)) throw loadError("observations.xingqi.roles 必须是对象");
+    rejectUnknownFields(rawRoles, new Set(["A", "B", "C", "D"]), "observations.xingqi.roles");
+    const roles = {};
+    for (const key of ["A", "B", "C", "D"]) {
+      const value = rawRoles[key];
+      if (value !== undefined && value !== null) {
+        requireNonEmptyString(value, `observations.xingqi.roles.${key}`);
+        roles[key] = value;
+      } else {
+        roles[key] = null;
+      }
+    }
+    let readoutOffset = 128;
+    if (rawXg.readout_offset !== undefined) {
+      if (typeof rawXg.readout_offset !== "number"
+          || !Number.isInteger(rawXg.readout_offset) || rawXg.readout_offset < 0) {
+        throw loadError("observations.xingqi.readout_offset 必须是非负整数");
+      }
+      readoutOffset = rawXg.readout_offset;
+    }
+    xingqi = { roles, readout_offset: readoutOffset };
+  }
+  return { targets, start_slot: startSlot, xingqi };
+}
+
+function normalizeLoadedRunDefaults(raw) {
+  const defaults = blankDesign().run_defaults;
+  if (raw === undefined || raw === null) return defaults;
+  if (!isPlainObject(raw)) throw loadError("run_defaults 必须是对象");
+  rejectUnknownFields(raw, new Set([
+    "mode", "warmup_slots", "acquisition_slots", "history", "budget_bytes",
+    "seed", "repeat", "gate_impl", "check_policy", "quadratures",
+  ]), "run_defaults");
+  const mode = raw.mode ?? defaults.mode;
+  if (mode !== "theory" && mode !== "sample") throw loadError("run_defaults.mode 必须是 theory 或 sample");
+  const warmup = raw.warmup_slots === undefined
+    ? defaults.warmup_slots : requireNonNegInt(raw.warmup_slots, "run_defaults.warmup_slots");
+  const acquisition = raw.acquisition_slots === undefined
+    ? defaults.acquisition_slots : requireNonNegInt(raw.acquisition_slots, "run_defaults.acquisition_slots", 1);
+  const history = raw.history ?? defaults.history;
+  if (history !== "bounded" && history !== "full") {
+    throw loadError("run_defaults.history 必须是 bounded 或 full");
+  }
+  const budget = raw.budget_bytes === undefined || raw.budget_bytes === null
+    ? null : requireNonNegInt(raw.budget_bytes, "run_defaults.budget_bytes", 1);
+  const seed = raw.seed === undefined
+    ? defaults.seed : requireNonNegInt(raw.seed, "run_defaults.seed");
+  const repeat = raw.repeat === undefined
+    ? defaults.repeat : requireNonNegInt(raw.repeat, "run_defaults.repeat");
+  const gate = raw.gate_impl ?? defaults.gate_impl;
+  if (gate !== "local" && gate !== "dense") throw loadError("run_defaults.gate_impl 必须是 local 或 dense");
+  const check = raw.check_policy ?? defaults.check_policy;
+  if (check !== "slot" && check !== "strict") {
+    throw loadError("run_defaults.check_policy 必须是 slot 或 strict");
+  }
+  const rawQuads = raw.quadratures ?? defaults.quadratures;
+  if (!Array.isArray(rawQuads)) throw loadError("run_defaults.quadratures 必须是数组");
+  const quadratures = [];
+  rawQuads.forEach((quad, index) => {
+    if ((quad !== "x" && quad !== "p") || quadratures.includes(quad)) {
+      throw loadError(`run_defaults.quadratures[${index}] 只能是互不重复的 x 或 p`);
+    }
+    quadratures.push(quad);
+  });
+  return {
+    mode,
+    warmup_slots: warmup,
+    acquisition_slots: acquisition,
+    history,
+    budget_bytes: budget,
+    seed,
+    repeat,
+    gate_impl: gate,
+    check_policy: check,
+    quadratures,
+  };
+}
+
 export function normalizeLoadedDesign(parsed, devices = state.devices) {
+  if (!isPlainObject(parsed)) {
+    throw loadError("文件内容不是对象");
+  }
+  if (parsed.schema !== undefined && parsed.schema !== "optical_network_v1") {
+    throw loadError(`不支持的文件格式 ${parsed.schema}`);
+  }
+  rejectUnknownFields(parsed, new Set([
+    "schema", "design_id", "revision", "library_version",
+    "network", "layout", "observations", "run_defaults",
+  ]), "");
   if (parsed.library_version !== undefined && typeof parsed.library_version !== "string") {
-    throw new Error("library_version 必须是字符串；当前画布未改变");
+    throw loadError("library_version 必须是字符串");
   }
-  if (typeof parsed.design_id !== "string" || !parsed.design_id) {
-    throw new Error("文件缺少有效的 design_id；当前画布未改变");
-  }
-  if (!parsed.network || typeof parsed.network !== "object"
+  const designId = requireNonEmptyString(parsed.design_id, "design_id");
+  const revision = parsed.revision === undefined
+    ? 0 : requireNonNegInt(parsed.revision, "revision");
+  if (!isPlainObject(parsed.network)
       || !Array.isArray(parsed.network.instances)
       || !Array.isArray(parsed.network.connections)) {
-    throw new Error("文件缺少有效的 network.instances/connections；当前画布未改变");
+    throw loadError("文件缺少有效的 network.instances/connections");
   }
-  for (const inst of parsed.network.instances) {
-    if (!inst || typeof inst !== "object" || typeof inst.id !== "string"
-        || typeof inst.kind !== "string" || !inst.id) {
-      throw new Error("文件包含无效 instance 条目；当前画布未改变");
-    }
-    if (!devices[inst.kind]) {
-      throw new Error(`文件包含未知器件类型 ${inst.kind}；当前画布未改变`);
-    }
+  rejectUnknownFields(
+    parsed.network,
+    new Set(["clock_period_s", "bases", "instances", "connections", "external_ports"]),
+    "network",
+  );
+  const catalogDevices = devices || {};
+  let clockPeriod = 40e-9;
+  if (parsed.network.clock_period_s !== undefined) {
+    clockPeriod = requireFiniteNumber(parsed.network.clock_period_s, "network.clock_period_s");
+    if (clockPeriod <= 0) throw loadError("network.clock_period_s 必须为正");
   }
-  for (const conn of parsed.network.connections) {
-    if (!conn || typeof conn !== "object" || typeof conn.id !== "string"
-        || !Array.isArray(conn.source) || conn.source.length !== 2
-        || !Array.isArray(conn.target) || conn.target.length !== 2) {
-      throw new Error("文件包含无效 connection 条目；当前画布未改变");
-    }
+  const bases = normalizeLoadedBases(parsed.network.bases);
+  const baseNames = new Set(bases.map((b) => b.name));
+  const externalPorts = parsed.network.external_ports ?? [];
+  if (!Array.isArray(externalPorts)) throw loadError("network.external_ports 必须是数组");
+  if (externalPorts.length) {
+    throw loadError("当前版本不支持把未实现封装当作有效器件，请先留空 network.external_ports");
   }
-  const rawLayout = parsed.layout && typeof parsed.layout === "object" ? parsed.layout : {};
+  const instanceIds = new Set();
+  const instanceKinds = new Map();
+  const instances = parsed.network.instances.map((inst, index) => {
+    const path = `network.instances[${index}]`;
+    if (!isPlainObject(inst)) throw loadError(`${path} 必须是对象`);
+    rejectUnknownFields(inst, new Set(["id", "kind", "version", "basis", "params"]), path);
+    const id = requireNonEmptyString(inst.id, `${path}.id`);
+    if (instanceIds.has(id)) throw loadError(`重复的实例 ID ${id}`);
+    instanceIds.add(id);
+    const kind = requireNonEmptyString(inst.kind, `${path}.kind`);
+    const device = catalogDevices[kind];
+    if (!device) throw loadError(`文件包含未知器件类型 ${kind}`);
+    const version = inst.version === undefined ? device.version : inst.version;
+    if (typeof version !== "number" || !Number.isInteger(version)) {
+      throw loadError(`${path}.version 必须是整数`);
+    }
+    if (version !== device.version) {
+      throw loadError(`${kind} 只支持版本 ${device.version}`);
+    }
+    const basis = inst.basis ?? "discrete_orthogonal";
+    if (typeof basis !== "string" || !baseNames.has(basis)) {
+      throw loadError(`实例 ${id} 使用了未声明的基底 ${basis}`);
+    }
+    const params = inst.params === undefined ? {} : inst.params;
+    if (!isPlainObject(params)) throw loadError(`${path}.params 必须是对象`);
+    for (const [key, value] of Object.entries(params)) {
+      const specs = device.params || {};
+      if (!(key in specs)) throw loadError(`${kind} 不支持参数 ${key}`);
+      validateParamValue(specs[key], value, `${path}.params.${key}`);
+    }
+    instanceKinds.set(id, kind);
+    return { id, kind, version, basis, params: clone(params) };
+  });
+  const connectionIds = new Set();
+  const connections = parsed.network.connections.map((conn, index) => {
+    const path = `network.connections[${index}]`;
+    if (!isPlainObject(conn)) throw loadError(`${path} 必须是对象`);
+    rejectUnknownFields(conn, new Set(["id", "source", "target"]), path);
+    const id = requireNonEmptyString(conn.id, `${path}.id`);
+    if (connectionIds.has(id)) throw loadError(`重复的连线 ID ${id}`);
+    connectionIds.add(id);
+    const endpoints = [];
+    for (const [key, direction] of [["source", "out"], ["target", "in"]]) {
+      const epath = `${path}.${key}`;
+      const endpoint = conn[key];
+      if (!Array.isArray(endpoint) || endpoint.length !== 2
+          || typeof endpoint[0] !== "string" || typeof endpoint[1] !== "string") {
+        throw loadError(`${epath} 必须是 [实例 ID, 端口名]`);
+      }
+      const [instId, portName] = endpoint;
+      if (!instanceKinds.has(instId)) {
+        throw loadError(`连线 ${id} 引用了不存在的实例 ${instId}`);
+      }
+      const device = catalogDevices[instanceKinds.get(instId)];
+      const port = (device?.ports || []).find((p) => p.name === portName);
+      if (!port || port.direction !== direction) {
+        throw loadError(`实例 ${instId} 没有方向为 ${direction} 的端口 ${portName}`);
+      }
+      endpoints.push([instId, portName]);
+    }
+    return { id, source: endpoints[0], target: endpoints[1] };
+  });
+  const rawLayout = parsed.layout === undefined || parsed.layout === null ? {} : parsed.layout;
+  if (!isPlainObject(rawLayout)) throw loadError("layout 必须是对象");
+  rejectUnknownFields(rawLayout, new Set(["title", "nodes", "view", "wires"]), "layout");
+  const title = rawLayout.title ?? "";
+  if (typeof title !== "string") throw loadError("layout.title 必须是字符串");
+  const rawNodes = rawLayout.nodes ?? {};
+  if (!isPlainObject(rawNodes)) throw loadError("layout.nodes 必须是对象");
   const nodes = {};
-  const rawNodes = rawLayout.nodes && typeof rawLayout.nodes === "object" ? rawLayout.nodes : {};
-  for (const inst of parsed.network.instances) {
-    const node = rawNodes[inst.id] && typeof rawNodes[inst.id] === "object" ? rawNodes[inst.id] : {};
-    nodes[inst.id] = {
-      name: typeof node.name === "string" ? node.name : inst.id,
-      x: clampCoord(node.x),
-      y: clampCoord(node.y),
+  for (const [nodeId, item] of Object.entries(rawNodes)) {
+    const path = `layout.nodes.${nodeId}`;
+    if (!instanceIds.has(nodeId)) throw loadError(`布局引用了不存在的实例 ${nodeId}`);
+    if (!isPlainObject(item)) throw loadError(`${path} 必须是对象`);
+    rejectUnknownFields(item, new Set(["name", "x", "y"]), path);
+    const name = item.name === undefined ? nodeId : item.name;
+    if (typeof name !== "string") throw loadError(`${path}.name 必须是字符串`);
+    const x = item.x === undefined ? 0 : requireFiniteNumber(item.x, `${path}.x`);
+    const y = item.y === undefined ? 0 : requireFiniteNumber(item.y, `${path}.y`);
+    nodes[nodeId] = {
+      name,
+      x: Math.max(-1e6, Math.min(1e6, x)),
+      y: Math.max(-1e6, Math.min(1e6, y)),
     };
-  }
-  const wires = {};
-  const rawWires = rawLayout.wires && typeof rawLayout.wires === "object" ? rawLayout.wires : {};
-  const connIds = new Set(parsed.network.connections.map((c) => c.id));
-  for (const [cid, wire] of Object.entries(rawWires)) {
-    if (!connIds.has(cid) || !wire || typeof wire !== "object" || !Array.isArray(wire.points)) continue;
-    const points = [];
-    for (const p of wire.points) {
-      if (!Array.isArray(p) || p.length !== 2) continue;
-      points.push([clampCoord(p[0]), clampCoord(p[1])]);
-    }
-    wires[cid] = { points };
   }
   if (rawLayout.view !== undefined
       && (rawLayout.view === null || typeof rawLayout.view !== "object" || Array.isArray(rawLayout.view))) {
-    throw new Error("layout.view 必须是对象；当前画布未改变");
+    throw loadError("layout.view 必须是对象");
   }
-  const rawView = rawLayout.view && typeof rawLayout.view === "object" ? rawLayout.view : {};
+  const rawView = rawLayout.view || {};
+  rejectUnknownFields(rawView, new Set(["x", "y", "zoom"]), "layout.view");
   const viewX = rawView.x === undefined ? 0 : requireViewNumber(rawView.x, "layout.view.x");
   const viewY = rawView.y === undefined ? 0 : requireViewNumber(rawView.y, "layout.view.y");
   const rawZoom = rawView.zoom === undefined ? 1 : requireViewNumber(rawView.zoom, "layout.view.zoom");
   if (rawZoom <= 0) {
-    throw new Error("layout.view.zoom 必须为正；当前画布未改变");
+    throw loadError("layout.view.zoom 必须为正");
   }
   const view = {
     x: viewX,
     y: viewY,
     zoom: Math.max(0.05, Math.min(8, rawZoom)),
   };
-  const rawObs = parsed.observations && typeof parsed.observations === "object" ? parsed.observations : {};
-  const targets = Array.isArray(rawObs.targets) ? rawObs.targets : [];
-  const rawStartSlot = rawObs.start_slot;
-  let startSlot = null;
-  if (rawStartSlot !== null && rawStartSlot !== undefined) {
-    if (typeof rawStartSlot !== "number" || !Number.isInteger(rawStartSlot) || rawStartSlot < 0) {
-      throw new Error("observations.start_slot 必须是非负整数；当前画布未改变");
-    }
-    startSlot = rawStartSlot;
+  const rawWires = rawLayout.wires ?? {};
+  if (!isPlainObject(rawWires)) throw loadError("layout.wires 必须是对象");
+  const wires = {};
+  for (const [wireId, wire] of Object.entries(rawWires)) {
+    const path = `layout.wires.${wireId}`;
+    if (!connectionIds.has(wireId)) throw loadError(`连线布局引用了不存在的连线 ${wireId}`);
+    if (!isPlainObject(wire)) throw loadError(`${path} 必须是对象`);
+    rejectUnknownFields(wire, new Set(["points"]), path);
+    const rawPoints = wire.points ?? [];
+    if (!Array.isArray(rawPoints)) throw loadError(`${path}.points 折点必须是数组`);
+    const points = rawPoints.map((p, pidx) => {
+      const ppath = `${path}.points[${pidx}]`;
+      if (!Array.isArray(p) || p.length !== 2) throw loadError(`${ppath} 折点必须是 [x, y]`);
+      return [
+        Math.max(-1e6, Math.min(1e6, requireFiniteNumber(p[0], `${ppath}[0]`))),
+        Math.max(-1e6, Math.min(1e6, requireFiniteNumber(p[1], `${ppath}[1]`))),
+      ];
+    });
+    wires[wireId] = { points };
   }
-  const rawXg = rawObs.xingqi && typeof rawObs.xingqi === "object" ? rawObs.xingqi : null;
-  let xingqi = null;
-  if (rawXg) {
-    let readoutOffset = 128;
-    if (rawXg.readout_offset !== undefined) {
-      if (typeof rawXg.readout_offset !== "number"
-          || !Number.isInteger(rawXg.readout_offset) || rawXg.readout_offset < 0) {
-        throw new Error("observations.xingqi.readout_offset 必须是非负整数；当前画布未改变");
-      }
-      readoutOffset = rawXg.readout_offset;
-    }
-    xingqi = {
-      roles: rawXg.roles && typeof rawXg.roles === "object" ? {
-        A: rawXg.roles.A ?? null,
-        B: rawXg.roles.B ?? null,
-        C: rawXg.roles.C ?? null,
-        D: rawXg.roles.D ?? null,
-      } : { A: null, B: null, C: null, D: null },
-      readout_offset: readoutOffset,
-    };
-  }
+  const observations = normalizeLoadedObservations(parsed.observations);
+  const runDefaults = normalizeLoadedRunDefaults(parsed.run_defaults);
   return {
-    ...parsed,
+    schema: "optical_network_v1",
+    design_id: designId,
+    revision,
     library_version: typeof parsed.library_version === "string" ? parsed.library_version : "1",
+    network: {
+      clock_period_s: clockPeriod,
+      bases,
+      instances,
+      connections,
+      external_ports: [],
+    },
     layout: {
-      ...rawLayout,
-      title: typeof rawLayout.title === "string" ? rawLayout.title : "",
+      title,
       nodes,
       view,
       wires,
     },
-    observations: {
-      ...rawObs,
-      targets,
-      start_slot: startSlot,
-      xingqi,
-    },
-    run_defaults: parsed.run_defaults && typeof parsed.run_defaults === "object"
-      ? parsed.run_defaults : blankDesign().run_defaults,
+    observations,
+    run_defaults: runDefaults,
   };
 }
 

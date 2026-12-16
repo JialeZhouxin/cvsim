@@ -255,8 +255,8 @@ def _normalize_settings(
             "settings.budget_bytes",
         )
     seed = base.get("seed", 0)
-    if not _is_int(seed):
-        _raise_settings("seed 必须是整数", "settings.seed")
+    if not _is_int(seed) or seed < 0:
+        _raise_settings("seed 必须是非负整数", "settings.seed")
     repeat = base.get("repeat", 0)
     if not _is_int(repeat) or repeat < 0:
         _raise_settings("repeat 必须是非负整数", "settings.repeat")

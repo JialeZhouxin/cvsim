@@ -909,10 +909,13 @@ def test_moments_cursor_survives_mid_list_finalize_append(
             "cursor": first["next_cursor"],
         },
     ).json()
-    assert [item["start_slot"] for item in second["items"]] == [7, 8]
+    assert [item["start_slot"] for item in second["items"]] == [7, 3, 8]
     assert second["total_items"] == 5
     assert second["next_cursor"] is None
     assert all("_seq" not in item for item in second["items"])
+    combined = [item["start_slot"] for item in first["items"] + second["items"]]
+    assert combined == [5, 6, 7, 3, 8]
+    assert len(combined) == len(set(combined))
 
 
 def test_worker_stored_limit_is_structured_failure(
@@ -926,3 +929,59 @@ def test_worker_stored_limit_is_structured_failure(
     assert status["status"] == "failed"
     assert status["error"]["code"] == "scale_limit"
     assert status["error"]["diagnostics"][0]["code"] == "scale_limit"
+
+
+def test_huge_numeric_input_is_structured_validation_error() -> None:
+    raw = _sample_design()
+    raw["network"]["instances"][0]["params"]["alpha"] = [10**400, 0]
+    validate = client.post("/network/validate", json={"design": raw})
+    assert validate.status_code == 200, validate.text
+    body = validate.json()
+    assert body["can_run"] is False
+    assert body["diagnostics"][0]["code"] == "invalid_parameter_value"
+    assert "network.instances[0].params.alpha[0]" in body["diagnostics"][0]["path"]
+
+    run = client.post("/network/runs", json={"design": raw})
+    assert run.status_code == 422, run.text
+    detail = run.json()["detail"]
+    assert detail["code"] == "invalid_parameter_value"
+    assert detail["diagnostics"][0]["code"] == "invalid_parameter_value"
+
+
+def test_negative_seed_rejected_at_file_and_settings_layers() -> None:
+    raw = _sample_design()
+    raw["run_defaults"]["seed"] = -1
+    validate = client.post("/network/validate", json={"design": raw})
+    assert validate.status_code == 200, validate.text
+    body = validate.json()
+    assert body["can_run"] is False
+    assert body["diagnostics"][0]["code"] == "invalid_parameter_value"
+    assert body["diagnostics"][0]["path"] == "run_defaults.seed"
+
+    run = client.post("/network/runs", json={"design": raw})
+    assert run.status_code == 422, run.text
+
+    raw["run_defaults"]["seed"] = 0
+    run = client.post(
+        "/network/runs",
+        json={"design": raw, "settings": {"seed": -1}},
+    )
+    assert run.status_code == 422, run.text
+    detail = run.json()["detail"]
+    assert detail["code"] == "invalid_settings"
+    assert detail["diagnostics"][0]["path"] == "settings.seed"
+
+
+def test_moments_results_expose_configured_target_units() -> None:
+    raw = _theory_design(acquisition=2)
+    raw["observations"]["targets"][0]["unit"] = "mV"
+    response = client.post("/network/runs", json={"design": raw})
+    assert response.status_code == 202, response.text
+    run_id = response.json()["run_id"]
+    status = _wait_terminal(run_id)
+    assert status["status"] == "completed", status
+    results = client.get(
+        f"/network/runs/{run_id}/results",
+        params={"channel": "moments", "start_slot": 0, "end_slot": 2},
+    ).json()
+    assert results["target_units"] == {"observations": {"a": "mV"}}

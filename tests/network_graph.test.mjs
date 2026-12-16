@@ -387,6 +387,75 @@ test("normalizeLoadedDesign rejects invalid start_slot, zoom and library_version
   );
 });
 
+test("normalizeLoadedDesign rejects corrupted fields without coercing them silently", () => {
+  const withExtra = { ...LOAD_BASE, unexpected: 1 };
+  assert.throws(() => normalizeLoadedDesign(withExtra, CATALOG.devices), /不支持的字段 unexpected/);
+  const badTarget = {
+    ...LOAD_BASE,
+    observations: { targets: [null] },
+  };
+  assert.throws(() => normalizeLoadedDesign(badTarget, CATALOG.devices), /observations\.targets\[0\] 必须是对象/);
+  const duplicateInstance = {
+    ...LOAD_BASE,
+    network: {
+      instances: [
+        { id: "c1", kind: "coherent", version: 1, basis: "discrete_orthogonal", params: {} },
+        { id: "c1", kind: "coherent", version: 1, basis: "discrete_orthogonal", params: {} },
+      ],
+      connections: [],
+    },
+  };
+  assert.throws(() => normalizeLoadedDesign(duplicateInstance, CATALOG.devices), /重复的实例 ID c1/);
+  const duplicateConnection = {
+    ...LOAD_BASE,
+    network: {
+      instances: [
+        ...LOAD_BASE.network.instances,
+        { id: "h1", kind: "homodyne", version: 1, basis: "discrete_orthogonal", params: {} },
+      ],
+      connections: [
+        { id: "w0", source: ["c1", "out"], target: ["h1", "in"] },
+        { id: "w0", source: ["c1", "out"], target: ["h1", "in"] },
+      ],
+    },
+  };
+  assert.throws(() => normalizeLoadedDesign(duplicateConnection, CATALOG.devices), /重复的连线 ID w0/);
+  const badEndpoint = {
+    ...LOAD_BASE,
+    network: {
+      instances: LOAD_BASE.network.instances,
+      connections: [{ id: "w0", source: ["c1", "out"], target: ["missing", "in"] }],
+    },
+  };
+  assert.throws(() => normalizeLoadedDesign(badEndpoint, CATALOG.devices), /不存在的实例 missing/);
+  for (const seed of [-1, 1.5, "0"]) {
+    assert.throws(
+      () => normalizeLoadedDesign({ ...LOAD_BASE, run_defaults: { seed } }, CATALOG.devices),
+      /run_defaults\.seed/,
+    );
+  }
+  assert.throws(
+    () => normalizeLoadedDesign({ ...LOAD_BASE, network: {
+      instances: [{ id: "c1", kind: "coherent", version: 1, basis: "discrete_orthogonal", params: { alpha: [1] } }],
+      connections: [],
+    } }, CATALOG.devices),
+    /params\.alpha 必须是 \[re, im\] 复数/,
+  );
+  assert.throws(
+    () => normalizeLoadedDesign({ ...LOAD_BASE, network: {
+      instances: [{ id: "c1", kind: "coherent", version: 1, basis: "discrete_orthogonal", params: { nope: 1 } }],
+      connections: [],
+    } }, CATALOG.devices),
+    /不支持参数 nope/,
+  );
+  assert.throws(
+    () => normalizeLoadedDesign({ ...LOAD_BASE, observations: { targets: [
+      { name: "a", terms: [{ instance: "c1", port: "out", offset: -1, weight: 1 }] },
+    ] } }, CATALOG.devices),
+    /terms\[0\]\.offset/,
+  );
+});
+
 test("mergeRunDefaults keeps legal values and skips failed numeric parses", () => {
   const current = blankDesign().run_defaults;
   const merged = mergeRunDefaults(current, {

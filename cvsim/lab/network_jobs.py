@@ -193,28 +193,25 @@ def _decode_cursor(cursor: str, *, with_query: bool) -> tuple[Any, ...]:
         raw = json.loads(cursor)
     except (TypeError, ValueError) as exc:
         raise ValueError("cursor 非法") from exc
-    expected_len = 4 if with_query else 3
+    expected_len = 2 if with_query else 3
     if not isinstance(raw, list) or len(raw) != expected_len:
         raise ValueError("cursor 非法")
-    setting_index, slot = raw[0], raw[1]
-    if (
-        not isinstance(setting_index, int)
-        or isinstance(setting_index, bool)
-        or not isinstance(slot, int)
-        or isinstance(slot, bool)
-    ):
+    setting_index = raw[0]
+    if not isinstance(setting_index, int) or isinstance(setting_index, bool):
         raise ValueError("cursor 非法")
     if with_query:
-        query, seq = raw[2], raw[3]
-        if (
-            not isinstance(query, str)
-            or not isinstance(seq, int)
-            or isinstance(seq, bool)
-        ):
+        seq = raw[1]
+        if not isinstance(seq, int) or isinstance(seq, bool):
             raise ValueError("cursor 非法")
-        return (setting_index, slot, query, seq)
+        return (setting_index, seq)
+    slot = raw[1]
     seq = raw[2]
-    if not isinstance(seq, int) or isinstance(seq, bool):
+    if (
+        not isinstance(slot, int)
+        or isinstance(slot, bool)
+        or not isinstance(seq, int)
+        or isinstance(seq, bool)
+    ):
         raise ValueError("cursor 非法")
     return (setting_index, slot, seq)
 
@@ -570,10 +567,11 @@ class NetworkJobManager:
                 )
 
             def moments_sort_key(item: Mapping[str, Any]) -> tuple[Any, ...]:
+                # Emission order: finalize can append incomplete windows with a
+                # smaller start_slot, so start_slot ordering would let a
+                # mid-run cursor skip them.
                 return (
                     setting_index.get(str(item.get("setting", "")), 0),
-                    int(item.get("start_slot", 0)),
-                    str(item.get("query", "")),
                     int(item.get("_seq", 0)),
                 )
 
@@ -652,7 +650,13 @@ class NetworkJobManager:
                 public.pop("_seq", None)
                 page.append(public)
             target_order: dict[str, list[str]] = {}
+            target_units: dict[str, dict[str, str]] = {}
             if channel == "moments":
+                design_units: dict[str, str] = {}
+                for target in prepared.design.observations.get("targets", []):
+                    name = target.get("name")
+                    if isinstance(name, str) and name not in design_units:
+                        design_units[name] = str(target.get("unit", "raw"))
                 for run in prepared.setting_runs:
                     if setting is not None and run.name != setting:
                         continue
@@ -660,6 +664,10 @@ class NetworkJobManager:
                         target_order[query.name] = [
                             target.name for target in query.targets
                         ]
+                        target_units[query.name] = {
+                            target.name: design_units.get(target.name, "raw")
+                            for target in query.targets
+                        }
             valid: bool | None
             if not page:
                 valid = None
@@ -698,6 +706,7 @@ class NetworkJobManager:
                     "settings": self._setting_identities(prepared),
                 },
                 "target_order": target_order,
+                "target_units": target_units,
                 "valid": valid,
                 "start_slot": start_slot,
                 "end_slot": end_slot,
@@ -858,8 +867,15 @@ class NetworkJobManager:
             if job.status == "queued" and not job.cancel_event.is_set():
                 job.status = "running"
         try:
-            iterator = self._run_factory(job.prepared)
-            for update in iterator:
+            iterator = iter(self._run_factory(job.prepared))
+            while True:
+                if job.cancel_event.is_set():
+                    cancelled = True
+                    break
+                try:
+                    update = next(iterator)
+                except StopIteration:
+                    break
                 with self._lock:
                     self._apply_update_locked(job, update)
                     if job.cancel_event.is_set():

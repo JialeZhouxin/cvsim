@@ -22,7 +22,6 @@ from cvsim.lab.network_run import (
     summarize_prepared,
 )
 from cvsim.tdm.catalog import (
-    DEFAULT_BASIS,
     DEFAULT_CLOCK_PERIOD_S,
     device_catalog,
 )
@@ -152,7 +151,7 @@ def network_schema() -> dict[str, Any]:
         "schema": SCHEMA,
         "library_version": catalog["library_version"],
         "clock_period_s": DEFAULT_CLOCK_PERIOD_S,
-        "default_basis": DEFAULT_BASIS,
+        "default_basis": catalog["default_basis"],
         "catalog": catalog,
         "run_modes": ["theory", "sample"],
         "history_policies": ["bounded", "full"],

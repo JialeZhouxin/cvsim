@@ -170,12 +170,22 @@ def _require_str(value: Any, path: str, *, allow_empty: bool = False) -> str:
     return value
 
 
+def _safe_float(value: Any, path: str, message: str) -> float:
+    """Convert finite numeric inputs without leaking OverflowError to HTTP."""
+    try:
+        return float(value)
+    except (OverflowError, ValueError) as exc:
+        raise _err("invalid_parameter_value", path, message) from exc
+
+
 def _finite_real(value: Any, path: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise _err("invalid_parameter_type", path, f"{path} 必须是实数")
-    if not math.isfinite(float(value)):
-        raise _err("invalid_parameter_value", path, f"{path} 必须是有限实数")
-    return float(value)
+    message = f"{path} 必须是有限实数"
+    number = _safe_float(value, path, message)
+    if not math.isfinite(number):
+        raise _err("invalid_parameter_value", path, message)
+    return number
 
 
 def _nonneg_int(value: Any, path: str, *, minimum: int = 0) -> int:
@@ -314,9 +324,11 @@ def _parse_bases(raw: Any) -> tuple[dict[str, Any], ...]:
 def _finite_checked_component(value: Any, path: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise _err("invalid_parameter_type", path, f"{path} 必须是实数")
-    if not math.isfinite(float(value)):
-        raise _err("invalid_parameter_value", path, f"{path} 必须是有限实数")
-    return float(value)
+    message = f"{path} 必须是有限实数"
+    number = _safe_float(value, path, message)
+    if not math.isfinite(number):
+        raise _err("invalid_parameter_value", path, message)
+    return number
 
 
 def _parse_params(kind: str, raw: Any, path: str) -> dict[str, Any]:
@@ -368,9 +380,10 @@ def _parse_params(kind: str, raw: Any, path: str) -> dict[str, Any]:
             continue
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise _err("invalid_parameter_type", ppath, f"{ppath} 必须是实数")
-        number = float(value)
+        message = f"{ppath} 必须是有限实数"
+        number = _safe_float(value, ppath, message)
         if not math.isfinite(number):
-            raise _err("invalid_parameter_value", ppath, f"{ppath} 必须是有限实数")
+            raise _err("invalid_parameter_value", ppath, message)
         domain = spec["domain"]
         if domain.get("kind") == "range" and (
             number < float(domain["min"]) or number > float(domain["max"])

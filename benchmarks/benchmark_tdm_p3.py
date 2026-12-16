@@ -1097,6 +1097,7 @@ def run_stream(
             result_summaries.append(_moment_result_summary(moment_result))
             if collect_results and moment_result.valid:
                 valid_results.append(moment_result)
+        delivery_elapsed_ns += max(time.perf_counter_ns() - delivery_began, 1)
         if archive_delivered:
             archive_began = time.perf_counter_ns()
             archived.append(
@@ -1112,7 +1113,6 @@ def run_stream(
                     moment_result.mean.nbytes + moment_result.covariance.nbytes
                 )
             archive_elapsed_ns += max(time.perf_counter_ns() - archive_began, 1)
-        delivery_elapsed_ns += max(time.perf_counter_ns() - delivery_began, 1)
 
         after_pending = (
             len(state.moment_state.pending)
@@ -2239,6 +2239,18 @@ def _physics_xingqi(
             "reference_sources": [P0_FIXTURE_REL, P2_REPORT_REL],
         }
     if case.query_kind == "outputs":
+        if case.quadrature != "x" or int(summary["start_slot"]) != 128:
+            return {
+                "case": case.name,
+                "reference": P0_FIXTURE_REL,
+                "reference_case": "baseline",
+                "query": case.query_kind,
+                "quadrature": case.quadrature,
+                "passed": False,
+                "reason": "unsupported_outputs_reference",
+                "tolerance_db": tol_db,
+                "tolerance_var": tol_var,
+            }
         order = (
             "A_0",
             "B_0",
