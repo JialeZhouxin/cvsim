@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gaussian Lab · 自由光路工作台 · optical_network_v1</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="network.css">
+</head>
+<body>
+<header class="lite network-header">
+  <div class="lite__brand">
+    <a class="btn btn--ghost" href="index.html" title="返回旧五线谱工作台">← 旧五线谱</a>
+    <span class="wordmark">Gaussian Lab</span>
+    <span class="badge">optical_network_v1 · 自由光路</span>
+    <span id="version-tag" class="mono lite__meta">optical_network_v1 —</span>
+  </div>
+  <div class="network-toolbar">
+    <label class="sr-only" for="title-input">设计标题</label>
+    <input id="title-input" class="input title-input" type="text" placeholder="设计标题" maxlength="120">
+    <button id="new-btn" type="button" class="btn btn--ghost">新建空白</button>
+    <button id="undo-btn" type="button" class="btn btn--ghost" disabled title="Ctrl+Z">撤销</button>
+    <button id="redo-btn" type="button" class="btn btn--ghost" disabled title="Ctrl+Shift+Z / Ctrl+Y">重做</button>
+    <button id="duplicate-btn" type="button" class="btn btn--ghost" disabled title="Ctrl+D">复制选中</button>
+    <button id="delete-btn" type="button" class="btn btn--ghost" disabled title="Delete">删除</button>
+    <button id="cancel-pending-btn" type="button" class="btn btn--ghost" hidden>取消接线</button>
+    <span class="toolbar-sep" aria-hidden="true"></span>
+    <button id="fit-btn" type="button" class="btn btn--ghost" title="适应全图">适应全图</button>
+    <button id="zoom-in-btn" type="button" class="btn btn--ghost" title="放大">＋</button>
+    <button id="zoom-out-btn" type="button" class="btn btn--ghost" title="缩小">－</button>
+    <span class="toolbar-sep" aria-hidden="true"></span>
+    <button id="save-btn" type="button" class="btn btn--ghost">保存 JSON</button>
+    <label class="btn btn--ghost" for="load-input">打开文件<input id="load-input" type="file" accept=".json,application/json" class="sr-only"></label>
+  </div>
+</header>
+
+<p id="design-meta" class="mono lite__meta network-meta" aria-live="polite"></p>
+
+<main class="network-workbench">
+  <aside class="panel network-palette" aria-label="器件库">
+    <div class="panel__head">
+      <h1>器件库</h1>
+      <span class="hint">点击或拖到画布</span>
+    </div>
+    <p class="hint">从空白画布开始，点击器件添加到画布；也可拖放到画布目标位置。</p>
+    <div id="palette" class="palette__groups"></div>
+    <p class="hint">悬空端口允许暂存；运行时需要接真空源、保留端、丢弃端或探测器。回路不会因为线条相交自动连通。</p>
+  </aside>
+
+  <section class="panel canvas-panel" aria-label="光路画布">
+    <div class="panel__head">
+      <h1>自由光路画布</h1>
+      <span class="hint">点输出端口再点输入端口接线；Esc 取消；空白拖动平移；Shift 拖动框选</span>
+    </div>
+    <div class="canvas-wrap" id="canvas-wrap">
+      <svg id="network-canvas" class="network-canvas" xmlns="http://www.w3.org/2000/svg"
+           role="application" aria-label="自由光路网络画布">
+        <defs>
+          <pattern id="canvas-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+            <path d="M 24 0 L 0 0 0 24" class="canvas-grid-line" fill="none"></path>
+          </pattern>
+        </defs>
+        <rect class="canvas-bg" x="0" y="0" width="100%" height="100%" fill="url(#canvas-grid)"></rect>
+        <g data-layer="viewport">
+          <g data-layer="edges"></g>
+          <g data-layer="nodes"></g>
+          <g data-layer="transient"></g>
+        </g>
+      </svg>
+      <div class="canvas-legend hint">
+        端口：◀ 输入 / ▶ 输出 · 光 / 经表示信号类型 · 延时器显示槽数×时钟
+      </div>
+    </div>
+    <div id="canvas-status" class="status" role="status" aria-live="polite"></div>
+  </section>
+
+  <aside class="panel inspector-panel" aria-label="参数与观测设置">
+    <div class="panel__head">
+      <h1>参数与观测</h1>
+    </div>
+    <div class="inspector-scroll">
+      <section id="inspector" class="inspector" aria-label="所选对象参数"></section>
+      <hr class="rule">
+      <section id="observations-panel" class="observations-panel" aria-label="观测设置"></section>
+      <hr class="rule">
+      <section id="settings-panel" class="settings-panel" aria-label="运行设置"></section>
+    </div>
+  </aside>
+
+  <section class="panel result-panel" id="result-panel" aria-label="运行与结果">
+    <div class="panel__head">
+      <h1>运行与结果</h1>
+      <div class="panel__actions">
+        <button id="toggle-results" type="button" class="btn btn--ghost" aria-expanded="true">收起</button>
+      </div>
+    </div>
+    <div class="result-body">
+      <div class="run-toolbar">
+        <button id="validate-btn" type="button" class="btn btn--ghost">校验并预估</button>
+        <button id="run-btn" type="button" class="btn btn--primary">运行</button>
+        <button id="cancel-btn" type="button" class="btn btn--ghost" disabled>取消</button>
+        <button id="release-btn" type="button" class="btn btn--ghost" disabled>释放结果</button>
+        <label class="hint" for="channel-select">结果通道</label>
+        <select id="channel-select" class="select mono" disabled>
+          <option value="records">records · 单轮记录</option>
+          <option value="moments">moments · 理论窗口</option>
+          <option value="retained">retained · 保留态</option>
+        </select>
+        <span id="retained-modes-wrap" class="inline-field" hidden>
+          <label class="hint" for="retained-modes">modes</label>
+          <input id="retained-modes" class="input mono" type="text" placeholder="用逗号分隔模式键">
+        </span>
+      </div>
+
+      <div class="run-grid">
+        <section class="validation-box" aria-label="校验与预估">
+          <h2 class="section-title">校验与预估</h2>
+          <div id="validation-status" class="status">尚未校验</div>
+          <div id="validation-suggestion" class="hint"></div>
+          <div id="diagnostics" class="diagnostics"></div>
+          <div id="validation-info" class="validation-info"></div>
+        </section>
+
+        <section class="run-box" aria-label="运行进度">
+          <h2 class="section-title">运行进度</h2>
+          <div id="run-error"></div>
+          <div id="run-status" class="run-status"></div>
+          <div id="progress-list" class="progress-list"></div>
+        </section>
+      </div>
+
+      <section class="results-box" aria-label="结果">
+        <div class="results-head">
+          <h2 class="section-title">结果</h2>
+          <div id="results-meta" class="results-meta"></div>
+        </div>
+        <div id="results-body" class="results-body"></div>
+      </section>
+    </div>
+  </section>
+</main>
+
+<script type="module" src="network_app.js"></script>
+</body>
+</html>

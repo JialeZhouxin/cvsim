@@ -207,10 +207,18 @@ def test_index_served():
     r = client.get("/")
     assert r.status_code == 200
     assert "text/html" in r.headers["content-type"]
+    rn = client.get("/network.html")
+    assert rn.status_code == 200
+    assert "text/html" in rn.headers["content-type"]
+    assert "network-canvas" in rn.text
 
 
 def test_assets_served():
-    for name in ("tokens.css", "style.css", "app.js"):
+    for name in (
+        "tokens.css", "style.css", "app.js",
+        "network.html", "network.css", "network_app.js", "network_canvas.js",
+        "network_graph.js", "network_params.js", "network_results.js",
+    ):
         r = client.get(f"/{name}")
         assert r.status_code == 200, name
 
@@ -293,12 +301,20 @@ def test_offline_guard_no_external_urls():
 
 
 def _served_frontend_files() -> set[str]:
-    """Frontend sources reachable from index.html (transitively via imports).
+    """Frontend sources reachable from index.html and network.html.
 
     Anchored on the served entry points, then followed through `from "./x.js"`.
+    CSS is linked from each entry page and must be swept too.
     """
-    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
-    entry = re.findall(r'<script[^>]+src="([^"]+)"', html)
+    entry: list[str] = []
+    linked: set[str] = set()
+    for page in ("index.html", "network.html"):
+        path = STATIC_DIR / page
+        if not path.is_file():
+            continue
+        html = path.read_text(encoding="utf-8")
+        entry.extend(re.findall(r'<script[^>]+src="([^"]+)"', html))
+        linked.update(re.findall(r'<link[^>]+href="([^"]+)"', html))
     seen: set[str] = set()
     queue = [name.lstrip("./") for name in entry]
     while queue:
@@ -308,8 +324,7 @@ def _served_frontend_files() -> set[str]:
         seen.add(name)
         js = (STATIC_DIR / name).read_text(encoding="utf-8")
         queue.extend(re.findall(r'from\s+"\./([\w.]+\.js)"', js))
-    # CSS is linked, not imported
-    seen.update(re.findall(r'<link[^>]+href="([^"]+)"', html))
+    seen.update(linked)
     return seen
 
 

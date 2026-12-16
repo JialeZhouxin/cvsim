@@ -33,7 +33,27 @@ class UnsupportedDeviceError(NetworkError):
 
 
 class CausalCycleError(TdmError):
-    """Instantaneous dependency cycle (no strictly positive delay on the loop)."""
+    """Instantaneous dependency cycle (no strictly positive delay on the loop).
+
+    ``path`` is the ordered instance cycle (first and last entries repeat the
+    closing node).  ``edges`` stores one ``(src_instance, src_port,
+    dst_instance, dst_port)`` tuple per hop and ``labels`` the matching
+    ``"src.port -> dst.port"`` strings, so the canvas can highlight the exact
+    bound ports without parsing the message.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        path: tuple[str, ...] | list[str] = (),
+        edges: tuple[tuple[str, str, str, str], ...] | list[tuple[str, str, str, str]] = (),
+        labels: tuple[str, ...] | list[str] = (),
+    ) -> None:
+        self.path = tuple(path)
+        self.edges = tuple(tuple(edge) for edge in edges)
+        self.labels = tuple(labels)
+        super().__init__(message)
 
 
 class StateError(TdmError):

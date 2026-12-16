@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
+from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 
 from cvsim.lab import (
@@ -24,6 +25,7 @@ from cvsim.lab import (
     sample_circuit,
     scan_circuit,
 )
+from cvsim.lab.network_api import router as network_router
 from cvsim.lab.result import serialize
 
 app = FastAPI(title="cvsim Lab (Gaussian/Fock)", version="0.2.0")
@@ -176,5 +178,18 @@ def fidelity(body: dict[str, Any]) -> dict[str, Any]:
 _STATIC_DIR = Path(__file__).resolve().parent / "static"
 if not _STATIC_DIR.is_dir():
     raise RuntimeError(f"Missing packaged lab assets: {_STATIC_DIR}")
+# Register each route directly: FastAPI 0.141 keeps include_router lazy via
+# _IncludedRouter, and the workbench contract expects concrete ordered routes
+# before the static mount.
+for _network_route in network_router.routes:
+    if not isinstance(_network_route, APIRoute):
+        continue
+    app.add_api_route(
+        _network_route.path,
+        _network_route.endpoint,
+        methods=sorted(_network_route.methods or ()),
+        name=_network_route.name,
+        tags=["network"],
+    )
 # Mount last so API routes keep precedence (FastAPI prefix swallowing).
 app.mount("/", StaticFiles(directory=_STATIC_DIR, html=True), name="static")

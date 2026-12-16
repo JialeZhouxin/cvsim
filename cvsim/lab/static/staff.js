@@ -3,7 +3,8 @@
    DOM/DnD work lives only inside initStaff. */
 "use strict";
 
-import { OPS, clampParam, cellOccupied, isComplexArray, modeListOf, stateNmode, visibleParams } from "./ops.js";
+import { OPS, clampParam, cellOccupied, isComplexArray, isRefObject, modeListOf, stateNmode, visibleParams } from "./ops.js";
+import { parseParam } from "./network_params.js";
 
 export const GATE_W = 72;   // px per x unit (gate cell width)
 export const ROW_H = 44;    // px per lane
@@ -412,23 +413,78 @@ export function initStaff(root, api) {
       const lab = document.createElement("span");
       lab.className = "param__name mono";
       lab.textContent = k;
-      // P0/V01a: read-only values, arrays **before** objects — an array is an
-      // object, and showing `[0, 1]` as `$ref → ?` hid the imaginary part.
+      // P0/V01a + P3A/V01b: complex values get explicit real/imag inputs.
       if (isComplexArray(node.params[k])) {
         const pair = node.params[k];
-        const badge = document.createElement("span");
-        badge.className = "param__name mono gate-card__feed";
-        badge.textContent = `${pair[0]} + ${pair[1]}i（JSON 编辑）`;
-        wrap.append(lab, badge);
+        const reInput = document.createElement("input");
+        reInput.type = "number";
+        reInput.step = "any";
+        reInput.className = "param__num mono param__complex-re";
+        reInput.value = String(pair[0]);
+        reInput.setAttribute("aria-label", `${k} re`);
+        const imInput = document.createElement("input");
+        imInput.type = "number";
+        imInput.step = "any";
+        imInput.className = "param__num mono param__complex-im";
+        imInput.value = String(pair[1]);
+        imInput.setAttribute("aria-label", `${k} im`);
+        const err = document.createElement("span");
+        err.className = "param__error hint";
+        const apply = () => {
+          const parsed = parseParam({ type: "complex", domain: { kind: "finite" } },
+            { re: reInput.value, im: imInput.value });
+          if (!parsed.ok) { err.textContent = parsed.error; return; }
+          err.textContent = "";
+          api.onComplexParam?.(node.id, k, parsed.value[0], parsed.value[1]);
+        };
+        reInput.addEventListener("change", apply);
+        imInput.addEventListener("change", apply);
+        wrap.append(lab, reInput, imInput, err);
         body.appendChild(wrap);
         continue;
       }
-      // B6: bosonic feedforward alpha = {$ref, gain} object — read-only badge
-      if (node.params[k] && typeof node.params[k] === "object") {
+      // B6/P3A: only valid feedforward readout refs get ref/gain inputs.
+      if (isRefObject(node.params[k])) {
         const o = node.params[k];
+        const refInput = document.createElement("input");
+        refInput.type = "text";
+        refInput.className = "param__num mono param__ref";
+        refInput.value = o.$ref ?? "";
+        refInput.setAttribute("aria-label", `${k} ref`);
+        const gainInput = document.createElement("input");
+        gainInput.type = "text";
+        gainInput.inputMode = "decimal";
+        gainInput.className = "param__num mono param__gain";
+        gainInput.value = o.gain === undefined ? "" : String(o.gain);
+        gainInput.setAttribute("aria-label", `${k} gain`);
+        const err = document.createElement("span");
+        err.className = "param__error hint";
+        const apply = () => {
+          const ref = refInput.value.trim();
+          if (!ref) { err.textContent = "引用名称不能为空"; return; }
+          let gain;
+          if (gainInput.value.trim() !== "") {
+            const g = Number(gainInput.value);
+            if (!Number.isFinite(g)) { err.textContent = "增益必须是有限数值"; return; }
+            gain = g;
+          } else if (o.gain !== undefined) {
+            // Clearing the gain text keeps the existing gain instead of dropping it.
+            gain = o.gain;
+            gainInput.value = String(o.gain);
+          }
+          err.textContent = "";
+          api.onRefParam?.(node.id, k, ref, gain);
+        };
+        refInput.addEventListener("change", apply);
+        gainInput.addEventListener("change", apply);
+        wrap.append(lab, refInput, gainInput, err);
+        body.appendChild(wrap);
+        continue;
+      }
+      if (node.params[k] && typeof node.params[k] === "object") {
         const badge = document.createElement("span");
         badge.className = "param__name mono gate-card__feed";
-        badge.textContent = `$ref → ${o.$ref ?? "?"} · gain ${o.gain ?? 1}（JSON 编辑）`;
+        badge.textContent = `${JSON.stringify(node.params[k])}（JSON 编辑）`;
         wrap.append(lab, badge);
         body.appendChild(wrap);
         continue;
@@ -444,13 +500,19 @@ export function initStaff(root, api) {
       num.className = "param__num mono";
       num.min = d.min;
       num.max = d.max;
-      num.step = d.step;
+      num.step = "any";
       num.value = node.params[k];
+      const err = document.createElement("span");
+      err.className = "param__error hint";
       const push = (v) => {
         // 夹紧单点在 ops.js（updateParam 同一函数）：手输越界值时控件显示
         // 必须与写回 state 的值一致；number 超 min/max 时浏览器不自行夹紧。
         const c = clampParam(node.op, k, v);
-        if (c === null) return;
+        if (c === null) {
+          err.textContent = String(v).trim() === "" ? "不能为空" : "数值非法";
+          return;
+        }
+        err.textContent = "";
         // 双控件同步：range 拖动 → num 回写；num 手输 → range 回写。
         range.value = c;
         num.value = c;
@@ -458,7 +520,7 @@ export function initStaff(root, api) {
       };
       range.addEventListener("input", () => push(range.value));
       num.addEventListener("change", () => push(num.value));
-      wrap.append(lab, range, num);
+      wrap.append(lab, range, num, err);
       body.appendChild(wrap);
     }
     if (!any) {

@@ -7,6 +7,7 @@ import {
   addNode, removeNode, placeSingle, completePlacing, moveNodeX,
   sortNodes, removeMode, updateParam, updateMode, toV1Json,
   cellOccupied, stateNmode, clampParam, visibleParams, tipFor,
+  updateComplexParam, updateRefParam,
 } from "../cvsim/lab/static/ops.js";
 // ticket 4: palette/backends derived from schema (ops.js mirrors deleted).
 import { deriveOps } from "../cvsim/lab/static/ops_schema.js";
@@ -1754,4 +1755,133 @@ test("P0: palette card.title 用当前 state.backend 调用 tipFor", async () =>
   const src = readFileSync(new URL("../cvsim/lab/static/editor.js", import.meta.url), "utf8");
   assert.ok(/card\.title = tipFor\(op, state\.backend\)/.test(src),
     "palette 的 hover 提示必须按当前后端选文案");
+});
+
+/* ── P3A/V01b: lossless Gaussian parameter editing ─────────────────────
+   The old editor gains explicit complex/ref edit entries while updateParam
+   keeps its scalar write protection.  Full precision, sign, squeeze axis,
+   measurement order and reference gain must survive two round trips. */
+
+test("V01b: negative beamsplitter angle keeps full precision through edit/reload", () => {
+  const NEG = -0.7853981633974483;
+  const payload = {
+    schema: "circuit_v1", nmode: 2, seed: 7,
+    view: { wigner_mode: 0, lim: 5.0, n: 64 },
+    ops: [{ id: "bs", op: "beamsplitter", modes: [0, 1], params: { theta: 0, phi: 0 } }],
+  };
+  let r = stateFromJson(payload);
+  assert.equal(r.error, undefined);
+  let node = updateParam(r.state.nodes[0], "theta", "-0.7853981633974483");
+  assert.equal(node.params.theta, NEG);
+  // Empty text and non-finite values do not overwrite the old value.
+  assert.equal(updateParam(node, "theta", "").params.theta, NEG);
+  assert.equal(updateParam(node, "theta", "NaN").params.theta, NEG);
+  assert.equal(clampParam("beamsplitter", "theta", "   "), null);
+  let doc = toV1Json({ ...r.state, nodes: [node] });
+  assert.equal(doc.ops[0].params.theta, NEG);
+  r = stateFromJson(doc);
+  assert.equal(r.error, undefined);
+  assert.equal(r.state.nodes[0].params.theta, NEG);
+  doc = toV1Json(r.state);
+  assert.equal(doc.ops[0].params.theta, NEG);
+  // Two unequal coherent inputs: out0=(in0-in1)/sqrt2, out1=(in0+in1)/sqrt2.
+  const U = bsUnitary(NEG);
+  const a = 1.3, b = 0.4;
+  const out0 = U[0][0].re * a + U[0][1].re * b;
+  const out1 = U[1][0].re * a + U[1][1].re * b;
+  assert.ok(Math.abs(out0 - (a - b) / Math.SQRT2) < 1e-12);
+  assert.ok(Math.abs(out1 - (a + b) / Math.SQRT2) < 1e-12);
+  const swapped0 = U[0][0].re * b + U[0][1].re * a;
+  const swapped1 = U[1][0].re * b + U[1][1].re * a;
+  assert.ok(Math.abs(swapped0 + out0) < 1e-12); // difference flips sign
+  assert.ok(Math.abs(swapped1 - out1) < 1e-12); // sum unchanged
+});
+
+test("V01b: pure imaginary and edited complex displacement round-trip", () => {
+  const payload = {
+    schema: "circuit_v1", nmode: 2, seed: 0,
+    view: { wigner_mode: 0, lim: 5.0, n: 64 },
+    ops: [{ id: "d", op: "displace", modes: [0], params: { alpha: [0, 1] } }],
+  };
+  let r = stateFromJson(payload);
+  assert.equal(r.error, undefined);
+  let node = r.state.nodes[0];
+  // Scalar updateParam must still protect the complex pair.
+  assert.deepEqual(updateParam(node, "alpha", 1.0).params.alpha, [0, 1]);
+  // Explicit complex edit validates both components.
+  node = updateComplexParam(node, "alpha", "0.30000000000000004", "-0.4000000000000001");
+  assert.deepEqual(node.params.alpha, [0.30000000000000004, -0.4000000000000001]);
+  assert.deepEqual(updateComplexParam(node, "alpha", "", "1").params.alpha,
+    [0.30000000000000004, -0.4000000000000001]);
+  assert.deepEqual(updateComplexParam(node, "alpha", "0", "NaN").params.alpha,
+    [0.30000000000000004, -0.4000000000000001]);
+  node = updateComplexParam(node, "alpha", "0", "1");
+  assert.deepEqual(node.params.alpha, [0, 1]);
+  let doc = toV1Json({ ...r.state, nodes: [node] });
+  assert.deepEqual(doc.ops[0].params.alpha, [0, 1]);
+  r = stateFromJson(doc);
+  assert.equal(r.error, undefined);
+  assert.deepEqual(r.state.nodes[0].params.alpha, [0, 1]);
+  doc = toV1Json(r.state);
+  assert.deepEqual(doc.ops[0].params.alpha, [0, 1]);
+});
+
+test("V01b: squeeze direction and phase switch round-trip", () => {
+  const payload = {
+    schema: "circuit_v1", nmode: 1, seed: 2,
+    view: { wigner_mode: 0, lim: 5.0, n: 64 },
+    ops: [{ id: "s", op: "squeeze", modes: [0], params: { r: 0.4, phi: 0 } }],
+  };
+  let r = stateFromJson(payload);
+  assert.equal(r.error, undefined);
+  let node = updateParam(r.state.nodes[0], "r", "-0.4");
+  node = updateParam(node, "phi", String(Math.PI / 2));
+  assert.equal(node.params.r, -0.4);
+  assert.equal(node.params.phi, Math.PI / 2);
+  let doc = toV1Json({ ...r.state, nodes: [node] });
+  r = stateFromJson(doc);
+  assert.equal(r.error, undefined);
+  assert.equal(r.state.nodes[0].params.r, -0.4);
+  assert.equal(r.state.nodes[0].params.phi, Math.PI / 2);
+  // Switch back to r>0, phi=0.
+  node = updateParam(updateParam(r.state.nodes[0], "r", "0.4"), "phi", "0");
+  doc = toV1Json({ ...r.state, nodes: [node] });
+  assert.equal(doc.ops[0].params.r, 0.4);
+  assert.equal(doc.ops[0].params.phi, 0);
+});
+
+test("V01b: multiple measurement order and legal reference gain round-trip", () => {
+  const payload = {
+    schema: "circuit_v1", nmode: 2, seed: 0,
+    view: { wigner_mode: 0, lim: 5.0, n: 64 },
+    ops: [
+      { id: "h0", op: "measure_homodyne", modes: [0], params: { name: "first", phi: 0 } },
+      { id: "h1", op: "measure_heterodyne", modes: [1], params: { name: "second" } },
+      { id: "h2", op: "measure_homodyne", modes: [0], params: { name: "third", phi: { $ref: "first", gain: 2 } } },
+    ],
+  };
+  let r = stateFromJson(payload);
+  assert.equal(r.error, undefined);
+  let nodes = r.state.nodes;
+  // Scalar edit cannot clobber the reference.
+  const h2 = nodes.find((n) => n.id === "h2") || nodes[2];
+  assert.deepEqual(updateParam(h2, "phi", 0.7).params.phi, { $ref: "first", gain: 2 });
+  const edited = updateRefParam(h2, "phi", "first", 0.75);
+  assert.deepEqual(edited.params.phi, { $ref: "first", gain: 0.75 });
+  // Clearing the gain field (undefined) keeps the existing gain.
+  assert.deepEqual(updateRefParam(edited, "phi", "second", undefined).params.phi, { $ref: "second", gain: 0.75 });
+  assert.deepEqual(updateRefParam(edited, "phi", "second", "").params.phi, { $ref: "first", gain: 0.75 });
+  // Illegal ref/gain keeps the old value.
+  assert.deepEqual(updateRefParam(edited, "phi", "", 1).params.phi, { $ref: "first", gain: 0.75 });
+  assert.deepEqual(updateRefParam(edited, "phi", "first", "x").params.phi, { $ref: "first", gain: 0.75 });
+  nodes = nodes.map((n) => (n === h2 ? edited : n));
+  let doc = toV1Json({ ...r.state, nodes });
+  assert.deepEqual(doc.ops.map((o) => o.id), ["h0", "h1", "h2"]);
+  assert.deepEqual(doc.ops.map((o) => o.op), ["homodyne", "heterodyne", "homodyne"]);
+  assert.deepEqual(doc.ops[2].params.phi, { $ref: "first", gain: 0.75 });
+  r = stateFromJson(doc);
+  assert.equal(r.error, undefined);
+  doc = toV1Json(r.state);
+  assert.deepEqual(doc.ops.map((o) => o.id), ["h0", "h1", "h2"]);
+  assert.deepEqual(doc.ops[2].params.phi, { $ref: "first", gain: 0.75 });
 });

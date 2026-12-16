@@ -422,19 +422,22 @@ def _direct_dependencies(inst: Instance) -> list[tuple[str, str]]:
     return pairs
 
 
+Edge = tuple[str, str, str, str]
+
+
 def _find_cycle(
-    nodes: list[str], adjacency: dict[str, list[tuple[str, str]]]
-) -> tuple[list[str], list[str]]:
+    nodes: list[str], adjacency: dict[str, list[tuple[str, str, Edge]]]
+) -> tuple[list[str], list[str], list[Edge]]:
     color: dict[str, int] = dict.fromkeys(nodes, 0)
     stack: list[tuple[str, str]] = []
-    edge_stack: list[str] = []
+    edge_stack: list[tuple[str, Edge]] = []
 
-    def visit(node: str) -> tuple[list[str], list[str]] | None:
+    def visit(node: str) -> tuple[list[str], list[str], list[Edge]] | None:
         color[node] = 1
-        for dst, label in adjacency.get(node, []):
+        for dst, label, edge in adjacency.get(node, []):
             if color.get(dst, 0) == 0:
                 stack.append((node, dst))
-                edge_stack.append(label)
+                edge_stack.append((label, edge))
                 found = visit(dst)
                 if found is not None:
                     return found
@@ -442,18 +445,19 @@ def _find_cycle(
                 edge_stack.pop()
             elif color.get(dst, 0) == 1:
                 if not stack:
-                    return [node, dst], [label]
+                    return [node, dst], [label], [edge]
                 start = next(
                     (i for i, (src, _) in enumerate(stack) if src == dst),
                     None,
                 )
                 if start is None:
                     if dst == node:
-                        return [node, dst], [label]
+                        return [node, dst], [label], [edge]
                     raise AssertionError(f"cycle reconstruction failed: {node} -> {dst}")
                 path = [stack[start][0]] + [end for _, end in stack[start:]] + [dst]
-                labels = edge_stack[start:] + [label]
-                return path, labels
+                labels = [item[0] for item in edge_stack[start:]] + [label]
+                edges = [item[1] for item in edge_stack[start:]] + [edge]
+                return path, labels, edges
         color[node] = 2
         return None
 
@@ -462,7 +466,7 @@ def _find_cycle(
             found = visit(node)
             if found is not None:
                 return found
-    return [], []
+    return [], [], []
 
 
 def check_causality(network: Network) -> tuple[str, ...]:
@@ -488,11 +492,15 @@ def check_causality(network: Network) -> tuple[str, ...]:
 
     validate_network(network, executable=False)
     by_id = {inst.id: inst for inst in network.instances}
-    adjacency: dict[str, list[tuple[str, str]]] = {inst.id: [] for inst in network.instances}
+    adjacency: dict[str, list[tuple[str, str, Edge]]] = {
+        inst.id: [] for inst in network.instances
+    }
     indegree: dict[str, int] = {inst.id: 0 for inst in network.instances}
 
-    def add_edge(src: str, dst: str, label: str) -> None:
-        adjacency[src].append((dst, label))
+    def add_edge(
+        src: str, dst: str, label: str, source_port: str, target_port: str
+    ) -> None:
+        adjacency[src].append((dst, label, (src, source_port, dst, target_port)))
         indegree[dst] += 1
 
     for conn in network.connections:
@@ -505,13 +513,13 @@ def check_causality(network: Network) -> tuple[str, ...]:
             # Strict integer delay breaks the instantaneous dependency.
             continue
         if dst_inst.kind == "delay":
-            add_edge(src_id, dst_id, label)
+            add_edge(src_id, dst_id, label, src_port, dst_port)
             continue
         direct = _direct_dependencies(dst_inst)
         outputs = {p.name for p in dst_inst.ports if p.direction == "out"}
         direct_inputs = {inp for inp, out in direct if out in outputs}
         if dst_port in direct_inputs or not outputs:
-            add_edge(src_id, dst_id, label)
+            add_edge(src_id, dst_id, label, src_port, dst_port)
 
     for ref in _collect_feedforward(network):
         if ref.total_delay == 0:
@@ -520,6 +528,8 @@ def check_causality(network: Network) -> tuple[str, ...]:
                 ref.target_instance,
                 f"{ref.source_instance}.{ref.source_port} -> "
                 f"{ref.target_instance}.{ref.target_param}",
+                ref.source_port,
+                ref.target_param,
             )
 
     ready: list[tuple[int, str]] = []
@@ -530,17 +540,20 @@ def check_causality(network: Network) -> tuple[str, ...]:
     while ready:
         _, node = heapq.heappop(ready)
         order.append(node)
-        for dst, _label in adjacency[node]:
+        for dst, _label, _edge in adjacency[node]:
             indegree[dst] -= 1
             if indegree[dst] == 0:
                 heapq.heappush(ready, (_rank(by_id[dst].kind), dst))
     if len(order) != len(network.instances):
-        path, labels = _find_cycle(sorted(by_id), adjacency)
+        path, labels, edges = _find_cycle(sorted(by_id), adjacency)
         detail = "; ".join(labels)
         raise CausalCycleError(
             "instantaneous causal cycle: "
             + " -> ".join(path)
-            + (f" [{detail}]" if detail else "")
+            + (f" [{detail}]" if detail else ""),
+            path=path,
+            edges=edges,
+            labels=labels,
         )
     return tuple(order)
 

@@ -13,6 +13,7 @@
 //: initial 字段单点语义（F7/B6）：parse/serialize/remap 集中在 initial.js，
 //: ops.js 序列化与 editor.js 状态机都从这里取，禁止再写 backend 三元式。
 import { serializeInitial } from "./initial.js";
+import { parseParam } from "./network_params.js";
 import { schemaTables } from "./schema_store.js";
 
 export const TAU = 2 * Math.PI;
@@ -377,6 +378,8 @@ export function visibleParams(op, backend) {
     原值返回，绝不能被 step 0.01 重写（见 updateParam 的只读保护）。 */
 export function clampParam(op, key, value) {
   const d = OPS[op]?.params?.[key];
+  if (typeof value === "string" && value.trim() === "") return null; // empty text must not become 0
+  if (typeof value === "boolean") return null;
   const v = Number(value);
   if (!d || !Number.isFinite(v)) return null; // 未知键 / NaN → 调用方拒绝
   return Math.min(Math.max(v, d.min), d.max);
@@ -410,6 +413,39 @@ export function updateParam(node, key, value) {
   const v = clampParam(node.op, key, value);
   if (v === null) return node; // OCR: unknown key / NaN rejected
   return { ...node, params: { ...node.params, [key]: v } };
+}
+
+/** P3A/V01b: explicit complex edit entry (real & imaginary components both
+    validated). Scalar updateParam keeps its read-only protection. */
+export function updateComplexParam(node, key, re, im) {
+  if (!node || !OPS[node.op]?.params?.[key]) return node;
+  const parsed = parseParam({ type: "complex", domain: { kind: "finite" } }, { re, im });
+  if (!parsed.ok) return node;
+  return { ...node, params: { ...node.params, [key]: parsed.value } };
+}
+
+/** P3A/V01b: explicit readout reference edit entry (reference name + gain). */
+export function updateRefParam(node, key, ref, gain) {
+  if (!node || !OPS[node.op]?.params?.[key]) return node;
+  const previous = node.params?.[key];
+  let next;
+  if (isRefObject(ref)) {
+    next = { ...ref };
+  } else {
+    if (typeof ref !== "string" || ref.trim() === "") return node;
+    next = { $ref: ref.trim() };
+    if (gain !== undefined) {
+      if (gain === null || typeof gain === "boolean") return node;
+      const g = typeof gain === "string" ? Number(gain.trim() === "" ? NaN : gain) : Number(gain);
+      if (!Number.isFinite(g)) return node;
+      next.gain = g;
+    } else if (isRefObject(previous) && previous.gain !== undefined) {
+      // Blank UI gain field must not silently erase an existing gain.
+      next.gain = previous.gain;
+    }
+  }
+  if (!isRefObject(next)) return node;
+  return { ...node, params: { ...node.params, [key]: next } };
 }
 
 export function updateMode(node, mode) {

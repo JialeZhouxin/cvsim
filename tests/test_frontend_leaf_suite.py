@@ -129,15 +129,16 @@ def test_leaf_tests_are_real_and_import_a_leaf() -> None:
 
 
 def test_leaf_test_count_matches_documented_baseline() -> None:
-    """Review §4.2/§4.3 says 9 leaf tests; §3.3 后是 12. Keep the number honest.
+    """Review §4.2/§4.3 says 9 leaf tests; §3.3 后是 12；P3 新增 3 个网络 leaf 后是 15.
 
     Not a magic constant to bump blindly: if this fails, either a leaf test was
     added (good — update the docs' count) or one was dropped (check why).
     """
     n = len(_discover_leaf_tests())
-    assert n == 12, (
-        f"expected 12 leaf tests (9 per review §4.2/§4.3 + the 3 leaves extracted "
-        f"in §3.3: backend_panels/scan_panel/chart_frame), found {n}. If you added "
+    assert n == 15, (
+        f"expected 15 leaf tests (9 per review §4.2/§4.3 + the 3 leaves extracted "
+        f"in §3.3: backend_panels/scan_panel/chart_frame + the 3 P3 network leaves: "
+        f"network_graph/network_params/network_results), found {n}. If you added "
         f"or removed one, update the count in "
         f"docs/review-09-18-module-boundaries.md (§4.2/§3.3) and here."
     )

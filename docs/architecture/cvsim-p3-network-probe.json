@@ -1,0 +1,1367 @@
+{
+  "browser": "Edg/159.0.4402.55",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "two": {
+    "validation": {
+      "status": "校验通过 · 可运行",
+      "info": "设计指纹 e3b817e22898cf604cada2236e3fc7f427324f9a9e338a3150eb2f2ad94ab1a9生效设置：mode=sample history=bounded warmup=0 acquisition=8 total=8 budget=67108864 B输出范围：[0, 8) 槽，采集区间 [0, 8)，总时长 320 ns测量设置 default：plan=3d56c27bdaef961613cdd624ca03cca1d65e1922c9e5bc016f21b5039de9376f · config=9d16622d822d438bf51380d63b6145ae1a8c8afb9845bf7fa9744cae3c76bc83 · query=—估算内存峰值 6232 B · 结果/响应预留 6656 B · 合计 12888 B模式峰值 4 模，末槽 3 模；预热 0 槽，采集 8 槽，运行 8 槽；查询数 0执行顺序（4 个事件）设置 default:coherent coherent (rank 0)beamsplitter beamsplitter (rank 1) ← coherent.out→in0, 延时 delay.out→in1homodyne homodyne (rank 2) ← beamsplitter.out0→indelay delay (rank 3) ← beamsplitter.out1→in",
+      "suggestion": "",
+      "diagnostics": [],
+      "diagText": ""
+    },
+    "fingerprintA": "e3b817e22898cf604cada2236e3fc7f427324f9a9e338a3150eb2f2ad94ab1a9",
+    "savedFile": "downloads/save-1/untitled.json",
+    "saved": {
+      "nodes": 4,
+      "wires": 4,
+      "connections": {
+        "w1": "coherent.out->beamsplitter.in0",
+        "w2": "beamsplitter.out0->homodyne.in",
+        "w3": "beamsplitter.out1->delay.in",
+        "w4": "delay.out->beamsplitter.in1"
+      },
+      "instances": [
+        {
+          "id": "coherent",
+          "kind": "coherent",
+          "params": {
+            "alpha": [
+              0.7,
+              0
+            ]
+          }
+        },
+        {
+          "id": "beamsplitter",
+          "kind": "beamsplitter",
+          "params": {
+            "theta": -0.7853981633974483,
+            "phi": 0
+          }
+        },
+        {
+          "id": "homodyne",
+          "kind": "homodyne",
+          "params": {
+            "phi": 0
+          }
+        },
+        {
+          "id": "delay",
+          "kind": "delay",
+          "params": {
+            "d": 3
+          }
+        }
+      ]
+    },
+    "fingerprintAfterEdit": "e3b817e22898cf604cada2236e3fc7f427324f9a9e338a3150eb2f2ad94ab1a9",
+    "screenshot": "cvsim-p3-network-two-path.png",
+    "runStatus": {
+      "status": "run_id=4bb4fcd4f8c9486295081e971a9946e5 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成",
+      "progress": "设置 default已完成已完成 8/8 槽 · 末槽 7 · 预热 0 槽 · 采集 8 槽 · 采集区间 [0, 8)总执行 8 槽 · 总时长 320 ns · 末槽时间 280 ns",
+      "error": "",
+      "identity": "run_id=4bb4fcd4f8c9486295081e971a9946e5 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成",
+      "historical": false,
+      "cards": 0,
+      "rows": 8
+    },
+    "delayedReturn": {
+      "actual": [
+        {
+          "k": 0,
+          "mean": 0.7000000000000001,
+          "variance": 0.5000000000000001,
+          "status": "run_id=3df48265642d4b66a8f14c8e1e712467 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成",
+          "cards": 1
+        },
+        {
+          "k": 1,
+          "mean": 0.7000000000000001,
+          "variance": 0.5000000000000001,
+          "status": "run_id=973076d4129d4620a7102badfa8dd530 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成",
+          "cards": 1
+        },
+        {
+          "k": 2,
+          "mean": 0.7000000000000001,
+          "variance": 0.5000000000000001,
+          "status": "run_id=492d53c507fe40d6b401c8f3c388f432 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成",
+          "cards": 1
+        },
+        {
+          "k": 3,
+          "mean": 0.20502525316941672,
+          "variance": 0.5000000000000001,
+          "status": "run_id=941d681f6b814fb39f430e8c7b2d9664 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成",
+          "cards": 1
+        }
+      ],
+      "expected": [
+        0.7,
+        0.7,
+        0.7,
+        0.20502525316941672
+      ],
+      "maxDiff": 1.1102230246251565e-16
+    }
+  },
+  "six": {
+    "validation": {
+      "status": "校验通过 · 可运行",
+      "info": "设计指纹 37cb85d09efe094408ff84d7eeb0c945ba4f3a1f43c594aa2bca26f7de676cda生效设置：mode=sample history=full warmup=0 acquisition=8 total=8 budget=67108864 B输出范围：[0, 8) 槽，采集区间 [0, 8)，总时长 320 ns测量设置 default：plan=b4353a0f3c3a24bf75450ef894a3b41f21c327dd83c98967a427e8aca6b38926 · config=ed2ff07fbaff7c71fb1e9c922228fb499a6bc4174c521812758a867541f58d68 · query=—估算内存峰值 145064 B · 结果/响应预留 82176 B · 合计 227240 B模式峰值 22 模，末槽 18 模；预热 0 槽，采集 8 槽，运行 8 槽；查询数 0执行顺序（18 个事件）设置 default:coherent coherent (rank 0)coherent coherent_2 (rank 0)coherent coherent_3 (rank 0)coherent coherent_4 (rank 0)coherent coherent_5 (rank 0)coherent coherent_6 (rank 0)beamsplitter beamsplitter (rank 1) ← coherent.out→in0, coherent_2.out→in1beamsplitter beamsplitter_2 (rank 1) ← coherent_3.out→in0, coherent_4.out→in1beamsplitter beamsplitter_3 (rank 1) ← coherent_5.out→in0, coherent_6.out→in1beamsplitter beamsplitter_4 (rank 1) ← beamsplitter.out0→in0, beamsplitter_2.out0→in1phase phase (rank 1) ← beamsplitter_3.out1→indiscard discard (rank 2) ← beamsplitter_2.out1→indiscard discard_2 (rank 2) ← beamsplitter_4.out0→inhomodyne homodyne (rank 2) ← beamsplitter.out1→inhomodyne homodyne_2 (rank 2) ← 延时 delay.out→inkeep keep (rank 2) ← beamsplitter_4.out1→inkeep keep_2 (rank 2) ← phase.out→indelay delay (rank 3) ← beamsplitter_3.out0→in",
+      "suggestion": "",
+      "diagnostics": [],
+      "diagText": ""
+    },
+    "targets": [
+      "homodyne",
+      "homodyne_2"
+    ],
+    "records": {
+      "maxDiff": 0,
+      "rows": 16
+    },
+    "retained": {
+      "meanDiff": 0,
+      "covDiff": 0,
+      "slots": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "keys": {
+        "modeKeys": [
+          "beamsplitter_4.out1@0:beamsplitter",
+          "beamsplitter_4.out1@1:beamsplitter",
+          "beamsplitter_4.out1@2:beamsplitter",
+          "beamsplitter_4.out1@3:beamsplitter",
+          "beamsplitter_4.out1@4:beamsplitter",
+          "beamsplitter_4.out1@5:beamsplitter",
+          "beamsplitter_4.out1@6:beamsplitter",
+          "beamsplitter_4.out1@7:beamsplitter",
+          "phase.out@0:phase",
+          "phase.out@1:phase",
+          "phase.out@2:phase",
+          "phase.out@3:phase",
+          "phase.out@4:phase",
+          "phase.out@5:phase",
+          "phase.out@6:phase",
+          "phase.out@7:phase"
+        ],
+        "outputKeys": [
+          "keep.in@0:keep",
+          "keep.in@1:keep",
+          "keep.in@2:keep",
+          "keep.in@3:keep",
+          "keep.in@4:keep",
+          "keep.in@5:keep",
+          "keep.in@6:keep",
+          "keep.in@7:keep",
+          "keep_2.in@0:keep",
+          "keep_2.in@1:keep",
+          "keep_2.in@2:keep",
+          "keep_2.in@3:keep",
+          "keep_2.in@4:keep",
+          "keep_2.in@5:keep",
+          "keep_2.in@6:keep",
+          "keep_2.in@7:keep"
+        ],
+        "ordering": true,
+        "title": "default · 槽 7 · 保留输出"
+      }
+    },
+    "screenshot": "cvsim-p3-network-six-path.png"
+  },
+  "xg": {
+    "validation": {
+      "status": "校验通过 · 可运行",
+      "info": "设计指纹 d6f33e2dc48fefa4ef197f8a07b752a5a4b5ed0245819d727a6cca98d5b7b1f7生效设置：mode=theory history=bounded warmup=128 acquisition=129 total=257 budget=67108864 B输出范围：[0, 257) 槽，采集区间 [128, 257)，总时长 10280 ns测量设置 x：plan=fe750589fc323d04c9c93b29a7a9b0d1dec5986d4f526ed288cb83a7a8efc7be · config=e1cb6f66a17d3a63651a922c6c48ece70dd192573f8ed65ce95117452eb7888c · query=39d7cd6ba374556c9ffb06be8b49ac9770c92cdb2e7d9a79baa7e465b6c459b6估算内存峰值 1244868 B · 结果/响应预留 7392 B · 合计 1252260 B模式峰值 133 模，末槽 129 模；预热 128 槽，采集 129 槽，运行 257 槽；查询数 2测量设置 p：plan=a93a223185dbdc84498f6572d566b8d0e3b6a5dc7675ae3907ef7021b014e113 · config=4192790f31f74e44219403605dde6c8420dd8f042f3661ff3899b189867145c3 · query=7e41cfb7e4bfa20bac87d33e4df0ea822c8bfef0a588411d381ca26545b5df25估算内存峰值 1244868 B · 结果/响应预留 7392 B · 合计 1252260 B模式峰值 133 模，末槽 129 模；预热 128 槽，采集 129 槽，运行 257 槽；查询数 2星启权重：标准权重；归一化 2；零化子顺序 delta_p_1, delta_x_1, delta_p_2, delta_x_2执行顺序（66 个事件）设置 x:squeezed squeezed (rank 0)squeezed squeezed_2 (rank 0)squeezed squeezed_3 (rank 0)squeezed squeezed_4 (rank 0)loss loss (rank 1) ← squeezed.out→inloss loss_2 (rank 1) ← squeezed_2.out→inbeamsplitter beamsplitter (rank 1) ← loss.out→in0, loss_2.out→in1loss loss_3 (rank 1) ← squeezed_3.out→inloss loss_4 (rank 1) ← squeezed_4.out→inbeamsplitter beamsplitter_2 (rank 1) ← loss_3.out→in0, loss_4.out→in1loss loss_5 (rank 1) ← beamsplitter.out0→inbeamsplitter beamsplitter_4 (rank 1) ← loss_5.out→in0, 延时 delay.out→in1loss loss_11 (rank 1) ← beamsplitter_4.out0→inloss loss_12 (rank 1) ← beamsplitter_4.out1→inloss loss_15 (rank 1) ← loss_11.out→inloss loss_16 (rank 1) ← loss_12.out→inloss loss_6 (rank 1) ← beamsplitter.out1→inloss loss_7 (rank 1) ← beamsplitter_2.out0→inbeamsplitter beamsplitter_3 (rank 1) ← loss_6.out→in0, loss_7.out→in1loss loss_10 (rank 1) ← beamsplitter_3.out1→inloss loss_8 (rank 1) ← beamsplitter_2.out1→inbeamsplitter beamsplitter_5 (rank 1) ← 延时 delay_2.out→in0, loss_8.out→in1loss loss_13 (rank 1) ← beamsplitter_5.out0→inloss loss_14 (rank 1) ← beamsplitter_5.out1→inloss loss_17 (rank 1) ← loss_13.out→inloss loss_18 (rank 1) ← loss_14.out→inloss loss_9 (rank 1) ← beamsplitter_3.out0→inhomodyne homodyne (rank 2) ← loss_15.out→inhomodyne homodyne_2 (rank 2) ← loss_16.out→inhomodyne homodyne_3 (rank 2) ← loss_17.out→inhomodyne homodyne_4 (rank 2) ← loss_18.out→indelay delay (rank 3) ← loss_9.out→indelay delay_2 (rank 3) ← loss_10.out→in设置 p:squeezed squeezed (rank 0)squeezed squeezed_2 (rank 0)squeezed squeezed_3 (rank 0)squeezed squeezed_4 (rank 0)loss loss (rank 1) ← squeezed.out→inloss loss_2 (rank 1) ← squeezed_2.out→inbeamsplitter beamsplitter (rank 1) ← loss.out→in0, loss_2.out→in1loss loss_3 (rank 1) ← squeezed_3.out→inloss loss_4 (rank 1) ← squeezed_4.out→inbeamsplitter beamsplitter_2 (rank 1) ← loss_3.out→in0, loss_4.out→in1loss loss_5 (rank 1) ← beamsplitter.out0→inbeamsplitter beamsplitter_4 (rank 1) ← loss_5.out→in0, 延时 delay.out→in1loss loss_11 (rank 1) ← beamsplitter_4.out0→inloss loss_12 (rank 1) ← beamsplitter_4.out1→inloss loss_15 (rank 1) ← loss_11.out→inloss loss_16 (rank 1) ← loss_12.out→inloss loss_6 (rank 1) ← beamsplitter.out1→inloss loss_7 (rank 1) ← beamsplitter_2.out0→inbeamsplitter beamsplitter_3 (rank 1) ← loss_6.out→in0, loss_7.out→in1loss loss_10 (rank 1) ← beamsplitter_3.out1→inloss loss_8 (rank 1) ← beamsplitter_2.out1→inbeamsplitter beamsplitter_5 (rank 1) ← 延时 delay_2.out→in0, loss_8.out→in1loss loss_13 (rank 1) ← beamsplitter_5.out0→inloss loss_14 (rank 1) ← beamsplitter_5.out1→inloss loss_17 (rank 1) ← loss_13.out→inloss loss_18 (rank 1) ← loss_14.out→inloss loss_9 (rank 1) ← beamsplitter_3.out0→inhomodyne homodyne (rank 2) ← loss_15.out→inhomodyne homodyne_2 (rank 2) ← loss_16.out→inhomodyne homodyne_3 (rank 2) ← loss_17.out→inhomodyne homodyne_4 (rank 2) ← loss_18.out→indelay delay (rank 3) ← loss_9.out→indelay delay_2 (rank 3) ← loss_10.out→in",
+      "suggestion": "",
+      "diagnostics": [],
+      "diagText": ""
+    },
+    "windows": {
+      "slots128": [
+        {
+          "query": "xingqi_x_nullifiers",
+          "valid": false,
+          "reason": "not_started",
+          "db": [],
+          "stats": false
+        },
+        {
+          "query": "xingqi_x_outputs",
+          "valid": false,
+          "reason": "not_started",
+          "db": [],
+          "stats": false
+        }
+      ],
+      "slots256": [
+        {
+          "query": "xingqi_x_nullifiers",
+          "valid": false,
+          "reason": "incomplete",
+          "db": [],
+          "stats": false
+        },
+        {
+          "query": "xingqi_x_outputs",
+          "valid": false,
+          "reason": "incomplete",
+          "db": [],
+          "stats": false
+        }
+      ]
+    },
+    "baseline": {
+      "ms": 22782,
+      "cards": [
+        {
+          "setting": "x",
+          "query": "xingqi_x_nullifiers",
+          "valid": true,
+          "start_slot": 128,
+          "end_slot": 257,
+          "targetOrder": "delta_x_1, delta_x_2",
+          "rows": [
+            {
+              "target": "delta_x_1",
+              "mean": "0",
+              "variance": "0.6516995872941383",
+              "db": "4.869825496966695",
+              "dbText": "4.869825497 dB"
+            },
+            {
+              "target": "delta_x_2",
+              "mean": "0",
+              "variance": "0.6516976245036816",
+              "db": "4.869838577078525",
+              "dbText": "4.869838577 dB"
+            }
+          ],
+          "text": "x · xingqi_x_nullifiers区间 [128, 257)（结束槽不含）· 状态：有效目标顺序：delta_x_1, delta_x_2目标均值方差零化子 dBdelta_x_100.65169958729413834.869825497 dBdelta_x_200.65169762450368164.869838577 dB真空归一化 2；dB = -10 log10(var / 2)，仅标准四路权重下成立。协方差delta_x_1delta_x_2delta_x_10.6516995872941383-0.05068488829181533delta_x_2-0.050684888291815330.6516976245036816",
+          "covRows": 2
+        },
+        {
+          "setting": "x",
+          "query": "xingqi_x_outputs",
+          "valid": true,
+          "start_slot": 128,
+          "end_slot": 257,
+          "targetOrder": "A_0, B_0, C_0, D_0, A_1, B_1, C_128, D_128",
+          "rows": [
+            {
+              "target": "A_0",
+              "mean": "0",
+              "variance": "2.0789232491583776",
+              "db": null,
+              "dbText": ""
+            },
+            {
+              "target": "B_0",
+              "mean": "0",
+              "variance": "2.0948726834731195",
+              "db": null,
+              "dbText": ""
+            },
+            {
+              "target": "C_0",
+              "mean": "0",
+              "variance": "2.0167610641496734",
+              "db": null,
+              "dbText": ""
+            },
+            {
+              "target": "D_0",
+              "mean": "0",
+              "variance": "2.0015927806782106",
+              "db": null,
+              "dbText": ""
+            },
+            {
+              "target": "A_1",
+              "mean": "0",
+              "variance": "2.0789232491583776",
+              "db": null,
+              "dbText": ""
+            },
+            {
+              "target": "B_1",
+              "mean": "0",
+              "variance": "2.0948726834731195",
+              "db": null,
+              "dbText": ""
+            },
+            {
+              "target": "C_128",
+              "mean": "0",
+              "variance": "2.0167610641496734",
+              "db": null,
+              "dbText": ""
+            },
+            {
+              "target": "D_128",
+              "mean": "0",
+              "variance": "2.0015927806782106",
+              "db": null,
+              "dbText": ""
+            }
+          ],
+          "text": "x · xingqi_x_outputs区间 [128, 257)（结束槽不含）· 状态：有效目标顺序：A_0, B_0, C_0, D_0, A_1, B_1, C_128, D_128目标均值方差A_002.0789232491583776B_002.0948726834731195C_002.0167610641496734D_002.0015927806782106A_102.0789232491583776B_102.0948726834731195C_12802.0167610641496734D_12802.0015927806782106协方差A_0B_0C_0D_0A_1B_1C_128D_128A_02.07892324915837760.086527343525221500-0.68127056403585570.6847028326789290.64826479057830.6450151780355786B_00.08652734352522152.094872683473119500-0.68470283267892920.68815239323018120",
+          "covRows": 8
+        },
+        {
+          "setting": "p",
+          "query": "xingqi_p_nullifiers",
+          "valid": true,
+          "start_slot": 128,
+          "end_slot": 257,
+          "targetOrder": "delta_p_1, delta_p_2",
+          "rows": [
+            {
+              "target": "delta_p_1",
+              "mean": "0",
+              "variance": "0.6516995872941383",
+              "db": "4.869825496966695",
+              "dbText": "4.869825497 dB"
+            },
+            {
+              "target": "delta_p_2",
+              "mean": "0",
+              "variance": "0.6516976245036816",
+              "db": "4.869838577078525",
+              "dbText": "4.869838577 dB"
+            }
+          ],
+          "text": "p · xingqi_p_nullifiers区间 [128, 257)（结束槽不含）· 状态：有效目标顺序：delta_p_1, delta_p_2目标均值方差零化子 dBdelta_p_100.65169958729413834.869825497 dBdelta_p_200.65169762450368164.869838577 dB真空归一化 2；dB = -10 log10(var / 2)，仅标准四路权重下成立。协方差delta_p_1delta_p_2delta_p_10.6516995872941383-0.05068488829181533delta_p_2-0.050684888291815330.6516976245036816",
+          "covRows": 2
+        },
+        {
+          "setting": "p",
+          "query": "xingqi_p_outputs",
+          "valid": true,
+          "start_slot": 128,
+          "end_slot": 257,
+          "targetOrder": "A_0, B_0, C_0, D_0, A_1, B_1, C_128, D_128",
+          "rows": [
+            {
+              "target": "A_0",
+              "mean": "0",
+              "variance": "2.0789232491583776",
+              "db": null,
+              "dbText": ""
+            },
+            {
+              "target": "B_0",
+              "mean": "0",
+              "variance": "2.0948726834731195",
+              "db": null,
+              "dbText": ""
+            },
+            {
+              "target": "C_0",
+              "mean": "0",
+              "variance": "2.0167610641496734",
+              "db": null,
+              "dbText": ""
+            },
+            {
+              "target": "D_0",
+              "mean": "0",
+              "variance": "2.0015927806782106",
+              "db": null,
+              "dbText": ""
+            },
+            {
+              "target": "A_1",
+              "mean": "0",
+              "variance": "2.0789232491583776",
+              "db": null,
+              "dbText": ""
+            },
+            {
+              "target": "B_1",
+              "mean": "0",
+              "variance": "2.0948726834731195",
+              "db": null,
+              "dbText": ""
+            },
+            {
+              "target": "C_128",
+              "mean": "0",
+              "variance": "2.0167610641496734",
+              "db": null,
+              "dbText": ""
+            },
+            {
+              "target": "D_128",
+              "mean": "0",
+              "variance": "2.0015927806782106",
+              "db": null,
+              "dbText": ""
+            }
+          ],
+          "text": "p · xingqi_p_outputs区间 [128, 257)（结束槽不含）· 状态：有效目标顺序：A_0, B_0, C_0, D_0, A_1, B_1, C_128, D_128目标均值方差A_002.0789232491583776B_002.0948726834731195C_002.0167610641496734D_002.0015927806782106A_102.0789232491583776B_102.0948726834731195C_12802.0167610641496734D_12802.0015927806782106协方差A_0B_0C_0D_0A_1B_1C_128D_128A_02.07892324915837760.0865273435252215000.6812705640358557-0.684702832678929-0.6482647905783-0.6450151780355786B_00.08652734352522152.0948726834731195000.6847028326789292-0.688152393230181",
+          "covRows": 8
+        }
+      ],
+      "nullifierDb": [
+        4.869825496966695,
+        4.869825496966695,
+        4.869838577078525,
+        4.869838577078525
+      ],
+      "nullifierMaxDiff": 1.9539925233402755e-14,
+      "portVarX": {
+        "A_0": 2.0789232491583776,
+        "B_0": 2.0948726834731195,
+        "maxDiff": 1.7763568394002505e-15
+      },
+      "covMaxDiff": {
+        "x": 2.220446049250313e-15,
+        "p": 2.220446049250313e-15
+      },
+      "expectedNullifierDb": [
+        4.869825496966714,
+        4.8698254969667145,
+        4.869838577078534,
+        4.869838577078539
+      ]
+    },
+    "screenshot": "cvsim-p3-network-xingqi-baseline.png",
+    "delay127": {
+      "actual": [
+        -3.336836617282948,
+        -3.349940484704078,
+        -3.3499385139415168,
+        -3.336834640565069
+      ],
+      "expected": [
+        -3.3368366172829447,
+        -3.3499404847040735,
+        -3.3499385139415128,
+        -3.3368346405650664
+      ],
+      "maxDiff": 4.440892098500626e-15
+    },
+    "tapSwap": {
+      "actual": [
+        4.8698254969667065,
+        4.8698254969667065,
+        4.869838577078537,
+        4.869838577078537
+      ],
+      "expected": [
+        4.869825496966713,
+        4.8698254969667145,
+        4.869838577078534,
+        4.8698385770785375
+      ],
+      "maxDiff": 7.993605777301127e-15,
+      "varA": 2.0948726834731195,
+      "varB": 2.0789232491583776,
+      "varDiff": 1.7763568394002505e-15
+    },
+    "screenshotFault": "cvsim-p3-network-xingqi-tap-swap.png",
+    "vacuum": {
+      "actual": {
+        "db": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "varA": 0.49999999999999994,
+        "varB": 0.49999999999999994
+      },
+      "expected": {
+        "nullifier_db": [
+          2.410818666383218e-15,
+          2.410818666383218e-15,
+          2.410818666383218e-15,
+          2.410818666383218e-15
+        ],
+        "port_var_x": {
+          "A_0": 0.4999999999999997,
+          "B_0": 0.4999999999999996
+        },
+        "tolerance_db": 1e-10,
+        "tolerance_var": 1e-10
+      },
+      "maxDiffZero": 0,
+      "maxDiffFixture": 2.410818666383218e-15,
+      "varDiff": 3.3306690738754696e-16
+    },
+    "screenshotVacuum": "cvsim-p3-network-xingqi-vacuum.png",
+    "lossless": {
+      "actual": {
+        "db": [
+          10.000000000000044,
+          10.000000000000044,
+          10.000000000000044,
+          10.000000000000044
+        ],
+        "varA": 2.5250000000000012,
+        "varB": 2.5250000000000012
+      },
+      "expected": {
+        "nullifier_db": [
+          10,
+          9.99999999999996,
+          10,
+          9.99999999999996
+        ],
+        "port_var_x": {
+          "A_0": 2.525,
+          "B_0": 2.525
+        },
+        "tolerance_db": 1e-10,
+        "tolerance_var": 1e-10
+      },
+      "maxDiff": 8.526512829121202e-14,
+      "maxDiffTen": 4.440892098500626e-14,
+      "varDiff": 1.3322676295501878e-15
+    },
+    "screenshotLossless": "cvsim-p3-network-xingqi-lossless.png"
+  },
+  "a7": {
+    "late": {
+      "oldRunId": "10b2bce50f0a4ba5bb89d27907ad39f1",
+      "newRunId": "ce3b47f0f4c040dd875f038188969f8d",
+      "rowsOld": 4000,
+      "rowsNew": 16,
+      "bannerEarly": "历史结果：当前设计已修改，以下结果对应提交时的设计与设置。",
+      "historicalTerminal": true
+    },
+    "busy": {
+      "busyRunId": "d921dce118a5440bac5ab2298cb855a3",
+      "busyError": "已有运行任务占用计算资源，请等待完成或先取消code: run_busyrun_busy: 已有运行任务占用计算资源，请等待完成或先取消 [network/runs]建议：等待当前任务完成或取消后再提交新的运行。",
+      "cancelStatus": "run_id=d921dce118a5440bac5ab2298cb855a3 · design=untitled rev=0 · mode=sample · history=bounded · 状态：取消",
+      "cancelUi": {
+        "cancelDisabled": true,
+        "releaseDisabled": false
+      },
+      "released": true,
+      "releaseServer": {
+        "status": 404,
+        "code": "run_released"
+      }
+    },
+    "narrow": {
+      "desktop": {
+        "scrollWidth": 1265,
+        "innerWidth": 1280
+      },
+      "narrow": {
+        "scrollWidth": 745,
+        "innerWidth": 760
+      },
+      "name": {
+        "rename": "主分束器_这是一个非常长的显示名称用于窄窗口可达性验证_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789",
+        "title": "主分束器_这是一个非常长的显示名称用于窄窗口可达性验证_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789 (beamsplitter) · 分束器",
+        "selected": true
+      },
+      "theta": "-0.7853981633974483",
+      "pendingVisibleNarrow": true,
+      "pendingHiddenNarrow": true,
+      "results": {
+        "rows": 16,
+        "tableVisible": true,
+        "tableWrapOverflow": "auto",
+        "scrollWidth": 745,
+        "innerWidth": 760
+      }
+    },
+    "screenshot": "cvsim-p3-a7-narrow.png",
+    "errors": {
+      "errors": [],
+      "console": [],
+      "external": []
+    }
+  },
+  "old": {
+    "alphaImport": {
+      "alpha01": [
+        0,
+        1
+      ],
+      "rbar01": {
+        "mode 0·x": 0.42426,
+        "mode 1·x": 1.4142,
+        "mode 0·p": -0.56569,
+        "mode 1·p": 0
+      },
+      "alphaEdit": [
+        0.3,
+        -0.4
+      ]
+    },
+    "beamsplitter": {
+      "theta": -0.7853981633974483,
+      "thetaCard": {
+        "number": "-0.7853981633974483",
+        "range": "-0.783185307179586"
+      },
+      "sumDiffBefore": 0,
+      "rbar": {
+        "mode 0·x": -0.9,
+        "mode 1·x": 1.7,
+        "mode 0·p": 0,
+        "mode 1·p": 0
+      },
+      "swapMaxDiff": 0
+    },
+    "saveReopen": {
+      "file": "circuit_v1.json",
+      "ops": [
+        {
+          "id": "d0",
+          "op": "displace",
+          "params": {
+            "alpha": [
+              0.4,
+              0
+            ]
+          },
+          "modes": [
+            0
+          ]
+        },
+        {
+          "id": "d1",
+          "op": "displace",
+          "params": {
+            "alpha": [
+              1.3,
+              0
+            ]
+          },
+          "modes": [
+            1
+          ]
+        },
+        {
+          "id": "n0",
+          "op": "beamsplitter",
+          "params": {
+            "theta": -0.7853981633974483,
+            "phi": 0
+          },
+          "modes": [
+            0,
+            1
+          ]
+        }
+      ],
+      "rbar": {
+        "mode 0·x": -0.9,
+        "mode 1·x": 1.7,
+        "mode 0·p": 0,
+        "mode 1·p": 0
+      }
+    },
+    "squeeze": {
+      "sqPos": {
+        "r": 0.4,
+        "vxx": 0.22466,
+        "vpp": 1.1128
+      },
+      "sqNeg": {
+        "r": -0.4,
+        "vxx": 1.1128,
+        "vpp": 0.22466
+      },
+      "reopenedR": -0.4,
+      "sqCardR": "-0.4",
+      "vxx": 1.1128,
+      "vpp": 0.22466
+    },
+    "measureRef": {
+      "order": [
+        [
+          "d0",
+          "displace",
+          null
+        ],
+        [
+          "h0",
+          "measure_homodyne",
+          "first"
+        ],
+        [
+          "h1",
+          "measure_homodyne",
+          "second"
+        ]
+      ],
+      "phi": {
+        "$ref": "first",
+        "gain": 0.75
+      },
+      "refCard": {
+        "ref": "first",
+        "gain": "2"
+      },
+      "errors": {
+        "badGain": "增益必须是有限数值",
+        "emptyRef": "引用名称不能为空"
+      }
+    },
+    "representations": [
+      {
+        "backend": "fock",
+        "ok": true,
+        "status": "ok · 128 ms",
+        "backendInJson": "fock",
+        "ops": 2
+      },
+      {
+        "backend": "bosonic",
+        "ok": true,
+        "status": "ok · 247 ms",
+        "backendInJson": "bosonic",
+        "ops": 2
+      },
+      {
+        "backend": "gaussian",
+        "ok": true,
+        "status": "ok · 11 ms",
+        "backendInJson": "gaussian",
+        "ops": 2
+      }
+    ]
+  },
+  "selectFallbacks": 0,
+  "checks": [
+    {
+      "name": "boot: 空白页 12 器件、0 节点 0 连线",
+      "ok": true,
+      "detail": "{\"palette\":[\"vacuum\",\"coherent\",\"squeezed\",\"beamsplitter\",\"phase\",\"displace\",\"loss\",\"delay\",\"homodyne\",\"heterodyne\",\"keep\",\"discard\"],\"nodes\":0,\"wires\":0}"
+    },
+    {
+      "name": "boot: 默认起始槽留空（null），不显式写 0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "two: 四节点放置",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "two: 相干源 alpha=0.7 输入无报错",
+      "ok": true,
+      "detail": "{\"error\":\"\",\"value\":\"\"}"
+    },
+    {
+      "name": "two: 负分束角全精度输入保留",
+      "ok": true,
+      "detail": "{\"value\":\"-0.7853981633974483\",\"error\":\"\"}"
+    },
+    {
+      "name": "two: 分束器 phi=0",
+      "ok": true,
+      "detail": "{\"value\":\"0\",\"error\":\"\"}"
+    },
+    {
+      "name": "two: 零差 phi=0",
+      "ok": true,
+      "detail": "{\"value\":\"0\",\"error\":\"\"}"
+    },
+    {
+      "name": "two: 延时 d=3（显示 120 ns）",
+      "ok": true,
+      "detail": "延时 3 槽 · 120 ns"
+    },
+    {
+      "name": "two: 4 实例 4 根线",
+      "ok": true,
+      "detail": "{\"nodes\":4,\"wires\":4}"
+    },
+    {
+      "name": "two: 校验通过",
+      "ok": true,
+      "detail": "校验通过 · 可运行"
+    },
+    {
+      "name": "two: 校验信息展示设计指纹",
+      "ok": true,
+      "detail": "e3b817e22898cf604cada2236e3fc7f427324f9a9e338a3150eb2f2ad94ab1a9"
+    },
+    {
+      "name": "two: 保存文件 schema/实例/线数",
+      "ok": true,
+      "detail": "{\"schema\":\"optical_network_v1\",\"n\":4,\"w\":4}"
+    },
+    {
+      "name": "two: 四个端点绑定写入文件",
+      "ok": true,
+      "detail": "{\"w1\":\"coherent.out->beamsplitter.in0\",\"w2\":\"beamsplitter.out0->homodyne.in\",\"w3\":\"beamsplitter.out1->delay.in\",\"w4\":\"delay.out->beamsplitter.in1\"}"
+    },
+    {
+      "name": "two: 保存文件保留负角原始值",
+      "ok": true,
+      "detail": "{\"theta\":-0.7853981633974483,\"phi\":0}"
+    },
+    {
+      "name": "two: 关闭页面后重开文件恢复 4 实例 4 连线",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "two: 重开后校验通过",
+      "ok": true,
+      "detail": "校验通过 · 可运行"
+    },
+    {
+      "name": "two: 重开后参数无损",
+      "ok": true,
+      "detail": "{\"thetaAfter\":\"-0.7853981633974483\",\"alphaReAfter\":\"0.7\",\"alphaImAfter\":\"0\",\"delayAfter\":\"3\"}"
+    },
+    {
+      "name": "two: 运行完成 8 槽 sample",
+      "ok": true,
+      "detail": "run_id=5a949b8326ed49bbb8799d404f286b4d · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成"
+    },
+    {
+      "name": "two: 8 条读数与 Python 参照逐槽一致",
+      "ok": true,
+      "detail": "{\"maxDiff\":0,\"first\":-0.08202695333170262,\"last\":-0.852393726764231}"
+    },
+    {
+      "name": "two: 槽 0 写入模式在槽 3 首次返回（8 槽有记录且参照一致）",
+      "ok": true,
+      "detail": "[[0,\"homodyne\",\"out\"],[1,\"homodyne\",\"out\"],[2,\"homodyne\",\"out\"],[3,\"homodyne\",\"out\"],[4,\"homodyne\",\"out\"],[5,\"homodyne\",\"out\"],[6,\"homodyne\",\"out\"],[7,\"homodyne\",\"out\"]]"
+    },
+    {
+      "name": "two: 保存重开不改变设计指纹",
+      "ok": true,
+      "detail": "{\"before\":\"e3b817e22898cf604cada2236e3fc7f427324f9a9e338a3150eb2f2ad94ab1a9\",\"after\":\"e3b817e22898cf604cada2236e3fc7f427324f9a9e338a3150eb2f2ad94ab1a9\"}"
+    },
+    {
+      "name": "two: 拖动分束器改变画布位置",
+      "ok": true,
+      "detail": "{\"beforeTransform\":\"translate(290 60)\",\"afterTransform\":\"translate(365 107)\"}"
+    },
+    {
+      "name": "two: 改显示名不改变稳定 ID",
+      "ok": true,
+      "detail": "{\"renamedLabel\":\"主分束器（改名测试）\",\"renamedTitle\":\"主分束器（改名测试） (beamsplitter) · 分束器\"}"
+    },
+    {
+      "name": "two: 移动和改名后仍校验通过",
+      "ok": true,
+      "detail": "校验通过 · 可运行"
+    },
+    {
+      "name": "two: 移动和改名不改变同种子轨迹",
+      "ok": true,
+      "detail": "{\"maxDiff\":0}"
+    },
+    {
+      "name": "two: 移动和改名不改变设计指纹",
+      "ok": true,
+      "detail": "{\"before\":\"e3b817e22898cf604cada2236e3fc7f427324f9a9e338a3150eb2f2ad94ab1a9\",\"after\":\"e3b817e22898cf604cada2236e3fc7f427324f9a9e338a3150eb2f2ad94ab1a9\"}"
+    },
+    {
+      "name": "two: 删除延时两段线后剩 2 根线且节点仍为 4",
+      "ok": true,
+      "detail": "{\"wires\":2,\"nodes\":4}"
+    },
+    {
+      "name": "two: 删除延时节点后剩 3 节点 2 线",
+      "ok": true,
+      "detail": "{\"wires\":2,\"nodes\":3}"
+    },
+    {
+      "name": "two: 去掉延时直连后校验指出回路",
+      "ok": true,
+      "detail": "[{\"code\":\"causal_cycle\",\"instance\":\"beamsplitter\",\"port\":\"\",\"path\":\"beamsplitter.out1 -> beamsplitter.in1\",\"connection\":\"\",\"text\":\"causal_cycle: instantaneous causal cycle: beamsplitter -> beamsplitter [beamsplitter.out1 -> beamsplitter.in1] [beamsplitter]\"}]"
+    },
+    {
+      "name": "two: 点击回路诊断有定位反馈",
+      "ok": true,
+      "detail": "已定位：beamsplitter"
+    },
+    {
+      "name": "two: 撤销修复回路后恢复 4 线并可运行",
+      "ok": true,
+      "detail": "{\"restoredWires\":4,\"status\":\"校验通过 · 可运行\"}"
+    },
+    {
+      "name": "two: 修复后再运行得到相同轨迹",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "two: 理论单槽窗口验证延时 3 槽返回（槽 0-2 为 0.7，槽 3 首次返回为 0.7·(1-1/√2)）",
+      "ok": true,
+      "detail": "{\"actual\":[{\"k\":0,\"mean\":0.7000000000000001,\"variance\":0.5000000000000001,\"status\":\"run_id=3df48265642d4b66a8f14c8e1e712467 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"cards\":1},{\"k\":1,\"mean\":0.7000000000000001,\"variance\":0.5000000000000001,\"status\":\"run_id=973076d4129d4620a7102badfa8dd530 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"cards\":1},{\"k\":2,\"mean\":0.7000000000000001,\"variance\":0.5000000000000001,\"status\":\"run_id=492d53c507fe40d6b401c8f3c388f432 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"cards\":1},{\"k\":3,\"mean\":0.20502525316941672,\"variance\":0.5000000000000001,\"status\":\"run_id=941d681f6b814fb39f430e8c7b2d9664 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"cards\":1}],\"expected\":[0.7,0.7,0.7,0.20502525316941672],\"maxDiff\":1.1102230246251565e-16}"
+    },
+    {
+      "name": "two: 控制台无错误、无外部请求",
+      "ok": true,
+      "detail": "{\"errors\":[],\"console\":[],\"external\":[]}"
+    },
+    {
+      "name": "six: 18 个实例放置顺序与角色对应",
+      "ok": true,
+      "detail": "{\"src\":[\"coherent\",\"coherent_2\",\"coherent_3\",\"coherent_4\",\"coherent_5\",\"coherent_6\"],\"bs\":[\"beamsplitter\",\"beamsplitter_2\",\"beamsplitter_3\",\"beamsplitter_4\"],\"dly\":\"delay\",\"ph\":\"phase\",\"hd\":[\"homodyne\",\"homodyne_2\"],\"dis\":[\"discard\",\"discard_2\"],\"keep\":[\"keep\",\"keep_2\"]}"
+    },
+    {
+      "name": "six: 18 实例 16 根线",
+      "ok": true,
+      "detail": "{\"nodes\":18,\"wires\":16}"
+    },
+    {
+      "name": "six: 两个零差终端绑定为观测目标",
+      "ok": true,
+      "detail": "[\"homodyne\",\"homodyne_2\"]"
+    },
+    {
+      "name": "six: bounded 历史拒绝保留端并说明原因",
+      "ok": true,
+      "detail": "[{\"code\":\"bounded_keep\",\"instance\":\"keep\",\"port\":\"in\",\"path\":\"\",\"connection\":\"\",\"text\":\"bounded_keep: 有界历史不支持保留端 'keep'，保留输出会随槽数无限增长 [keep.in]\"},{\"code\":\"bounded_keep\",\"instance\":\"keep_2\",\"port\":\"in\",\"path\":\"\",\"connection\":\"\",\"text\":\"bounded_keep: 有界历史不支持保留端 'keep_2'，保留输出会随槽数无限增长 [keep_2.in]\"}]"
+    },
+    {
+      "name": "six: full history 校验通过且显示 22 模峰值、末槽 18 模",
+      "ok": true,
+      "detail": "设计指纹 37cb85d09efe094408ff84d7eeb0c945ba4f3a1f43c594aa2bca26f7de676cda生效设置：mode=sample history=full warmup=0 acquisition=8 total=8 budget=67108864 B输出范围：[0, 8) 槽，采集区间 [0, 8)，总时长 320 ns测量设置 default：plan=b4353a0f3c3a24bf75450ef894a3b41f21c327dd83c98967a427e8aca6b38926 · config=ed2ff07fbaff7c71fb1e9c922228fb499a6bc4174c521812758a867541f58d68 · query=—估算内存峰值 145064 B · 结果/响应预留 82176 B · 合计 227240 B模式峰值 22 模，末槽 18 模；预热 0 槽，采集 8 槽，运行 8 槽；查询数 0执行顺序（18 个事件）设置 default:coherent coherent (rank 0)coherent co"
+    },
+    {
+      "name": "six: 保存文件 18 实例 16 线、history=full",
+      "ok": true,
+      "detail": "{\"instances\":18,\"connections\":16,\"history\":\"full\"}"
+    },
+    {
+      "name": "six: 关闭页面后重开恢复 18 实例 16 线",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "six: 重开后校验通过并保持全历史",
+      "ok": true,
+      "detail": "设计指纹 37cb85d09efe094408ff84d7eeb0c945ba4f3a1f43c594aa2bca26f7de676cda生效设置：mode=sample history=full warmup=0 acquisition=8 total=8 budget=67108864 B输出范围：[0, 8) 槽，采集区间 [0, 8)，总时长 320 ns测量设置 default：plan=b4353a0f3c3a24bf75450ef894a3b41f21c327dd83c98967a427e8aca6b38926 · config=ed2ff07fbaff7c71fb1e9c922"
+    },
+    {
+      "name": "six: 8 槽 sample 运行完成 16 条记录",
+      "ok": true,
+      "detail": "run_id=6eba185383c846f2b1756f3606bfc11d · design=untitled rev=0 · mode=sample · history=full · 状态：已完成"
+    },
+    {
+      "name": "six: 两路零差读数逐槽对照 Python",
+      "ok": true,
+      "detail": "{\"maxDiff\":0,\"keys\":[\"0:homodyne\",\"0:homodyne_2\",\"1:homodyne\",\"1:homodyne_2\"],\"sample\":[-0.6832234909795347,-0.6832234909795347]}"
+    },
+    {
+      "name": "six: 读数带单位 raw、实例与端口正确",
+      "ok": true,
+      "detail": "[{\"setting\":\"default\",\"slot\":0,\"instance\":\"homodyne\",\"port\":\"out\",\"op\":\"homodyne\",\"value\":\"-0.6832234909795347\",\"unit\":\"raw\"},{\"setting\":\"default\",\"slot\":0,\"instance\":\"homodyne_2\",\"port\":\"out\",\"op\":\"homodyne\",\"value\":\"1.084529661921025\",\"unit\":\"raw\"}]"
+    },
+    {
+      "name": "six: 切换 retained 通道返回保留态卡片",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "six: slot 7 保留态均值与 32×32 协方差对照 Python",
+      "ok": true,
+      "detail": "{\"slots\":[0,1,2,3,4,5,6,7],\"meanLen\":32,\"meanDiff\":0,\"covDiff\":0}"
+    },
+    {
+      "name": "six: 保留态 mode_keys/output_keys 各 16、xxpp 顺序",
+      "ok": true,
+      "detail": "{\"modeKeys\":[\"beamsplitter_4.out1@0:beamsplitter\",\"beamsplitter_4.out1@1:beamsplitter\",\"beamsplitter_4.out1@2:beamsplitter\",\"beamsplitter_4.out1@3:beamsplitter\",\"beamsplitter_4.out1@4:beamsplitter\",\"beamsplitter_4.out1@5:beamsplitter\",\"beamsplitter_4.out1@6:beamsplitter\",\"beamsplitter_4.out1@7:beamsplitter\",\"phase.out@0:phase\",\"phase.out@1:phase\",\"phase.out@2:phase\",\"phase.out@3:phase\",\"phase.out@4:phase\",\"phase.out@5:phase\",\"phase.out@6:phase\",\"phase.out@7:phase\"],\"outputKeys\":[\"keep.in@0:keep\",\"keep.in@1:keep\",\"keep.in@2:keep\",\"keep.in@3:keep\",\"keep.in@4:keep\",\"keep.in@5:keep\",\"keep.in@6:keep\",\"keep.in@7:keep\",\"keep_2.in@0:keep\",\"keep_2.in@1:keep\",\"keep_2.in@2:keep\",\"keep_2.in@3:keep\",\"keep_2.in@4:keep\",\"keep_2.in@5:keep\",\"keep_2.in@6:keep\",\"keep_2.in@7:keep\"],\"ordering\":true,\"title\":\"default · 槽 7 · 保留输出\"}"
+    },
+    {
+      "name": "six: 控制台无错误、无外部请求",
+      "ok": true,
+      "detail": "{\"errors\":[],\"console\":[],\"external\":[]}"
+    },
+    {
+      "name": "xg: 33 个实例放置",
+      "ok": true,
+      "detail": "{\"squeezed\":[\"squeezed\",\"squeezed_2\",\"squeezed_3\",\"squeezed_4\"],\"loss_src\":[\"loss\",\"loss_2\",\"loss_3\",\"loss_4\"],\"bs\":[\"beamsplitter\",\"beamsplitter_2\",\"beamsplitter_3\",\"beamsplitter_4\",\"beamsplitter_5\"],\"delay\":[\"delay\",\"delay_2\"],\"hd\":[\"homodyne\",\"homodyne_2\",\"homodyne_3\",\"homodyne_4\"]}"
+    },
+    {
+      "name": "xg: 33 实例 34 根线",
+      "ok": true,
+      "detail": "{\"nodes\":33,\"wires\":34}"
+    },
+    {
+      "name": "xg: 基线 128+129 槽校验通过，显示标准权重/归一化 2/零化子顺序",
+      "ok": true,
+      "detail": "设计指纹 d6f33e2dc48fefa4ef197f8a07b752a5a4b5ed0245819d727a6cca98d5b7b1f7生效设置：mode=theory history=bounded warmup=128 acquisition=129 total=257 budget=67108864 B输出范围：[0, 257) 槽，采集区间 [128, 257)，总时长 10280 ns测量设置 x：plan=fe750589fc323d04c9c93b29a7a9b0d1dec5986d4f526ed288cb83a7a8efc7be · config=e1cb6f66a17d3a63651a922c6c48ece70dd192573f8ed65ce95117452eb7888c · query=39d7cd6ba374556c9ffb06be8b49ac9770c92cdb2e7d9a79baa7e465b6c459b6估算内存峰值 1244868 B · 结果/响应预留 7392 B · 合计 1252260 B模式峰值 133 模，末槽 129 模；预热 128 槽，采集 129 槽，运行 257 槽；查询数 2测量设置 p：plan=a93a223185dbdc84498f6572d566b8d0e3b6a5dc7675ae3907ef7021b014e113 · config=4192790f31f74e44219403605dde6c8420dd8f042f3661ff3899b189867145c3 · query=7e41cfb7e4bfa20bac"
+    },
+    {
+      "name": "xg: 理论 x/p 两个测量设置独立列出",
+      "ok": true,
+      "detail": "{\"runs\":2}"
+    },
+    {
+      "name": "xg: 保存文件 33 实例 34 线，含星启角色与读数偏移",
+      "ok": true,
+      "detail": "{\"instances\":33,\"connections\":34,\"xgObs\":{\"roles\":{\"A\":\"homodyne\",\"B\":\"homodyne_2\",\"C\":\"homodyne_3\",\"D\":\"homodyne_4\"},\"readout_offset\":128},\"start\":null}"
+    },
+    {
+      "name": "xg: 关闭页面后重开恢复 33 实例 34 线",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "xg: 重开后角色绑定和设置保持",
+      "ok": true,
+      "detail": "{\"roleRestored\":[\"homodyne\",\"homodyne_2\",\"homodyne_3\",\"homodyne_4\"],\"settingsRestored\":{\"mode\":\"theory\",\"history\":\"bounded\",\"warmup\":\"128\",\"acq\":\"129\",\"qx\":true,\"qp\":true}}"
+    },
+    {
+      "name": "xg: 重开后校验通过",
+      "ok": true,
+      "detail": "校验通过 · 可运行"
+    },
+    {
+      "name": "xg: 128 槽无完整基线窗口，不输出统计量和 dB",
+      "ok": true,
+      "detail": "{\"cards\":[{\"query\":\"xingqi_x_nullifiers\",\"valid\":false,\"reason\":\"not_started\",\"db\":[],\"stats\":false},{\"query\":\"xingqi_x_outputs\",\"valid\":false,\"reason\":\"not_started\",\"db\":[],\"stats\":false}],\"results\":{\"hint\":\"无效窗口不输出统计量，也不计算零化子 dB。\",\"hasTable\":false,\"hasDb\":false},\"status\":\"run_id=23c88053e15242c2ad9fa12ce5d574c1 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\"}"
+    },
+    {
+      "name": "xg: 256 槽仍无完整基线窗口且显示未完成原因",
+      "ok": true,
+      "detail": "{\"cards\":[{\"query\":\"xingqi_x_nullifiers\",\"valid\":false,\"reason\":\"incomplete\",\"db\":[],\"stats\":false},{\"query\":\"xingqi_x_outputs\",\"valid\":false,\"reason\":\"incomplete\",\"db\":[],\"stats\":false}],\"status\":\"run_id=325de355b6e947aca0ae490f43d35577 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\"}"
+    },
+    {
+      "name": "xg: 基线 x+p 设置生效，总时长 10280 ns",
+      "ok": true,
+      "detail": "设计指纹 d6f33e2dc48fefa4ef197f8a07b752a5a4b5ed0245819d727a6cca98d5b7b1f7生效设置：mode=theory history=bounded warmup=128 acquisition=129 total=257 budget=67108864 B输出范围：[0, 257) 槽，采集区间 [128, 257)，总时长 10280 ns测量设置 x：plan=fe750589fc323d04c9c93b29a7a9b0d1dec5986d4f526ed288cb83a7a8efc7be · config=e1cb6f66a17d3a63651a922c6c48ece70dd192573f8ed65ce95117452eb7888c · query=39d7cd6ba374556c9ffb06be8b49ac9770c92cdb2e7d9a79baa7e465b6c459b6估算内存峰值 1244868 B · 结果/响应预留 7392 B · 合计 1252260 B模式峰值 133 模，末槽 129 模；预热 128 槽，"
+    },
+    {
+      "name": "xg: 运行完成并分别显示 x、p 两轴进度与 257 槽时间",
+      "ok": true,
+      "detail": "{\"status\":\"run_id=aec687c0078947238aeffd2832726e22 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"progress\":\"设置 x已完成已完成 257/257 槽 · 末槽 256 · 预热 128 槽 · 采集 129 槽 · 采集区间 [128, 257)总执行 257 槽 · 总时长 10280 ns · 末槽时间 10240 ns理论窗口已补齐（finalized）设置 p已完成已完成 257/257 槽 · 末槽 256 · 预热 128 槽 · 采集 129 槽 · 采集区间 [128, 257)总执行 257 槽 · 总时长 10280 ns · 末槽时间 10240 ns理论窗口已补齐（finalized）\",\"items\":[\"设置 x已完成已完成 257/257 槽 · 末槽 256 · 预热 128 槽 · 采集 129 槽 · 采集区间 [128, 257)总执行 257 槽 · 总时长 10280 ns · 末槽时间 10240 ns理论窗口已补齐（finalized）\",\"设置 p已完成已完成 257/257 槽 · 末槽 256 · 预热 128 槽 · 采集 129 槽 · 采集区间 [128, 257)总执行 257 槽 · 总时长 10280 ns · 末槽时间 10240 ns理论窗口已补齐（finalized）\"]}"
+    },
+    {
+      "name": "xg: 四张理论卡片齐全且全部有效、区间 [128, 257)",
+      "ok": true,
+      "detail": "[[\"x\",\"xingqi_x_nullifiers\",true,128,257,\"\"],[\"x\",\"xingqi_x_outputs\",true,128,257,\"\"],[\"p\",\"xingqi_p_nullifiers\",true,128,257,\"\"],[\"p\",\"xingqi_p_outputs\",true,128,257,\"\"]]"
+    },
+    {
+      "name": "xg: 八输出顺序 A_0,B_0,C_0,D_0,A_1,B_1,C_128,D_128",
+      "ok": true,
+      "detail": "{\"x\":\"A_0, B_0, C_0, D_0, A_1, B_1, C_128, D_128\",\"p\":\"A_0, B_0, C_0, D_0, A_1, B_1, C_128, D_128\"}"
+    },
+    {
+      "name": "xg: x/p 八输出协方差对照独立系数参照 atol=1e-10",
+      "ok": true,
+      "detail": "{\"xDiff\":2.220446049250313e-15,\"pDiff\":2.220446049250313e-15}"
+    },
+    {
+      "name": "xg: 四条零化子 dB 对照全精度夹具 atol=1e-10, rtol=0",
+      "ok": true,
+      "detail": "{\"maxDiff\":1.9539925233402755e-14,\"actual\":[4.869825496966695,4.869825496966695,4.869838577078525,4.869838577078525],\"expected\":[4.869825496966714,4.8698254969667145,4.869838577078534,4.869838577078539]}"
+    },
+    {
+      "name": "xg: 零化子目标顺序与固定顺序 delta_p_1,delta_x_1,delta_p_2,delta_x_2",
+      "ok": true,
+      "detail": "{\"x\":\"delta_x_1, delta_x_2\",\"p\":\"delta_p_1, delta_p_2\"}"
+    },
+    {
+      "name": "xg: 槽 128 的 A_0、B_0 方差对照夹具 atol=1e-10",
+      "ok": true,
+      "detail": "{\"varA\":2.0789232491583776,\"varB\":2.0948726834731195,\"expected\":{\"A_0\":2.078923249158376,\"B_0\":2.0948726834731177},\"maxDiff\":1.7763568394002505e-15}"
+    },
+    {
+      "name": "xg: 界面标注真空归一化 2 与 dB 公式",
+      "ok": true,
+      "detail": "x · xingqi_x_nullifiers区间 [128, 257)（结束槽不含）· 状态：有效目标顺序：delta_x_1, delta_x_2目标均值方差零化子 dBdelta_x_100.65169958729413834.869825497 dBdelta_x_200.65169762450368164.869838577 dB真空归一化 2；dB = -10 log10(var / 2)，仅标准四路权重下成立。协方差delta_x_1delta_x_2delta_x_10.6516995872941383-0.05068488829181533delta_x_2-0.050684888291815330.6516976245036816"
+    },
+    {
+      "name": "xg: 输出方差显示 dB 仅出现在零化子卡片",
+      "ok": true,
+      "detail": "{\"outRows\":[{\"target\":\"A_0\",\"mean\":\"0\",\"variance\":\"2.0789232491583776\",\"db\":null,\"dbText\":\"\"},{\"target\":\"B_0\",\"mean\":\"0\",\"variance\":\"2.0948726834731195\",\"db\":null,\"dbText\":\"\"},{\"target\":\"C_0\",\"mean\":\"0\",\"variance\":\"2.0167610641496734\",\"db\":null,\"dbText\":\"\"},{\"target\":\"D_0\",\"mean\":\"0\",\"variance\":\"2.0015927806782106\",\"db\":null,\"dbText\":\"\"},{\"target\":\"A_1\",\"mean\":\"0\",\"variance\":\"2.0789232491583776\",\"db\":null,\"dbText\":\"\"},{\"target\":\"B_1\",\"mean\":\"0\",\"variance\":\"2.0948726834731195\",\"db\":null,\"dbText\":\"\"},{\"target\":\"C_128\",\"mean\":\"0\",\"variance\":\"2.0167610641496734\",\"db\":null,\"dbText\":\"\"},{\"target\":\"D_128\",\"mean\":\"0\",\"variance\":\"2.0015927806782106\",\"db\":null,\"dbText\":\"\"}],\"nulRows\":[{\"target\":\"delta_x_1\",\"mean\":\"0\",\"variance\":\"0.6516995872941383\",\"db\":\"4.869825496966695\",\"dbText\":\"4.869825497 dB\"},{\"target\":\"delta_x_2\",\"mean\":\"0\",\"variance\":\"0.6516976245036816\",\"db\":\"4.869838577078525\",\"dbText\":\"4.869838577 dB\"}]}"
+    },
+    {
+      "name": "xg: 长臂 127 槽时界面显示末槽 128 模",
+      "ok": true,
+      "detail": "设计指纹 243481c68a9474a41292ceabd366fc257be0b9daf9ce1ad681a388e800c912bc生效设置：mode=theory history=bounded warmup=128 acquisition=129 total=257 budget=67108864 B输出范围：[0, 257) 槽，采集区间 [128, 257)，总时长 10280 ns测量设置 x：plan=a8f86381085de7280482c8227fb83d3bcad21f36df07de39141f04cc322ce488 · config=c5bb6c32d6b16653c3f47b81a3a2f859ef71c8ce51f582febb44f7532e5eae21 · query=39d7cd6ba374556c9ffb06be8b49ac9770c92cdb2"
+    },
+    {
+      "name": "xg: 长臂 127 四条零化子对照夹具 atol=1e-10，最差约 -3.34994 dB",
+      "ok": true,
+      "detail": "{\"actual\":[-3.336836617282948,-3.349940484704078,-3.3499385139415168,-3.336834640565069],\"expected\":[-3.3368366172829447,-3.3499404847040735,-3.3499385139415128,-3.3368346405650664],\"maxDiff\":4.440892098500626e-15}"
+    },
+    {
+      "name": "xg: 交换输出 A/B 损耗后四条零化子仍近似基线且符合夹具",
+      "ok": true,
+      "detail": "{\"actual\":[4.8698254969667065,4.8698254969667065,4.869838577078537,4.869838577078537],\"expected\":[4.869825496966713,4.8698254969667145,4.869838577078534,4.8698385770785375],\"maxDiff\":7.993605777301127e-15}"
+    },
+    {
+      "name": "xg: 交换 A/B 损耗后 A、B 方差互换",
+      "ok": true,
+      "detail": "{\"swapA\":2.0948726834731195,\"swapB\":2.0789232491583776,\"baselineA\":2.0789232491583776,\"baselineB\":2.0948726834731195,\"expected\":{\"A_0\":2.0948726834731177,\"B_0\":2.078923249158376},\"maxDiff\":1.7763568394002505e-15}"
+    },
+    {
+      "name": "xg: 真空极限四条零化子约 0 dB、A/B 方差约 0.5",
+      "ok": true,
+      "detail": "{\"actual\":{\"db\":[0,0,0,0],\"varA\":0.49999999999999994,\"varB\":0.49999999999999994},\"expected\":{\"nullifier_db\":[2.410818666383218e-15,2.410818666383218e-15,2.410818666383218e-15,2.410818666383218e-15],\"port_var_x\":{\"A_0\":0.4999999999999997,\"B_0\":0.4999999999999996},\"tolerance_db\":1e-10,\"tolerance_var\":1e-10},\"maxDiffZero\":0,\"maxDiffFixture\":2.410818666383218e-15,\"varDiff\":3.3306690738754696e-16}"
+    },
+    {
+      "name": "xg: 无损极限四条零化子约 10 dB、A/B 方差约 2.525",
+      "ok": true,
+      "detail": "{\"actual\":{\"db\":[10.000000000000044,10.000000000000044,10.000000000000044,10.000000000000044],\"varA\":2.5250000000000012,\"varB\":2.5250000000000012},\"expected\":{\"nullifier_db\":[10,9.99999999999996,10,9.99999999999996],\"port_var_x\":{\"A_0\":2.525,\"B_0\":2.525},\"tolerance_db\":1e-10,\"tolerance_var\":1e-10},\"maxDiff\":8.526512829121202e-14,\"maxDiffTen\":4.440892098500626e-14,\"varDiff\":1.3322676295501878e-15}"
+    },
+    {
+      "name": "xg: 控制台无错误、无外部请求",
+      "ok": true,
+      "detail": "{\"errors\":[],\"console\":[],\"external\":[]}"
+    },
+    {
+      "name": "a7: 空白搭建 5 节点 4 线并校验通过",
+      "ok": true,
+      "detail": "{\"ids\":[\"coherent\",\"coherent_2\",\"beamsplitter\",\"homodyne\",\"homodyne_2\"],\"val\":\"校验通过 · 可运行\"}"
+    },
+    {
+      "name": "a7: Shift 点击节点加选与再次点击取消，普通点击仍单选",
+      "ok": true,
+      "detail": "{\"singleSel\":[\"coherent\"],\"addSel\":[\"coherent\",\"coherent_2\"],\"removeSel\":[\"coherent_2\"]}"
+    },
+    {
+      "name": "a7: 光学输出重复扇出被拒绝并给出 optical_fanout 定位信息",
+      "ok": true,
+      "detail": "{\"status\":\"optical_fanout: 光学输出 coherent.out 不能复制扇出\",\"beforeBad\":{\"nodes\":5,\"wires\":4},\"afterFanout\":{\"nodes\":5,\"wires\":4}}"
+    },
+    {
+      "name": "a7: 经典输出与输入端点作起点均被拒绝，草稿保持 5 节点 4 线",
+      "ok": true,
+      "detail": "{\"classicalStatus\":\"经典读数通过可绑定参数的读数引用绑定，不能绘制光学连线\",\"inputStartStatus\":\"请从输出端口开始接线\",\"pendingHiddenAfterClassical\":true,\"afterBadWires\":{\"nodes\":5,\"wires\":4}}"
+    },
+    {
+      "name": "a7: 输入重复驱动被拒绝并给出 duplicate_drive 定位信息",
+      "ok": true,
+      "detail": "{\"status\":\"duplicate_drive: 输入端口 homodyne.in 已被 w3 驱动\",\"beforeDup7\":{\"nodes\":6,\"wires\":4},\"afterDup\":{\"nodes\":6,\"wires\":4}}"
+    },
+    {
+      "name": "a7: 未连接相移器的校验诊断可定位到器件/端口",
+      "ok": true,
+      "detail": "{\"diagnostics\":[{\"code\":\"missing_input\",\"instance\":\"phase\",\"port\":\"in\"}],\"diagLocated\":\"已定位：phase.in\"}"
+    },
+    {
+      "name": "a7: 相移参数切换为 ReadoutRef 后绑定到首个零差实例",
+      "ok": true,
+      "detail": "{\"boundSource\":true,\"bound\":\"homodyne\"}"
+    },
+    {
+      "name": "a7: 复制带外部读数引用的相移器生成副本并提示跨选区引用仍指向原实例",
+      "ok": true,
+      "detail": "{\"hasCopyId\":true,\"afterDupNode\":{\"nodes\":7,\"wires\":4},\"copyNotice\":\"复制后跨选区读数引用仍指向原实例，请确认或重新绑定：phase.theta → homodyne\",\"copyRef\":\"homodyne\"}"
+    },
+    {
+      "name": "a7: 复制后删除副本、Ctrl+Z 撤销恢复、Ctrl+Shift+Z 重做删除均保持节点计数正确",
+      "ok": true,
+      "detail": "{\"afterDelCopy\":{\"nodes\":6,\"wires\":4},\"afterUndoCopy\":{\"nodes\":7,\"wires\":4},\"afterRedoCopy\":{\"nodes\":6,\"wires\":4}}"
+    },
+    {
+      "name": "a7: Delete 删除相移器后 Ctrl+Z 恢复、Ctrl+Y 再删除，网络回到 5 节点 4 线并可运行",
+      "ok": true,
+      "detail": "{\"afterDeletePhase\":{\"nodes\":5,\"wires\":4},\"afterUndoPhase\":{\"nodes\":6,\"wires\":4},\"afterRedoPhase\":{\"nodes\":5,\"wires\":4},\"status\":\"校验通过 · 可运行\"}"
+    },
+    {
+      "name": "a7: 超长显示名显示省略号但 title 与输入保留原名，稳定 ID 不变且校验通过",
+      "ok": true,
+      "detail": "{\"title\":\"主分束器_这是一个非常长的显示名称用于窄窗口可达性验证_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789 (beamsplitter) · 分束器\",\"label\":\"主分束器_这是一个非常长的显示名称…\",\"renameValue\":\"主分束器_这是一个非常长的显示名称用于窄窗口可达性验证_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789\"}"
+    },
+    {
+      "name": "a7: 六类错误文件均给出原因，当前 5 节点 4 线、指纹和画布不变",
+      "ok": true,
+      "detail": "{\"fpBeforeBad\":\"3d907e6ce0da2fac447f02613ad55240d3e6ddb16b51d0df8159ade042170c51\",\"results\":[{\"name\":\"bad_json.json\",\"status\":\"文件不是合法 JSON，已保留当前画布和撤销栈\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"old_circuit_v1.json\",\"status\":\"这是旧五线谱 circuit_v1 文件，请到旧工作台 index.html 打开；当前画布未改变。\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"wrong_schema.json\",\"status\":\"不支持的文件格式 mystery_v1，请使用 optical_network_v1 文件；当前画布未改变。\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"wrong_version.json\",\"status\":\"器件库版本不匹配：文件 999，当前 1；当前画布未改变。\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"no_design_id.json\",\"status\":\"文件缺少有效的 design_id；当前画布未改变\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"unknown_kind.json\",\"status\":\"文件包含未知器件类型 flux_capacitor；当前画布未改变\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true}]}"
+    },
+    {
+      "name": "a7: 非法 library_version、start_slot 与 zoom 文件均拒绝且画布不变",
+      "ok": true,
+      "detail": "{\"results\":[{\"name\":\"bad_library_version.json\",\"status\":\"library_version 必须是字符串；当前画布未改变。\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"bad_start_slot.json\",\"status\":\"observations.start_slot 必须是非负整数；当前画布未改变\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"bad_zoom.json\",\"status\":\"layout.view.zoom 必须为正；当前画布未改变\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true}]}"
+    },
+    {
+      "name": "a7: 错误文件之后撤销栈仍可还原上一步参数编辑",
+      "ok": true,
+      "detail": "{\"alphaAfterUndoBad\":\"0.3\",\"alphaNow\":\"0.6\"}"
+    },
+    {
+      "name": "a7: 设置栏非法数值保留原合法值，保存文件可被后端解析",
+      "ok": true,
+      "detail": "{\"invalidSettingError\":\"采集槽数：槽数必须是整数\",\"savedAcq\":8,\"status\":200,\"canRun\":true}"
+    },
+    {
+      "name": "a7: 有未保存修改时新建/打开取消后保留当前画布、撤销栈与状态",
+      "ok": true,
+      "detail": "{\"newCancelStatus\":\"已取消新建，保留当前画布与撤销记录\",\"newCancelGraph\":{\"nodes\":5,\"wires\":4},\"newCancelFp\":\"f47e35fa29c1b38fc61f0e36f6e103c8e90ebfcdd64142e4e0dce31ec3387700\",\"newCancelAlpha\":\"0.55\",\"openCancelStatus\":\"已取消打开文件，保留当前画布与撤销记录\",\"openCancelGraph\":{\"nodes\":5,\"wires\":4},\"openCancelFp\":\"f47e35fa29c1b38fc61f0e36f6e103c8e90ebfcdd64142e4e0dce31ec3387700\",\"openCancelUndo\":true,\"fpBeforeConfirm\":\"f47e35fa29c1b38fc61f0e36f6e103c8e90ebfcdd64142e4e0dce31ec3387700\"}"
+    },
+    {
+      "name": "a7: 预算 1 字节时校验与运行均拒绝并在界面显示预算明细",
+      "ok": true,
+      "detail": "{\"info\":\"预算 1 字节；预估 4656 + 预留 9216 = 13872 字节\",\"diag\":[{\"code\":\"budget_exceeded\",\"instance\":\"\",\"port\":\"\",\"path\":\"settings.budget_bytes\",\"connection\":\"\",\"text\":\"budget_exceeded: 预估内存 4656 字节加结果与响应预留 9216 字节（共 13872 字节）超过预算 1 字节 [settings.budget_bytes]\"}],\"runError\":\"预估内存 4656 字节加结果与响应预留 9216 字节（共 13872 字节）超过预算 1 字节code: budget_exceededbudget_exceeded: 预估内存 4656 字节加结果与响应预留 9216 字节（共 13872 字节）超过预算 1 字节 [settings.budget_bytes]建议：建议缩短采集或预热窗口、减少输出目标或保留端，或者提高 budget_bytes 后重试。预算 1 字节，预估 4656 + 预留 9216 = 13872 字节\",\"noJobAfterBudget\":true}"
+    },
+    {
+      "name": "a7: 预算恢复后校验通过",
+      "ok": true,
+      "detail": "校验通过 · 可运行"
+    },
+    {
+      "name": "a7: 运行中修改设计后旧任务完成并显示历史结果横幅，结果仍保留",
+      "ok": true,
+      "detail": "{\"sawRunning\":true,\"lateRunId\":\"10b2bce50f0a4ba5bb89d27907ad39f1\",\"bannerEarly\":\"历史结果：当前设计已修改，以下结果对应提交时的设计与设置。\",\"lateTerminal\":{\"status\":\"run_id=10b2bce50f0a4ba5bb89d27907ad39f1 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成历史结果：当前设计已修改，以下结果对应提交时的设计与设置。\",\"progress\":\"设置 default已完成已完成 2000/2000 槽 · 末槽 1999 · 预热 0 槽 · 采集 2000 槽 · 采集区间 [0, 2000)总执行 2000 槽 · 总时长 80000 ns · 末槽时间 79960 ns\",\"error\":\"\",\"identity\":\"run_id=10b2bce50f0a4ba5bb89d27907ad39f1 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成\",\"historical\":true,\"cards\":0,\"rows\":4000},\"lateIdentity\":\"run_id=10b2bce50f0a4ba5bb89d27907ad39f1 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成\"}"
+    },
+    {
+      "name": "a7: 按当前设计再次运行替换旧结果并清除历史横幅",
+      "ok": true,
+      "detail": "{\"oldRunId\":\"10b2bce50f0a4ba5bb89d27907ad39f1\",\"newRunId\":\"ce3b47f0f4c040dd875f038188969f8d\",\"status\":\"run_id=ce3b47f0f4c040dd875f038188969f8d · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成\",\"historical\":false,\"rows\":16}"
+    },
+    {
+      "name": "a7: 运行中再次提交返回忙碌错误，原任务继续占用",
+      "ok": true,
+      "detail": "{\"sawBusyRunning\":true,\"sawBusyError\":true,\"busyRunId\":\"d921dce118a5440bac5ab2298cb855a3\",\"busyError\":\"已有运行任务占用计算资源，请等待完成或先取消code: run_busyrun_busy: 已有运行任务占用计算资源，请等待完成或先取消 [network/runs]建议：等待当前任务完成或取消后再提交新的运行。\",\"busyIdentityAfter\":\"run_id=d921dce118a5440bac5ab2298cb855a3 · design=untitled rev=0 · mode=sample · history=bounded · 状态：采集中\"}"
+    },
+    {
+      "name": "a7: 取消运行后到达已取消终态，取消按钮禁用且释放按钮可用",
+      "ok": true,
+      "detail": "{\"status\":\"run_id=d921dce118a5440bac5ab2298cb855a3 · design=untitled rev=0 · mode=sample · history=bounded · 状态：取消\",\"cancelUi\":{\"cancelDisabled\":true,\"releaseDisabled\":false}}"
+    },
+    {
+      "name": "a7: 释放后界面标为已释放、结果清空且服务端返回 404 run_released",
+      "ok": true,
+      "detail": "{\"released\":true,\"releaseUi\":{\"identity\":\"run_id=d921dce118a5440bac5ab2298cb855a3 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已释放\",\"resultsText\":\"等待结果数据...\"},\"serverStatus\":404,\"releaseCode\":\"run_released\"}"
+    },
+    {
+      "name": "a7: 取消并释放后可再次运行 8 槽短任务",
+      "ok": true,
+      "detail": "{\"status\":\"run_id=77772f66f6b441b5aa2db1e497e95089 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成\",\"rows\":16}"
+    },
+    {
+      "name": "a7: 1280×900 桌面窗口无横向溢出",
+      "ok": true,
+      "detail": "{\"scrollWidth\":1265,\"innerWidth\":1280}"
+    },
+    {
+      "name": "a7: 760×900 窄窗口无横向溢出",
+      "ok": true,
+      "detail": "{\"scrollWidth\":745,\"innerWidth\":760}"
+    },
+    {
+      "name": "a7: 窄窗口下长名节点、参数输入与端口接线可达",
+      "ok": true,
+      "detail": "{\"narrowNameInfo\":{\"rename\":\"主分束器_这是一个非常长的显示名称用于窄窗口可达性验证_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789\",\"title\":\"主分束器_这是一个非常长的显示名称用于窄窗口可达性验证_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789 (beamsplitter) · 分束器\",\"selected\":true},\"narrowTheta\":\"-0.7853981633974483\",\"pendingVisibleNarrow\":true,\"pendingStatus\":\"已选择 beamsplitter.out1，点击目标输入端口完成接线（Esc 取消）\",\"pendingHiddenNarrow\":true}"
+    },
+    {
+      "name": "a7: 窄窗口下结果表可达且页面不横向溢出",
+      "ok": true,
+      "detail": "{\"rows\":16,\"tableVisible\":true,\"tableWrapOverflow\":\"auto\",\"scrollWidth\":745,\"innerWidth\":760}"
+    },
+    {
+      "name": "a7: library_version 缺省载入按 1 处理且保存往返一致",
+      "ok": true,
+      "detail": "{\"missingVersionStatus\":\"已打开 good_missing_version.json\",\"missingVersionGraph\":{\"nodes\":1,\"wires\":0},\"savedVersion\":\"1\"}"
+    },
+    {
+      "name": "a7: 控制台无错误、无外部请求",
+      "ok": true,
+      "detail": "{\"errors\":[],\"console\":[],\"external\":[]}"
+    },
+    {
+      "name": "old: 默认场景两模两个位移器",
+      "ok": true,
+      "detail": "[[\"d0\",\"displace\",{\"alpha\":[1,0]}],[\"d1\",\"displace\",{\"alpha\":[1,0]}]]"
+    },
+    {
+      "name": "old: 导入 alpha=[0,1] 保留数值类型，rbar 显示 〈x〉=0、〈p〉=√2",
+      "ok": true,
+      "detail": "{\"alpha01\":[0,1],\"rbar\":{\"mode 0·x\":0,\"mode 1·x\":1.4142,\"mode 0·p\":1.4142,\"mode 1·p\":0}}"
+    },
+    {
+      "name": "old: 空复数分量就地报错且不改写已有 alpha",
+      "ok": true,
+      "detail": "{\"error\":\"虚部不能为空\",\"alpha\":[0,1]}"
+    },
+    {
+      "name": "old: 编辑实虚部后保留 [0.3,-0.4]，rbar 与 √2·alpha 一致",
+      "ok": true,
+      "detail": "{\"alphaEdit\":[0.3,-0.4],\"rbar\":{\"mode 0·x\":0.42426,\"mode 1·x\":1.4142,\"mode 0·p\":-0.56569,\"mode 1·p\":0}}"
+    },
+    {
+      "name": "old: 分束器 -π/4 全精度保留，差端 0.9、和端 1.7",
+      "ok": true,
+      "detail": "{\"theta\":-0.7853981633974483,\"thetaCard\":{\"number\":\"-0.7853981633974483\",\"range\":\"-0.783185307179586\"},\"rbar\":{\"mode 0·x\":0.9,\"mode 1·x\":1.7,\"mode 0·p\":0,\"mode 1·p\":0},\"maxDiff\":0}"
+    },
+    {
+      "name": "old: 交换不等幅输入后差端变号 -0.9、和端保持 1.7",
+      "ok": true,
+      "detail": "{\"rbar\":{\"mode 0·x\":-0.9,\"mode 1·x\":1.7,\"mode 0·p\":0,\"mode 1·p\":0},\"maxDiff\":0}"
+    },
+    {
+      "name": "old: 保存 circuit_v1.json 保留类型、实虚部、角度与操作顺序",
+      "ok": true,
+      "detail": "[{\"id\":\"d0\",\"op\":\"displace\",\"params\":{\"alpha\":[0.4,0]},\"modes\":[0]},{\"id\":\"d1\",\"op\":\"displace\",\"params\":{\"alpha\":[1.3,0]},\"modes\":[1]},{\"id\":\"n0\",\"op\":\"beamsplitter\",\"params\":{\"theta\":-0.7853981633974483,\"phi\":0},\"modes\":[0,1]}]"
+    },
+    {
+      "name": "old: 关闭重开保存文件后参数、顺序与物理结果一致",
+      "ok": true,
+      "detail": "{\"ops\":[{\"id\":\"d0\",\"op\":\"displace\",\"params\":{\"alpha\":[0.4,0]},\"modes\":[0]},{\"id\":\"d1\",\"op\":\"displace\",\"params\":{\"alpha\":[1.3,0]},\"modes\":[1]},{\"id\":\"n0\",\"op\":\"beamsplitter\",\"params\":{\"theta\":-0.7853981633974483,\"phi\":0},\"modes\":[0,1]}],\"rbar\":{\"mode 0·x\":-0.9,\"mode 1·x\":1.7,\"mode 0·p\":0,\"mode 1·p\":0}}"
+    },
+    {
+      "name": "old: 压缩方向 r=+0.4 压 x、r=-0.4 压 p，协方差对角随方向互换",
+      "ok": true,
+      "detail": "{\"sqPos\":{\"r\":0.4,\"vxx\":0.22466,\"vpp\":1.1128},\"sqNeg\":{\"r\":-0.4,\"vxx\":1.1128,\"vpp\":0.22466}}"
+    },
+    {
+      "name": "old: 压缩方向保存重开无损，协方差保持",
+      "ok": true,
+      "detail": "{\"r\":-0.4,\"sqCardR\":\"-0.4\",\"V\":{\"mode 0·x\":{\"mode 0·x\":1.1128,\"mode 1·x\":0,\"mode 0·p\":0,\"mode 1·p\":0},\"mode 1·x\":{\"mode 0·x\":0,\"mode 1·x\":0.5,\"mode 0·p\":0,\"mode 1·p\":0},\"mode 0·p\":{\"mode 0·x\":0,\"mode 1·x\":0,\"mode 0·p\":0.22466,\"mode 1·p\":0},\"mode 1·p\":{\"mode 0·x\":0,\"mode 1·x\":0,\"mode 0·p\":0,\"mode 1·p\":0.5}}}"
+    },
+    {
+      "name": "old: 载入多测量顺序与自适应引用后保留操作次序、名称和 $ref/gain",
+      "ok": true,
+      "detail": "{\"ops\":[{\"id\":\"d0\",\"op\":\"displace\",\"params\":{\"alpha\":[0,1]},\"modes\":[1]},{\"id\":\"h0\",\"op\":\"measure_homodyne\",\"params\":{\"phi\":0,\"name\":\"first\"},\"modes\":[0]},{\"id\":\"h1\",\"op\":\"measure_homodyne\",\"params\":{\"phi\":{\"$ref\":\"first\",\"gain\":2},\"name\":\"second\"},\"modes\":[1]}],\"refCard\":{\"ref\":\"first\",\"gain\":\"2\"}}"
+    },
+    {
+      "name": "old: 合法增益 0.75 写入且往返无损，非法增益与空引用就地报错不回写",
+      "ok": true,
+      "detail": "{\"gainError\":\"\",\"badGainError\":\"增益必须是有限数值\",\"emptyRefError\":\"引用名称不能为空\",\"phi\":{\"$ref\":\"first\",\"gain\":0.75}}"
+    },
+    {
+      "name": "old: 保存多测量与引用文件保留顺序和 phi {$ref,gain}",
+      "ok": true,
+      "detail": "[{\"id\":\"d0\",\"op\":\"displace\",\"params\":{\"alpha\":[0,1]},\"modes\":[1]},{\"id\":\"h0\",\"op\":\"measure_homodyne\",\"params\":{\"phi\":0,\"name\":\"first\"},\"modes\":[0]},{\"id\":\"h1\",\"op\":\"measure_homodyne\",\"params\":{\"phi\":{\"$ref\":\"first\",\"gain\":0.75},\"name\":\"second\"},\"modes\":[1]}]"
+    },
+    {
+      "name": "old: 旧页载入新工作台文件提示 schema 入口错误且不破坏当前电路",
+      "ok": true,
+      "detail": "{\"status\":\"载入失败: schema 必须是 circuit_v1\",\"ops\":[\"d0\",\"h0\",\"h1\"]}"
+    },
+    {
+      "name": "old: 旧页控制台无错误、无外部请求",
+      "ok": true,
+      "detail": "{\"errors\":[],\"console\":[],\"external\":[],\"log\":[]}"
+    },
+    {
+      "name": "old: 三种表示后端 gaussian/fock/bosonic 切换运行均成功",
+      "ok": true,
+      "detail": "[{\"backend\":\"fock\",\"ok\":true,\"status\":\"ok · 128 ms\",\"backendInJson\":\"fock\",\"ops\":2},{\"backend\":\"bosonic\",\"ok\":true,\"status\":\"ok · 247 ms\",\"backendInJson\":\"bosonic\",\"ops\":2},{\"backend\":\"gaussian\",\"ok\":true,\"status\":\"ok · 11 ms\",\"backendInJson\":\"gaussian\",\"ops\":2}]"
+    },
+    {
+      "name": "new: 新工作台载入旧五线谱文件提示入口并保持空白画布",
+      "ok": true,
+      "detail": "{\"status\":\"这是旧五线谱 circuit_v1 文件，请到旧工作台 index.html 打开；当前画布未改变。\",\"crossGraph\":{\"nodes\":0,\"wires\":0},\"crossErrors\":{\"errors\":[],\"console\":[],\"external\":[]}}"
+    },
+    {
+      "name": "原生 select 键盘选择无回退",
+      "ok": true,
+      "detail": "{\"selectFallbacks\":0}"
+    }
+  ]
+}

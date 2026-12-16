@@ -5,9 +5,9 @@
 > **Physics / API SoT remains:** [`vision-gaussian-simulator.md`](./vision-gaussian-simulator.md) + [`api-stability.md`](./api-stability.md).  
 > **This doc wins** for UI scope, interaction, and v0 acceptance. If it conflicts with simulator vision on **math/conventions**, simulator vision wins and this doc must be amended.
 
-**Last updated:** 2026-08-13  
-**Status:** Locked direction after grilling (user chose “按推荐走”); L0–L5 landed; **F7 Fock 同壳双后端 landed（2026-08-13，§2.2 解锁 + §4.7 白名单）**
-**Codebase today:** Lab UI package landed through L5 + F7；backend calls public `cvsim.gaussian` + `cvsim.wigner` only（Fock 后端 public `cvsim.fock` only）。
+**Last updated:** 2026-12-16
+**Status:** Locked direction after grilling (user chose “按推荐走”); L0–L5 landed; **F7 Fock 同壳双后端 landed（2026-08-13，§2.2 解锁 + §4.7 白名单）**; **P3A 自由光路工作台 landed（2026-12-16，§6.4，独立页面 `network.html`）**
+**Codebase today:** Lab UI package landed through L5 + F7；P3A 新增自由光路工作台与 `/network/*` 接口，复用 TDM 内核（见 §6.4）；backend calls public `cvsim.gaussian` + `cvsim.wigner` only（Fock 后端 public `cvsim.fock` only）。
 
 ---
 
@@ -41,7 +41,7 @@
 |------|------|
 | 多用户账号 / 权限 | 单机单用户 |
 | 云端算力 | 计算只在本机 |
-| Fock / Bosonic UI | **Fock 已解锁（2026-08-13，task `08-13-fock-gui`，同壳双后端，见 §4.7）**；Bosonic UI 仍砍 |
+| Fock / Bosonic UI | **Fock 已解锁（2026-08-13，task `08-13-fock-gui`，同壳双后端，见 §4.7）；Bosonic 已解锁（2026-08-19，见 §6.2）** |
 | 真机硬件控制 | 无 device backend |
 | 3D 光路 / 光学桌隐喻 | 2D 节点图即可 |
 | 协作编辑 | — |
@@ -223,6 +223,7 @@ Fock 结果面板：单模 Wigner（复用 `wigner_grid` Fock 分支）+ PNR 分
 - `cvsim.conventions` 只读常量（若需要展示）
 - **Fock 后端（2026-08-13 解锁）**：`cvsim.fock` public only（`FockCircuit`/`pnrd_probs`/`mean_photon`/`truncation_leakage`/`partial_trace` 等 `__all__` 导出；IR 校验 `cvsim.fock.ir`）
 - **Bosonic 后端（2026-08-19 解锁）**：`cvsim.bosonic` public only（`BosonicCircuit`/`gkp0`/`gkp1`/`pure_fidelity` 等 `__all__` 导出；IR 校验 `cvsim.bosonic.ir` 走 `BOSONIC_WHITELIST`）
+- **P3A 自由光路工作台**：`cvsim.tdm` 的公开网络、编译、运行、矩递推、预算、星启版与 `optical_network_v1` 文件模块（`network`/`compiler`/`runtime`/`moments`/`budget`/`xingqi`/`catalog`/`network_io`/`errors`/`config`）；适配层只做参数校验与结果转换，不复制物理公式
 
 **Forbidden**
 
@@ -237,6 +238,14 @@ Fock 结果面板：单模 Wigner（复用 `wigner_grid` Fock 分支）+ PNR 分
 | Default meters + Wigner | 纯函数；无 RNG |
 | Measure once | 使用显式 `seed`（UI 显示；可改）；后端 `np.random.default_rng(seed)` |
 | Reproducibility mode | 默认 on：同一 circuit + seed → 同一 shot |
+
+### 6.4 自由光路工作台（P3A，2026-12-16）
+
+- **独立入口**：`/static/network.html`（旧页 `index.html` 增加“自由光路工作台”入口），零构建原生 ESM + SVG 画布；新旧页面各有独立设计与文件，不互相转换。
+- **文件格式**：`optical_network_v1`（`schema/design_id/revision/library_version/network/layout/observations/run_defaults`），草稿可保存但未通过校验不能运行；保存、重开和布局编辑不改变物理指纹。
+- **器件与内核**：12 种器件 `vacuum/coherent/squeezed/beamsplitter/phase/displace/loss/delay/homodyne/heterodyne/keep/discard`，经 `parse_design → build_network → compile_network` 复用现有 TDM 内核；支持 `sample` 单轮采样与 `theory` 无条件矩窗口，`bounded` 有界历史与 `full` 有限全历史，以及星启版四源角色绑定、x/p 两轴设置和 1/128 槽延时。
+- **接口**：`GET /network/schema`、`POST /network/validate`、`POST /network/runs`、`GET /network/runs/{run_id}`、`GET /network/runs/{run_id}/results`、`DELETE /network/runs/{run_id}`（活动任务整槽边界取消，终态释放结果，释放后状态查询返回 404 `run_released`）；单进程内同时只允许一个活动运行，忙碌返回 409 `run_busy`。
+- **边界**：P3A 只做单次有限运行、进度和结果；不做 P4 的组合器件封装、机器配置、实验批次管理、暂停续跑、检查点和分支存储，也不做自动分组、缓存或近似。旧五线谱继续使用 `circuit_v1` 与原有 `/run`、`/sample`、`/batch`、`/scan`、`/fidelity` 协议。
 
 ---
 
@@ -360,6 +369,7 @@ v0 不要求 WebSocket；防抖在前端做完再 POST。
 
 | Ver | Date | Note |
 |-----|------|------|
+| 0.9.0 | 2026-12-16 | **P3A 自由光路工作台 landed**：新增 `network.html` 独立工作台（12 器件自由画布、`optical_network_v1` 文件、`/network/*` 接口）与 TDM 内核适配，两路/四路/六路可从空白搭建、保存、重开和运行；旧五线谱保留并补全复数、引用增益无损编辑。验收记录见 `docs/architecture/cvsim-p3-baseline.md`；P4 未开始。 |
 | 0.1.8 | 2026-09-14 | **ADR-0014 退役源节点**：前端 `state.nmode` 成模数唯一事实源（`sourceModes` 退役）；`state.nodes` 永不含 source；`OPS.vacuum`/`tmsv`/`coherent` 删除，托盘 12 项 4 组 → 11 项 3 组；左列源区改「模行」（每模一行，标签 `mode N · <初始态>` 读 `state.initial[N]`，纯标签不可点）；行内 `×` 删模（级联删门 + 上方索引 −1 + per-mode 数组按索引删除）；core IR 与 `nmode` 输出字节不变。任务 `09-14-lab-frontend-retire-source-nodes` |
 | 0.1.7 | 2026-08-07 | **circuit_v1 收编锁（ADR-0003）**：核心正式 IR（顶层 nmode + ops、无源、全 op 集、统一 modes、命名 params、view/seed/ui 扩展字段）；Lab 迁 v1（save 写 v1、load 兼容 v0 翻译）；任务 `08-06-cvsim-phase3-serialize-ir` |
 | 0.1.0 | 2026-07-30 | Initial lock from grill-me: user A/电路图/Wigner 灵魂/本地 Web/双轨测量；adopt recommended whitelist & 12b slice |

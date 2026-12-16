@@ -74,6 +74,8 @@ uv run --frozen --extra lab python -m cvsim.lab   # 启动 http://127.0.0.1:8000
 
 浏览器内可视化光路编辑、Wigner 函数、扫描、Gaussian/Fock/Bosonic 三后端（`cvsim/lab/schema.py` 的 `BACKENDS`）。愿景见 [`docs/vision-gaussian-lab-ui.md`](./docs/vision-gaussian-lab-ui.md)。
 
+自由光路工作台入口：`http://127.0.0.1:8000/static/network.html`（旧五线谱仍在 `/static/index.html`）。新工作台使用 `optical_network_v1` 文件与 `/network/*` 接口，复用 TDM 内核，支持两路循环、四源星启版与六路网络的自由搭建、保存重开和理论/单轮采样运行；验收与限制见 [`docs/architecture/cvsim-p3-baseline.md`](./docs/architecture/cvsim-p3-baseline.md)。
+
 ## 教程
 
 三表示各一本新手 Jupyter：[`tutorials/README.md`](./tutorials/README.md)

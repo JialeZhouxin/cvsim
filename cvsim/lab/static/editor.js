@@ -3,7 +3,7 @@
    inside initEditor. */
 "use strict";
 
-import { OPS, addNode, cellOccupied, completePlacing, isComplexArray, isRefObject, moveNodeX, opGroup, paramsFromOp, placeSingle, removeMode, removeNode, tipFor, toV1Json, updateParam } from "./ops.js";
+import { OPS, addNode, cellOccupied, completePlacing, isComplexArray, isRefObject, moveNodeX, opGroup, paramsFromOp, placeSingle, removeMode, removeNode, tipFor, toV1Json, updateComplexParam, updateParam, updateRefParam } from "./ops.js";
 import { clampInitial, dropMode, initialCacheKey, parseInitial, remapForBackend, vacuumDefault, bosonicSourceOptions } from "./initial.js";
 import { opsForBackend } from "./schema_store.js";
 import { initialInputKind } from "./backend_panels.js";
@@ -634,6 +634,22 @@ export function initEditor(root, hooks) {
          （已知且**未改动**：本路径不写 undo/redo 的 disabled —— 实测拖参数滑条后
          undo 按钮会保持 disabled。该缺陷**改动前就存在**，属「轻量路径漏写副作用」
          的另一类问题，记录在 review §9.1，需独立任务，不在 C5 范围内。） */
+      const doc = toV1Json(state);
+      renderJson(doc);
+      hooks.onState(state);
+      emit(doc);
+    },
+    onComplexParam: (id, key, re, im) => {
+      pushHistory();
+      state = { ...state, nodes: state.nodes.map((x) => (x.id === id ? updateComplexParam(x, key, re, im) : x)) };
+      const doc = toV1Json(state);
+      renderJson(doc);
+      hooks.onState(state);
+      emit(doc);
+    },
+    onRefParam: (id, key, ref, gain) => {
+      pushHistory();
+      state = { ...state, nodes: state.nodes.map((x) => (x.id === id ? updateRefParam(x, key, ref, gain) : x)) };
       const doc = toV1Json(state);
       renderJson(doc);
       hooks.onState(state);
