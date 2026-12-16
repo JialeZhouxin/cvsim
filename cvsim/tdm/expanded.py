@@ -97,6 +97,11 @@ def run_expanded(plan: Plan, slots: int, config: RunConfig) -> RunResult:
     if not is_int(slots) or slots < 1:
         raise RunError("slots must be a positive integer")
     validate_config(plan, config)
+    if config.history == "bounded":
+        raise RunError(
+            "bounded history is only supported by the step runtime; "
+            "run_expanded always retains the full window"
+        )
     memory = estimate_expanded_memory(plan, slots)
     for name in ("single_matrix_bytes", "estimated_peak_bytes"):
         try:

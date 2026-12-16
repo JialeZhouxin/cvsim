@@ -10,6 +10,7 @@ indices while every live mode keeps its stable id.
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -19,7 +20,7 @@ from cvsim.gaussian.observables import heterodyne_condition, homodyne_condition
 from cvsim.gaussian.state import GaussianState
 from cvsim.tdm._validation import is_finite_complex, is_finite_real, is_int
 from cvsim.tdm.errors import StateError
-from cvsim.tdm.network import InputState, ModeId
+from cvsim.tdm.network import EventKey, InputState, ModeId
 
 ModeStatus = Literal["active", "in_flight", "kept", "consumed", "discarded"]
 LIVE_STATUSES = frozenset({"active", "in_flight", "kept"})
@@ -29,7 +30,9 @@ def _empty_gaussian() -> GaussianState:
     return GaussianState(V=np.zeros((0, 0), dtype=float), rbar=np.zeros(0, dtype=float))
 
 
-def _check_gaussian(state: GaussianState) -> None:
+def _check_gaussian(
+    state: GaussianState, *, uncertainty: bool = True, tolerant: bool = True
+) -> None:
     if not isinstance(state, GaussianState):
         raise StateError("state must be a GaussianState")
     m = state.nmode
@@ -39,9 +42,12 @@ def _check_gaussian(state: GaussianState) -> None:
         return
     if not (np.all(np.isfinite(state.V)) and np.all(np.isfinite(state.rbar))):
         raise StateError("state contains non-finite values")
-    if not np.allclose(state.V, state.V.T, atol=1e-12, rtol=0):
+    if tolerant:
+        if not np.allclose(state.V, state.V.T, atol=1e-12, rtol=0):
+            raise StateError("covariance is not symmetric")
+    elif not np.array_equal(state.V, state.V.T):
         raise StateError("covariance is not symmetric")
-    if not state.is_physical(atol=1e-10):
+    if uncertainty and not state.is_physical(atol=1e-10):
         raise StateError("state violates the uncertainty relation")
 
 
@@ -117,6 +123,8 @@ class TdmState:
         state: GaussianState | None = None,
         mode_ids: tuple[ModeId, ...] = (),
         statuses: tuple[ModeStatus, ...] | None = None,
+        *,
+        verify_uncertainty: bool = True,
     ) -> None:
         """Create a state bound to existing mode ids.
 
@@ -133,6 +141,8 @@ class TdmState:
 
         self.state = _empty_gaussian() if state is None else state
         ids = tuple(mode_ids)
+        self._verify_uncertainty = bool(verify_uncertainty)
+        self._retired_below = 0
         if len(ids) != self.state.nmode:
             raise StateError(
                 f"mode id count {len(ids)} does not match state nmode {self.state.nmode}"
@@ -148,9 +158,14 @@ class TdmState:
             if status not in LIVE_STATUSES:
                 raise StateError(f"initial mode {mode!r} must be active/in_flight/kept")
             self.records[mode] = ModeRecord(mode=mode, status=status, physical=index)
-        self._queues: dict[str, list[InFlight]] = {}
+        self._queues: dict[str, dict[int, list[InFlight]]] = {}
         self._sequence = 0
-        self.validate()
+        if self._verify_uncertainty:
+            self.validate()
+        else:
+            if self.state.nmode != len(self.order):
+                raise StateError("state mode count does not match physical mode order")
+            _check_gaussian(self.state, uncertainty=False, tolerant=False)
 
     @classmethod
     def empty(cls) -> TdmState:
@@ -161,6 +176,71 @@ class TdmState:
         """
 
         return cls()
+
+    @classmethod
+    def with_initial_vacuum(cls, delays: Mapping[str, int]) -> TdmState:
+        """Create the cold-start vacuum tail in one allocation.
+
+        For each delay id in sorted order and each position ``0..d-1`` an
+        independent vacuum mode ``EventKey(delay, "inflight", position,
+        "initial")`` is created in flight with due slot ``position``. This
+        reproduces the sequential :meth:`add_single` + :meth:`move_to_in_flight`
+        construction (mode order, insertion sequence and queue order) without
+        repeated matrix growth or per-mode uncertainty checks.
+
+        Args:
+            delays: Mapping delay instance id → positive integer slots.
+
+        Returns:
+            A validated :class:`TdmState` over ``sum(delays.values())`` vacuum
+            modes.
+
+        Raises:
+            StateError: for a non-positive/non-integer delay.
+        """
+
+        modes: list[ModeId] = []
+        records: dict[ModeId, ModeRecord] = {}
+        queues: dict[str, dict[int, list[InFlight]]] = {}
+        sequence = 0
+        for delay_id, delay_slots in sorted(delays.items()):
+            if not isinstance(delay_id, str) or not delay_id:
+                raise StateError("delay id must be a non-empty string")
+            if not is_int(delay_slots) or delay_slots < 1:
+                raise StateError(
+                    f"delay {delay_id!r} must be a positive integer, got {delay_slots!r}"
+                )
+            by_slot: dict[int, list[InFlight]] = {}
+            for position in range(delay_slots):
+                mode = EventKey(delay_id, "inflight", position, "initial")
+                modes.append(mode)
+                records[mode] = ModeRecord(
+                    mode=mode, status="in_flight", physical=len(modes) - 1
+                )
+                by_slot[position] = [
+                    InFlight(
+                        mode=mode,
+                        delay=delay_id,
+                        due_slot=position,
+                        sequence=sequence,
+                    )
+                ]
+                sequence += 1
+            queues[delay_id] = by_slot
+        nmode = len(modes)
+        new = object.__new__(cls)
+        new.state = GaussianState(
+            V=np.eye(2 * nmode, dtype=float) * 0.5,
+            rbar=np.zeros(2 * nmode, dtype=float),
+        )
+        new.order = modes
+        new.records = records
+        new._queues = queues
+        new._sequence = sequence
+        new._verify_uncertainty = True
+        new._retired_below = 0
+        new.validate()
+        return new
 
     @classmethod
     def from_state(
@@ -217,12 +297,28 @@ class TdmState:
             Tuple of :class:`InFlight` entries across all delay queues.
         """
 
-        entries = [entry for queue in self._queues.values() for entry in queue]
+        entries = [
+            entry
+            for by_slot in self._queues.values()
+            for queue in by_slot.values()
+            for entry in queue
+        ]
         return tuple(sorted(entries, key=lambda entry: (entry.due_slot, entry.sequence)))
+
+    def _is_retired(self, mode: ModeId) -> bool:
+        return (
+            mode not in self.records
+            and isinstance(mode, EventKey)
+            and mode.slot < self._retired_below
+        )
 
     def _record(self, mode: ModeId) -> ModeRecord:
         record = self.records.get(mode)
         if record is None:
+            if self._is_retired(mode):
+                raise StateError(
+                    f"mode {mode!r} was retired before slot {self._retired_below}"
+                )
             raise StateError(f"unknown mode {mode!r}")
         return record
 
@@ -304,6 +400,8 @@ class TdmState:
 
         if mode in self.records:
             raise StateError(f"mode id {mode!r} already exists; source events need a new id")
+        if self._is_retired(mode):
+            raise StateError(f"mode id {mode!r} was retired")
         self.add_single(mode, self._single_state(input_state))
         return mode
 
@@ -335,20 +433,29 @@ class TdmState:
 
         if mode in self.records:
             raise StateError(f"mode id {mode!r} already exists")
+        if self._is_retired(mode):
+            raise StateError(f"mode id {mode!r} was retired")
         if status not in LIVE_STATUSES:
             raise StateError(f"cannot add a mode with status {status!r}")
         if not isinstance(single, GaussianState) or single.nmode != 1:
             raise StateError("add_single requires a single-mode GaussianState")
-        _check_gaussian(single)
-        new_state = (
-            single.copy()
-            if self.nmode == 0
-            else GaussianState.product(self.state, single)
-        )
+        _check_gaussian(single, uncertainty=False)
+        new_state = single.copy() if self.nmode == 0 else GaussianState.product(self.state, single)
+        if new_state.nmode != len(self.order) + 1:
+            raise StateError("state mode count does not match physical mode order")
+        if self._verify_uncertainty:
+            # Validate the prospective state before touching any container, so
+            # a rejected append leaves the state and lifecycle untouched. The
+            # full uncertainty check runs exactly once on the formed state.
+            self._validate_bindings()
+            _check_gaussian(new_state, uncertainty=True)
+        else:
+            # Cheap slot-policy path: finite/exact-symmetry only; the full
+            # uncertainty check remains mandatory at slot end.
+            _check_gaussian(new_state, uncertainty=False, tolerant=False)
         self.state = new_state
         self.order.append(mode)
-        self.records[mode] = ModeRecord(mode=mode, status=status, physical=self.nmode - 1)
-        self.validate()
+        self.records[mode] = ModeRecord(mode=mode, status=status, physical=len(self.order) - 1)
         return mode
 
     def move_to_in_flight(self, mode: ModeId, delay: str, due_slot: int) -> None:
@@ -372,11 +479,16 @@ class TdmState:
             raise StateError("delay id must be a non-empty string")
         if not is_int(due_slot) or due_slot < 0:
             raise StateError("due_slot must be a non-negative integer")
-        if any(entry.mode == mode for queue in self._queues.values() for entry in queue):
+        if any(
+            entry.mode == mode
+            for by_slot in self._queues.values()
+            for queue in by_slot.values()
+            for entry in queue
+        ):
             raise StateError(f"mode {mode!r} is already in flight")
         record = self._record(mode)
         self.records[mode] = ModeRecord(mode=mode, status="in_flight", physical=record.physical)
-        self._queues.setdefault(delay, []).append(
+        self._queues.setdefault(delay, {}).setdefault(due_slot, []).append(
             InFlight(mode=mode, delay=delay, due_slot=due_slot, sequence=self._sequence)
         )
         self._sequence += 1
@@ -435,17 +547,19 @@ class TdmState:
                 (a missed arrival) or an entry refers to an unknown mode.
         """
 
-        queue = self._queues.get(delay, [])
-        missed = [entry for entry in queue if entry.due_slot < slot]
-        if missed:
+        by_slot = self._queues.get(delay)
+        if not by_slot:
+            return ()
+        missed_slots = [due_slot for due_slot in by_slot if due_slot < slot]
+        if missed_slots:
+            missed_count = sum(len(by_slot[due_slot]) for due_slot in missed_slots)
             raise StateError(
-                f"delay {delay!r}: missed {len(missed)} due reference(s) before slot {slot}"
+                f"delay {delay!r}: missed {missed_count} due reference(s) before slot {slot}"
             )
-        due = sorted(
-            (entry for entry in queue if entry.due_slot == slot),
-            key=lambda entry: entry.sequence,
-        )
-        self._queues[delay] = [entry for entry in queue if entry.due_slot > slot]
+        due_entries = by_slot.pop(slot, None)
+        if due_entries is None:
+            return ()
+        due = sorted(due_entries, key=lambda entry: entry.sequence)
         for entry in due:
             record = self._record(entry.mode)
             self.records[entry.mode] = ModeRecord(
@@ -458,6 +572,8 @@ class TdmState:
         inputs: tuple[ModeId, ...] | list[ModeId],
         outputs: tuple[ModeId, ...] | list[ModeId],
         new_state: GaussianState,
+        *,
+        _trusted: bool = False,
     ) -> tuple[ModeId, ...]:
         """Replace gate input modes with fresh output modes in one update.
 
@@ -470,6 +586,10 @@ class TdmState:
             inputs: Non-empty distinct active input mode ids in port order.
             outputs: Equally long distinct fresh output ids in port order.
             new_state: Full Gaussian state with the same number of modes.
+            _trusted: Internal runtime fast path: the caller already updated
+                the exclusive working state's affected blocks and checked
+                their finite/symmetric values; full uncertainty/binding checks
+                remain mandatory at slot end.
 
         Returns:
             Tuple of the newly bound output ids.
@@ -491,16 +611,37 @@ class TdmState:
         for mode in outs:
             if mode in self.records:
                 raise StateError(f"output mode id {mode!r} already exists")
+            if self._is_retired(mode):
+                raise StateError(f"output mode id {mode!r} was retired")
         phys = [self._require_active(mode) for mode in ins]
         if len(set(phys)) != len(phys):
             raise StateError("gate inputs must refer to distinct physical modes")
-        _check_gaussian(new_state)
+        if _trusted and self._verify_uncertainty:
+            raise StateError(
+                "trusted replacement is only valid when per-event uncertainty checking is disabled"
+            )
+        if not _trusted:
+            _check_gaussian(
+                new_state,
+                uncertainty=self._verify_uncertainty,
+                tolerant=self._verify_uncertainty,
+            )
         self.state = new_state
         for old, new, index in zip(ins, outs, phys, strict=True):
             self.records[old] = ModeRecord(mode=old, status="consumed", physical=None)
             self.records[new] = ModeRecord(mode=new, status="active", physical=index)
             self.order[index] = new
-        self.validate()
+        if self._verify_uncertainty:
+            self._validate_bindings()
+        else:
+            # Cheap post-mutation checks; full bindings are verified at slot end.
+            if self.state.nmode != len(self.order):
+                raise StateError("state mode count does not match physical mode order")
+            for old, new, index in zip(ins, outs, phys, strict=True):
+                if self.order[index] != new or self.records[new].physical != index:
+                    raise StateError("gate replacement broke a physical binding")
+                if self.records[old].status != "consumed":
+                    raise StateError("gate input was not marked consumed")
         return outs
 
     def keep(self, mode: ModeId) -> None:
@@ -526,16 +667,31 @@ class TdmState:
         physical = self._require_active(mode)
         if new_state.nmode != self.nmode - 1:
             raise StateError("measurement/discard must remove exactly one mode")
-        _check_gaussian(new_state)
+        _check_gaussian(
+            new_state,
+            uncertainty=self._verify_uncertainty,
+            tolerant=self._verify_uncertainty,
+        )
         self.order.pop(physical)
         self.records[mode] = ModeRecord(mode=mode, status=status, physical=None)
-        for other, record in list(self.records.items()):
-            if record.physical is not None and record.physical > physical:
-                self.records[other] = ModeRecord(
-                    mode=other, status=record.status, physical=record.physical - 1
-                )
+        # Live records are exactly the entries in ``order``; tombstones have
+        # physical=None. Updating by order costs O(live modes), not O(history).
+        for index in range(physical, len(self.order)):
+            other = self.order[index]
+            record = self.records[other]
+            self.records[other] = ModeRecord(
+                mode=other, status=record.status, physical=index
+            )
         self.state = new_state
-        self.validate()
+        if self._verify_uncertainty:
+            self._validate_bindings()
+        else:
+            if self.state.nmode != len(self.order):
+                raise StateError("state mode count does not match physical mode order")
+            for index in range(physical, len(self.order)):
+                other = self.order[index]
+                if self.records[other].physical != index:
+                    raise StateError("mode removal broke a physical binding")
 
     def discard(self, mode: ModeId) -> None:
         """Trace out (discard) an active mode and remove it physically.
@@ -654,18 +810,7 @@ class TdmState:
             rbar=self.state.rbar[idx],
         )
 
-    def validate(self) -> None:
-        """Check consistency of state arrays, physical order and records.
-
-        Returns:
-            ``None``.
-
-        Raises:
-            StateError: if the mode count or physical bindings disagree, or
-                the state arrays are non-finite, asymmetric or violate the
-                uncertainty relation.
-        """
-
+    def _validate_bindings(self) -> None:
         if self.state.nmode != len(self.order):
             raise StateError("state mode count does not match physical mode order")
         if len(set(self.order)) != len(self.order):
@@ -684,7 +829,75 @@ class TdmState:
                     raise StateError(f"live mode {mode!r} is bound to the wrong index")
             elif record.physical is not None:
                 raise StateError(f"removed mode {mode!r} still has a physical index")
-        _check_gaussian(self.state)
+
+    def set_uncertainty_checks(self, enabled: bool) -> None:
+        """Enable or defer the expensive full uncertainty check.
+
+        Disabling is only for an exclusive internal working copy in the
+        validated whole-slot policy: finite/symmetry and lifecycle checks still
+        run on every mutation; the full uncertainty check runs explicitly at
+        slot end. Public states are always returned with checks enabled.
+
+        Args:
+            enabled: Whether ``validate()`` performs the uncertainty test.
+
+        Returns:
+            ``None``.
+        """
+
+        self._verify_uncertainty = bool(enabled)
+
+    def compact_retired(self, boundary_slot: int) -> int:
+        """Drop tombstones for removed modes and remember the retired boundary.
+
+        Only consumed/discarded :class:`EventKey` tombstones whose slot is
+        before ``boundary_slot`` are dropped; all live modes (active,
+        in-flight, kept) and uncovered tombstones stay. IDs removed in slots
+        before ``boundary_slot`` cannot be reused or looked up again, so
+        compaction never revives a stale handle.
+
+        Args:
+            boundary_slot: Committed slot boundary (non-negative integer).
+
+        Returns:
+            Number of tombstone records removed.
+
+        Raises:
+            StateError: for an invalid boundary.
+        """
+
+        if not is_int(boundary_slot) or boundary_slot < 0:
+            raise StateError("boundary_slot must be a non-negative integer")
+        boundary = int(boundary_slot)
+        before = len(self.records)
+        self.records = {
+            mode: record
+            for mode, record in self.records.items()
+            if record.status in LIVE_STATUSES
+            or not (isinstance(mode, EventKey) and mode.slot < boundary)
+        }
+        self._retired_below = max(self._retired_below, boundary)
+        return before - len(self.records)
+
+    def validate(self, *, uncertainty: bool | None = None) -> None:
+        """Check consistency of state arrays, physical order and records.
+
+        Args:
+            uncertainty: Optional override for the uncertainty check; ``None``
+                uses the state's current check setting (enabled by default).
+
+        Returns:
+            ``None``.
+
+        Raises:
+            StateError: if the mode count or physical bindings disagree, or
+                the state arrays are non-finite, asymmetric or violate the
+                uncertainty relation.
+        """
+
+        self._validate_bindings()
+        check = self._verify_uncertainty if uncertainty is None else bool(uncertainty)
+        _check_gaussian(self.state, uncertainty=check, tolerant=check)
 
     def copy(self) -> TdmState:
         """Return an independent copy of the state.
@@ -700,6 +913,11 @@ class TdmState:
         new.state = self.state.copy()
         new.records = dict(self.records)
         new.order = list(self.order)
-        new._queues = {delay: list(queue) for delay, queue in self._queues.items()}
+        new._queues = {
+            delay: {due_slot: list(queue) for due_slot, queue in by_slot.items()}
+            for delay, by_slot in self._queues.items()
+        }
         new._sequence = self._sequence
+        new._verify_uncertainty = self._verify_uncertainty
+        new._retired_below = self._retired_below
         return new

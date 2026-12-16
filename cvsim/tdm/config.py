@@ -53,9 +53,28 @@ class RunConfig:
         seed: Master random seed for sampled measurements.
         repeat: Non-negative repeat index mixed into every event seed.
         readouts: Replay records keyed by measurement ``EventKey``.
-        budget_bytes: Optional expanded-path memory budget; preflight refuses
-            allocations whose estimated peak exceeds it.
+        budget_bytes: Optional memory budget. The expanded path preflight and
+            streaming initialize/moment/snapshot preflights refuse allocations
+            whose estimated peak exceeds it. Batch sampling
+            (:func:`cvsim.tdm.sampling.sample_batches`) first shrinks the
+            equivalent batch chunk size within the requested size to fit the
+            budget, and raises :class:`BudgetError` only when even a chunk of
+            one repeat cannot fit.
         observe: Observation stages captured at every slot.
+        gate_impl: Optical gate implementation for the step runtime:
+            ``"dense"`` (P1 full-matrix reference, default) or ``"local"``
+            (exact row/column block update). The finite-expansion path always
+            uses the dense reference.
+        history: ``"full"`` (P1 detailed history, default) or ``"bounded"``
+            (deliver per-step records then release unreferenced history at
+            each committed slot boundary). Bounded runs require ``observe=()``
+            and reject ``keep`` terminals and readout feed-forward because
+            those histories are unbounded or adaptive.
+        check_policy: Validation policy for the step runtime: ``"strict"``
+            (full uncertainty check on every event, default) or ``"slot"``
+            (cheap finite/symmetry/binding checks per event, full uncertainty
+            check before committing each slot boundary; public ``step_event``
+            stays strict).
     """
 
     inputs: Mapping[str, InputOverride] = field(default_factory=dict)
@@ -65,6 +84,9 @@ class RunConfig:
     readouts: Mapping[EventKey, float | complex] = field(default_factory=dict)
     budget_bytes: int | None = None
     observe: tuple[str, ...] = OBSERVATION_STAGES
+    gate_impl: Literal["dense", "local"] = "dense"
+    history: Literal["full", "bounded"] = "full"
+    check_policy: Literal["strict", "slot"] = "strict"
 
     def __post_init__(self) -> None:
         if isinstance(self.inputs, Mapping):
@@ -300,6 +322,12 @@ def validate_config(plan: Plan, config: RunConfig) -> None:
 
     if config.measurement_mode not in ("sample", "replay", "mean"):
         raise RunError(f"unknown measurement_mode {config.measurement_mode!r}")
+    if config.gate_impl not in ("dense", "local"):
+        raise RunError(f"unknown gate_impl {config.gate_impl!r}")
+    if config.history not in ("full", "bounded"):
+        raise RunError(f"unknown history policy {config.history!r}")
+    if config.check_policy not in ("strict", "slot"):
+        raise RunError(f"unknown check_policy {config.check_policy!r}")
     if not is_int(config.seed):
         raise RunError("seed must be an integer")
     if not is_int(config.repeat) or config.repeat < 0:
@@ -315,6 +343,23 @@ def validate_config(plan: Plan, config: RunConfig) -> None:
     for stage in config.observe:
         if stage not in OBSERVATION_STAGES:
             raise RunError(f"unknown observation stage {stage!r}")
+    if config.history == "bounded":
+        if config.observe:
+            raise RunError(
+                "bounded history requires observe=(); observation slices would "
+                "retain growing history"
+            )
+        if plan.feedforward:
+            raise RunError(
+                "bounded history does not support readout feed-forward / adaptive "
+                "history; use history='full'"
+            )
+        keep_events = [event.instance for event in plan.events if event.kind == "keep"]
+        if keep_events:
+            raise RunError(
+                "bounded history does not support keep terminal "
+                f"{keep_events[0]!r}; retained outputs grow without bound"
+            )
     for source, override in config.inputs.items():
         if source not in plan.source_defaults:
             raise RunError(f"input override references unknown source {source!r}")
@@ -424,6 +469,9 @@ def config_fingerprint(plan: Plan, config: RunConfig) -> str:
         "repeat": config.repeat,
         "budget_bytes": config.budget_bytes,
         "observe": list(config.observe),
+        "gate_impl": config.gate_impl,
+        "history": config.history,
+        "check_policy": config.check_policy,
         "inputs": {
             source: _canonical_override(override)
             for source, override in sorted(config.inputs.items())

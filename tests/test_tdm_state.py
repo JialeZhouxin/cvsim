@@ -212,3 +212,166 @@ def test_validate_rejects_nonphysical_and_nonfinite_state() -> None:
     nonfinite = GaussianState(V=np.array([[np.nan, 0.0], [0.0, 0.5]]), rbar=np.zeros(2))
     with pytest.raises(StateError):
         TdmState.from_state(nonfinite, [m])
+
+
+def test_add_single_rejects_nonphysical_state_without_mutating() -> None:
+    tdm = TdmState.empty()
+    m0 = mode_id("src", "out", 0, "coherent")
+    m1 = mode_id("src", "out", 1, "coherent")
+    bad = mode_id("src", "out", 2, "coherent")
+    tdm.inject(m0, InputState.coherent(0.3))
+    tdm.move_to_in_flight(m0, "dly", 4)
+    state_V = tdm.state.V.copy()
+    state_rbar = tdm.state.rbar.copy()
+    order = list(tdm.order)
+    records = dict(tdm.records)
+    queues = {
+        delay: {slot: list(queue) for slot, queue in by_slot.items()}
+        for delay, by_slot in tdm._queues.items()
+    }
+    sequence = tdm._sequence
+
+    with pytest.raises(StateError, match="uncertainty"):
+        tdm.add_single(bad, GaussianState(V=np.diag([-1.0, 0.5]), rbar=np.zeros(2)))
+
+    np.testing.assert_array_equal(tdm.state.V, state_V)
+    np.testing.assert_array_equal(tdm.state.rbar, state_rbar)
+    assert tdm.order == order
+    assert tdm.records == records
+    assert tdm._queues == queues
+    assert tdm._sequence == sequence
+    assert tdm.nmode == 1
+    assert bad not in tdm.records
+    # A valid append still works after the rejected attempt.
+    tdm.add_single(m1, GaussianState.vacuum(1))
+    assert tdm.nmode == 2
+    assert tdm.status(m1) == "active"
+
+    # Rejecting the first mode of an empty state leaves it empty.
+    empty = TdmState.empty()
+    with pytest.raises(StateError, match="uncertainty"):
+        empty.add_single(bad, GaussianState(V=np.diag([-1.0, 0.5]), rbar=np.zeros(2)))
+    assert empty.nmode == 0
+    assert empty.order == []
+    assert empty.records == {}
+    assert empty.state.V.shape == (0, 0)
+    assert empty.state.rbar.shape == (0,)
+
+
+def test_add_single_uses_one_uncertainty_check_and_cheap_policy_stays_cheap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[float] = []
+    original = GaussianState.is_physical
+
+    def counting_is_physical(self: GaussianState, *, atol: float = 1e-10) -> bool:
+        calls.append(atol)
+        return original(self, atol=atol)
+
+    monkeypatch.setattr(GaussianState, "is_physical", counting_is_physical)
+    tdm = TdmState.empty()
+    m0 = mode_id("src", "out", 0)
+    m1 = mode_id("src", "out", 1)
+    tdm.add_single(m0, GaussianState.vacuum(1))
+    assert len(calls) == 1
+    tdm.add_single(m1, GaussianState.coherent(0.2))
+    assert len(calls) == 2
+
+    # The deferred slot policy stays cheap: only finite/exact-symmetry checks
+    # run per append, so a symmetric nonphysical state is accepted until the
+    # explicit slot-end validation.
+    deferred = TdmState.empty()
+    deferred.set_uncertainty_checks(False)
+    deferred.add_single(
+        mode_id("src", "out", 2),
+        GaussianState(V=np.diag([-1.0, 0.5]), rbar=np.zeros(2)),
+    )
+    assert len(calls) == 2
+    assert deferred.nmode == 1
+    with pytest.raises(StateError, match="uncertainty"):
+        deferred.validate(uncertainty=True)
+
+
+def test_move_to_in_flight_rejects_mode_still_in_queue_after_activate() -> None:
+    tdm = TdmState.empty()
+    mode = mode_id("src", "out", 0, "coherent")
+    tdm.inject(mode, InputState.coherent(0.2))
+    tdm.move_to_in_flight(mode, "D", 2)
+    tdm.activate(mode)
+    assert tdm.status(mode) == "active"
+    in_flight = tdm.in_flight
+    records = dict(tdm.records)
+    queues = {
+        delay: {slot: list(queue) for slot, queue in by_slot.items()}
+        for delay, by_slot in tdm._queues.items()
+    }
+    sequence = tdm._sequence
+
+    with pytest.raises(StateError):
+        tdm.move_to_in_flight(mode, "D", 3)
+    with pytest.raises(StateError):
+        tdm.move_to_in_flight(mode, "other", 4)
+
+    assert tdm.in_flight == in_flight
+    assert tdm.records == records
+    assert tdm._queues == queues
+    assert tdm._sequence == sequence
+    assert tdm.status(mode) == "active"
+    assert tdm.pop_due("D", 2) == (mode,)
+    assert tdm.pop_due("D", 3) == ()
+    assert tdm.pop_due("other", 4) == ()
+
+
+def test_compact_retired_only_drops_covered_tombstones() -> None:
+    tdm = TdmState.empty()
+    m0 = mode_id("src", "out", 0, "coherent")
+    m1 = mode_id("src", "out", 1, "coherent")
+    m2 = mode_id("src", "out", 2, "coherent")
+    for mode in (m0, m1, m2):
+        tdm.inject(mode, InputState.vacuum())
+    tdm.discard(m0)
+    tdm.condition_homodyne(m1, 0.0, 0.0)
+    tdm.keep(m2)
+
+    # boundary 0 covers no slot-0 tombstone yet: both tombstones stay.
+    assert tdm.compact_retired(0) == 0
+    assert tdm.status(m0) == "discarded"
+    assert tdm.status(m1) == "consumed"
+    with pytest.raises(StateError, match="already exists"):
+        tdm.inject(m0, InputState.vacuum())
+    with pytest.raises(StateError, match="already exists"):
+        tdm.inject(m1, InputState.vacuum())
+    assert tdm.status(m2) == "kept"
+
+    # boundary 1 covers slot 0 only.
+    assert tdm.compact_retired(1) == 1
+    assert m0 not in tdm.records
+    assert m1 in tdm.records
+    with pytest.raises(StateError, match="retired"):
+        tdm.status(m0)
+    with pytest.raises(StateError, match="retired"):
+        tdm.inject(m0, InputState.vacuum())
+    with pytest.raises(StateError, match="already exists"):
+        tdm.inject(m1, InputState.vacuum())
+    assert tdm.status(m2) == "kept"
+    assert tdm.physical(m2) is not None
+
+    # boundary 2 covers slot 1; the live kept record survives.
+    assert tdm.compact_retired(2) == 1
+    assert m1 not in tdm.records
+    with pytest.raises(StateError, match="retired"):
+        tdm.status(m1)
+    with pytest.raises(StateError, match="retired"):
+        tdm.inject(m1, InputState.vacuum())
+    assert tdm.status(m2) == "kept"
+    assert tdm.mode_ids == (m2,)
+
+    # Non-EventKey ids are not covered by the slot boundary: keep the tombstone.
+    legacy = "legacy-mode"  # type: ignore[assignment]
+    legacy_tdm = TdmState.empty()
+    legacy_tdm.add_single(legacy, GaussianState.vacuum(1))
+    legacy_tdm.discard(legacy)
+    assert legacy_tdm.compact_retired(10) == 0
+    assert legacy_tdm.status(legacy) == "discarded"
+    with pytest.raises(StateError, match="already exists"):
+        legacy_tdm.inject(legacy, InputState.vacuum())

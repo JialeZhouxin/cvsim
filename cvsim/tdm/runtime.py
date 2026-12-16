@@ -5,8 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from cvsim.gaussian.state import GaussianState
-from cvsim.tdm._gates import apply_optical_gate
+from cvsim.tdm import budget as _budget
+from cvsim.tdm import moments as _moments
+from cvsim.tdm._gates import (
+    apply_local_gate,
+    apply_local_gate_inplace,
+    apply_optical_gate,
+    local_affine,
+)
 from cvsim.tdm._validation import is_int
 from cvsim.tdm.compiler import Plan, PlannedEvent, PortInput
 from cvsim.tdm.config import (
@@ -23,6 +29,7 @@ from cvsim.tdm.measurement import (
     measure_mode,
     resolve_event_params,
 )
+from cvsim.tdm.moments import MomentResult, MomentState
 from cvsim.tdm.network import (
     MEASUREMENT_KINDS,
     OPTICAL_GATE_KINDS,
@@ -78,6 +85,14 @@ class RunState:
         slices: Captured observation cuts keyed by ``(slot, stage)``.
         active_peak: Maximum joint-state mode count seen so far.
         drain_from: Optional exclusive slot from which inputs are forced vacuum.
+        container_peaks: High-water marks of history/container lengths observed
+            while stepping (bounded runs release the live containers but these
+            counters stay comparable across policies).
+        run_kind: ``"conditional"`` (P1 readout/conditioning semantics) or
+            ``"unconditional"`` (explicit moment accumulation; see
+            :func:`cvsim.tdm.moments.initialize_moments`).
+        moment_state: Moment bookkeeping for unconditional runs.
+        query_version: Stable digest of the bound moment queries.
     """
 
     plan_version: str
@@ -96,6 +111,10 @@ class RunState:
     slices: dict[tuple[int, str], Slice] = field(default_factory=dict)
     active_peak: int = 0
     drain_from: int | None = None
+    container_peaks: dict[str, int] = field(default_factory=dict)
+    run_kind: str = "conditional"
+    moment_state: MomentState | None = None
+    query_version: str = ""
 
     def copy(self) -> RunState:
         """Return an independent copy of the run state.
@@ -135,6 +154,12 @@ class RunState:
             },
             active_peak=self.active_peak,
             drain_from=self.drain_from,
+            container_peaks=dict(self.container_peaks),
+            run_kind=self.run_kind,
+            moment_state=(
+                self.moment_state.copy() if self.moment_state is not None else None
+            ),
+            query_version=self.query_version,
         )
 
 
@@ -148,6 +173,8 @@ class StepResult:
         records: Measurement records committed during this step.
         slices: Observation slices captured during this step.
         metrics: Summary counters for the new state.
+        moment_results: Newly completed/invalidated moment windows delivered by
+            this step (always empty for conditional runs).
     """
 
     state: RunState
@@ -155,6 +182,45 @@ class StepResult:
     records: tuple[MeasurementRecord, ...]
     slices: tuple[Slice, ...]
     metrics: dict[str, Any]
+    moment_results: tuple[MomentResult, ...] = ()
+
+
+@dataclass
+class _Delta:
+    """Items produced during one public step call (before bounded cleanup)."""
+
+    events: list[EventLog] = field(default_factory=list)
+    records: list[MeasurementRecord] = field(default_factory=list)
+    slices: list[Slice] = field(default_factory=list)
+    moment_results: list[MomentResult] = field(default_factory=list)
+
+
+def _append_log(state: RunState, delta: _Delta | None, entry: EventLog) -> None:
+    state.logs.append(entry)
+    if delta is not None:
+        delta.events.append(entry)
+
+
+def _note_peaks(state: RunState) -> None:
+    peaks = state.container_peaks
+    values = {
+        "tdm_records": len(state.tdm.records),
+        "named_outputs": len(state.named_outputs),
+        "logs": len(state.logs),
+        "readouts": len(state.readouts),
+        "consumed": len(state.consumed),
+        "slices": len(state.slices),
+        "pending_controls": len(state.pending_controls),
+        "moment_windows": (
+            len(state.moment_state.pending) if state.moment_state is not None else 0
+        ),
+        "moment_results": (
+            len(state.moment_state.results) if state.moment_state is not None else 0
+        ),
+    }
+    for name, value in values.items():
+        if value > peaks.get(name, 0):
+            peaks[name] = value
 
 
 def _validate_state(plan: Plan, state: RunState) -> None:
@@ -181,6 +247,7 @@ def _validate_state(plan: Plan, state: RunState) -> None:
         raise StateError(
             "closed slot cursor must sit at the start or end of the event list"
         )
+    _moments.validate_moment_state(plan, state)
 
 
 def _metrics(plan: Plan, state: RunState) -> dict[str, Any]:
@@ -199,6 +266,20 @@ def _metrics(plan: Plan, state: RunState) -> dict[str, Any]:
         "pending_controls": len(state.pending_controls),
         "readouts": len(state.readouts),
         "logs": len(state.logs),
+        "tdm_records": len(state.tdm.records),
+        "named_outputs": len(state.named_outputs),
+        "slices": len(state.slices),
+        "consumed": len(state.consumed),
+        "history": state.config.history,
+        "gate_impl": state.config.gate_impl,
+        "check_policy": state.config.check_policy,
+        "container_peaks": dict(state.container_peaks),
+        "moment_pending": (
+            len(state.moment_state.pending) if state.moment_state is not None else 0
+        ),
+        "moment_results_retained": (
+            len(state.moment_state.results) if state.moment_state is not None else 0
+        ),
         "growth_reason": "kept_outputs" if kept > 0 else None,
     }
 
@@ -224,13 +305,10 @@ def initialize(plan: Plan, config: RunConfig) -> RunState:
     """
 
     validate_config(plan, config)
-    tdm = TdmState.empty()
-    for delay_id, d in sorted(plan.delays.items()):
-        for position in range(d):
-            mode = EventKey(delay_id, "inflight", position, "initial")
-            tdm.add_single(mode, GaussianState.vacuum(1))
-            tdm.move_to_in_flight(mode, delay_id, position)
-    return RunState(
+    if config.budget_bytes is not None:
+        _budget.enforce_stream_budget(plan, config, queries=None, slots=None)
+    tdm = TdmState.with_initial_vacuum(plan.delays)
+    state = RunState(
         plan_version=plan.version,
         config_version=config_fingerprint(plan, config),
         config=config,
@@ -240,9 +318,11 @@ def initialize(plan: Plan, config: RunConfig) -> RunState:
         slot_open=False,
         active_peak=tdm.nmode,
     )
+    _note_peaks(state)
+    return state
 
 
-def _begin_slot(plan: Plan, state: RunState) -> None:
+def _begin_slot(plan: Plan, state: RunState, delta: _Delta | None = None) -> None:
     if state.slot_open:
         raise StateError("slot is already open")
     state.event_index = 0
@@ -258,7 +338,9 @@ def _begin_slot(plan: Plan, state: RunState) -> None:
         state.delay_available[delay_id] = mode
         key = EventKey(delay_id, "out", state.slot, "delay")
         state.named_outputs[key] = mode
-        state.logs.append(
+        _append_log(
+            state,
+            delta,
             EventLog(
                 action="arrive",
                 slot=state.slot,
@@ -271,13 +353,14 @@ def _begin_slot(plan: Plan, state: RunState) -> None:
         )
     state.slot_open = True
     state.active_peak = max(state.active_peak, state.tdm.nmode)
+    _moments.begin_slot(state, state.slot, delta)
 
 
-def _capture(plan: Plan, state: RunState, stage: str) -> None:
+def _capture(plan: Plan, state: RunState, stage: str, delta: _Delta | None = None) -> None:
     if stage not in state.config.observe:
         return
     ids = tuple(state.tdm.mode_ids)
-    state.slices[(state.slot, stage)] = Slice(
+    slice_value = Slice(
         slot=state.slot,
         stage=stage,
         modes=ids,
@@ -286,6 +369,9 @@ def _capture(plan: Plan, state: RunState, stage: str) -> None:
         in_flight=tuple(state.tdm.in_flight),
         outputs=dict(state.named_outputs),
     )
+    state.slices[(state.slot, stage)] = slice_value
+    if delta is not None:
+        delta.slices.append(slice_value)
 
 
 def _consume_input(
@@ -395,7 +481,11 @@ def _schedule_controls(
 
 
 def _execute_event_inplace(
-    plan: Plan, state: RunState, event: PlannedEvent, slot: int
+    plan: Plan,
+    state: RunState,
+    event: PlannedEvent,
+    slot: int,
+    delta: _Delta | None = None,
 ) -> MeasurementRecord | None:
     kind = event.kind
     if kind in SOURCE_KINDS:
@@ -408,8 +498,12 @@ def _execute_event_inplace(
             drain_from=state.drain_from,
         )
         state.tdm.inject(mode, input_state)
+        if state.run_kind == "unconditional":
+            _moments.on_add_mode(state)
         state.named_outputs[mode] = mode
-        state.logs.append(
+        _append_log(
+            state,
+            delta,
             EventLog(
                 action="produce",
                 slot=slot,
@@ -434,13 +528,37 @@ def _execute_event_inplace(
             raise StateError(f"{event.instance}: gate input has no physical index")
         phys = [int(index) for index in physical_raw if index is not None]
         params = _resolve_params(plan, state, event, slot)
-        new_state = apply_optical_gate(state.tdm.state, kind, params, phys)
+        gate_transform: Any | None = None
+        if (
+            state.run_kind == "unconditional"
+            and state.moment_state is not None
+            and state.moment_state.pending
+        ):
+            gate_transform = local_affine(kind, params)[0]
         outputs = tuple(
             EventKey(event.instance, port, slot, kind) for port in event.output_ports
         )
-        state.tdm.replace_modes(input_modes, outputs, new_state)
+        if state.config.gate_impl == "local" and not state.tdm._verify_uncertainty:
+            # Exclusive working-state fast path: only acted blocks change;
+            # full finite/uncertainty/binding validation runs at slot end.
+            gate_transform = apply_local_gate_inplace(
+                state.tdm.state, kind, params, phys
+            )
+            state.tdm.replace_modes(
+                input_modes, outputs, state.tdm.state, _trusted=True
+            )
+        else:
+            if state.config.gate_impl == "local":
+                new_state = apply_local_gate(state.tdm.state, kind, params, phys)
+            else:
+                new_state = apply_optical_gate(state.tdm.state, kind, params, phys)
+            state.tdm.replace_modes(input_modes, outputs, new_state)
+        if gate_transform is not None:
+            _moments.on_gate(state, phys, gate_transform)
         for port_input, mode in zip(event.inputs, input_modes, strict=True):
-            state.logs.append(
+            _append_log(
+                state,
+                delta,
                 EventLog(
                     action="consume",
                     slot=slot,
@@ -452,7 +570,9 @@ def _execute_event_inplace(
             )
         for output in outputs:
             state.named_outputs[output] = output
-            state.logs.append(
+            _append_log(
+                state,
+                delta,
                 EventLog(
                     action="produce",
                     slot=slot,
@@ -468,6 +588,38 @@ def _execute_event_inplace(
     if kind in MEASUREMENT_KINDS:
         mode = _consume_input(plan, state, event, event.inputs[0], slot)
         params = _resolve_params(plan, state, event, slot)
+        if state.run_kind == "unconditional":
+            if kind != "homodyne":
+                raise RunError(
+                    f"{event.instance}: unconditional mode supports only ideal "
+                    "homodyne measurements"
+                )
+            physical = state.tdm.physical(mode)
+            if physical is None:
+                raise StateError(f"{event.instance}: measured mode has no physical index")
+            _moments.accumulate_measurement(
+                state,
+                instance=event.instance,
+                slot=slot,
+                mode=mode,
+                physical=physical,
+                phi=float(params["phi"]),
+                delta=delta,
+            )
+            _append_log(
+                state,
+                delta,
+                EventLog(
+                    action="measure",
+                    slot=slot,
+                    instance=event.instance,
+                    port="in",
+                    key=EventKey(event.instance, "out", slot, kind),
+                    mode=mode,
+                ),
+            )
+            _drop_pending_for_event(state, event, slot)
+            return None
         record = measure_mode(
             state.tdm,
             mode,
@@ -479,8 +631,12 @@ def _execute_event_inplace(
             consumed=state.consumed,
         )
         state.readouts[record.key] = record.value
+        if delta is not None:
+            delta.records.append(record)
         _schedule_controls(plan, state, record, slot)
-        state.logs.append(
+        _append_log(
+            state,
+            delta,
             EventLog(
                 action="measure",
                 slot=slot,
@@ -498,7 +654,9 @@ def _execute_event_inplace(
         state.tdm.keep(mode)
         key = EventKey(event.instance, "in", slot, kind)
         state.named_outputs[key] = mode
-        state.logs.append(
+        _append_log(
+            state,
+            delta,
             EventLog(
                 action="keep",
                 slot=slot,
@@ -513,8 +671,15 @@ def _execute_event_inplace(
 
     if kind == "discard":
         mode = _consume_input(plan, state, event, event.inputs[0], slot)
+        if state.run_kind == "unconditional":
+            physical = state.tdm.physical(mode)
+            if physical is None:
+                raise StateError(f"{event.instance}: discarded mode has no physical index")
+            _moments.on_discard(state, physical)
         state.tdm.discard(mode)
-        state.logs.append(
+        _append_log(
+            state,
+            delta,
             EventLog(
                 action="discard",
                 slot=slot,
@@ -533,7 +698,9 @@ def _execute_event_inplace(
         d = plan.delays[event.instance]
         due_slot = slot + d
         state.tdm.move_to_in_flight(mode, event.instance, due_slot)
-        state.logs.append(
+        _append_log(
+            state,
+            delta,
             EventLog(
                 action="delay_write",
                 slot=slot,
@@ -550,7 +717,25 @@ def _execute_event_inplace(
     raise RunError(f"{event.instance}: unsupported device kind {kind!r}")
 
 
-def _step_event_inplace(plan: Plan, state: RunState) -> MeasurementRecord | None:
+def _flush_bounded_slot(state: RunState) -> None:
+    """Release history already captured in the step delta at a slot boundary."""
+
+    state.logs.clear()
+    state.readouts.clear()
+    state.consumed.clear()
+    state.named_outputs.clear()
+    state.delay_available.clear()
+    state.slices.clear()
+    state.tdm.compact_retired(state.slot + 1)
+    if state.moment_state is not None:
+        state.moment_state.results.clear()
+
+
+def _step_event_inplace(
+    plan: Plan, state: RunState, delta: _Delta | None = None
+) -> MeasurementRecord | None:
+    if delta is None:
+        delta = _Delta()
     _validate_state(plan, state)
     if not plan.events:
         raise RunError("plan has no executable events")
@@ -558,63 +743,61 @@ def _step_event_inplace(plan: Plan, state: RunState) -> MeasurementRecord | None
         if state.event_index == len(plan.events):
             state.slot += 1
             state.event_index = 0
-        _begin_slot(plan, state)
+        _begin_slot(plan, state, delta)
     if state.event_index >= len(plan.events):
         raise StateError("event cursor is beyond the current slot")
     index = state.event_index
     event = plan.events[index]
     if index == plan.pre_measure_pos:
-        _capture(plan, state, "pre_measure")
-    record = _execute_event_inplace(plan, state, event, state.slot)
+        _capture(plan, state, "pre_measure", delta)
+    record = _execute_event_inplace(plan, state, event, state.slot, delta)
     state.event_index += 1
     state.active_peak = max(state.active_peak, state.tdm.nmode)
     if index == plan.post_measure_pos - 1:
-        _capture(plan, state, "post_measure")
+        _capture(plan, state, "post_measure", delta)
     if state.event_index == len(plan.events):
         if plan.pre_measure_pos == len(plan.events):
-            _capture(plan, state, "pre_measure")
+            _capture(plan, state, "pre_measure", delta)
         if plan.post_measure_pos == len(plan.events):
-            _capture(plan, state, "post_measure")
+            _capture(plan, state, "post_measure", delta)
         if state.delay_available:
             raise StateError(
                 f"slot {state.slot}: unconsumed delayed outputs {state.delay_available!r}"
             )
-        _capture(plan, state, "slot_end")
+        # Full uncertainty check before the slot is committed (slot policy
+        # deferred it here; strict policy already checked every event).
+        state.tdm.validate(uncertainty=True)
+        _capture(plan, state, "slot_end", delta)
+        _note_peaks(state)
         state.slot_open = False
+        if state.config.history == "bounded":
+            _flush_bounded_slot(state)
+    else:
+        _note_peaks(state)
     return record
 
 
-def _step_slot_inplace(plan: Plan, state: RunState) -> None:
+def _step_slot_inplace(
+    plan: Plan, state: RunState, delta: _Delta | None = None
+) -> None:
+    if delta is None:
+        delta = _Delta()
     if not plan.events:
         raise RunError("plan has no executable events")
     while True:
-        _step_event_inplace(plan, state)
+        _step_event_inplace(plan, state, delta)
         if not state.slot_open and state.event_index == len(plan.events):
             return
 
 
-def _new_step_result(
-    plan: Plan,
-    state: RunState,
-    logs_before: int,
-    readouts_before: set[EventKey],
-    slices_before: set[tuple[int, str]],
-) -> StepResult:
-    new_records = tuple(
-        MeasurementRecord(key=key, value=value)
-        for key, value in state.readouts.items()
-        if key not in readouts_before
-    )
+def _new_step_result(plan: Plan, state: RunState, delta: _Delta) -> StepResult:
     return StepResult(
         state=state,
-        events=tuple(state.logs[logs_before:]),
-        records=new_records,
-        slices=tuple(
-            state.slices[key]
-            for key in state.slices
-            if key not in slices_before
-        ),
+        events=tuple(delta.events),
+        records=tuple(delta.records),
+        slices=tuple(delta.slices),
         metrics=_metrics(plan, state),
+        moment_results=tuple(delta.moment_results),
     )
 
 
@@ -647,11 +830,10 @@ def step_event(plan: Plan, state: RunState) -> StepResult:
 
     _validate_state(plan, state)
     clone = state.copy()
-    logs_before = len(clone.logs)
-    readouts_before = set(clone.readouts)
-    slices_before = set(clone.slices)
-    _step_event_inplace(plan, clone)
-    return _new_step_result(plan, clone, logs_before, readouts_before, slices_before)
+    clone.tdm.set_uncertainty_checks(True)
+    delta = _Delta()
+    _step_event_inplace(plan, clone, delta)
+    return _new_step_result(plan, clone, delta)
 
 
 def step_slot(plan: Plan, state: RunState) -> StepResult:
@@ -679,11 +861,14 @@ def step_slot(plan: Plan, state: RunState) -> StepResult:
 
     _validate_state(plan, state)
     clone = state.copy()
-    logs_before = len(clone.logs)
-    readouts_before = set(clone.readouts)
-    slices_before = set(clone.slices)
-    _step_slot_inplace(plan, clone)
-    return _new_step_result(plan, clone, logs_before, readouts_before, slices_before)
+    if clone.config.check_policy == "slot":
+        clone.tdm.set_uncertainty_checks(False)
+    delta = _Delta()
+    try:
+        _step_slot_inplace(plan, clone, delta)
+    finally:
+        clone.tdm.set_uncertainty_checks(True)
+    return _new_step_result(plan, clone, delta)
 
 
 def snapshot(state: RunState) -> RunState:
@@ -697,7 +882,12 @@ def snapshot(state: RunState) -> RunState:
         with ``state``; advancing either copy leaves the other untouched.
     """
 
-    return state.copy()
+    state.tdm.validate(uncertainty=True)
+    if state.config.budget_bytes is not None:
+        _budget.enforce_snapshot_budget(state)
+    new = state.copy()
+    new.tdm.set_uncertainty_checks(True)
+    return new
 
 
 def resume(
@@ -721,6 +911,7 @@ def resume(
     """
 
     _validate_state(plan, state)
+    state.tdm.validate(uncertainty=True)
     if config is not None:
         expected = config_fingerprint(plan, config)
         if expected != state.config_version:
@@ -728,7 +919,11 @@ def resume(
                 f"run state belongs to config version {state.config_version}, "
                 f"not {expected}"
             )
-    return state.copy()
+    if state.config.budget_bytes is not None:
+        _budget.enforce_snapshot_budget(state)
+    new = state.copy()
+    new.tdm.set_uncertainty_checks(True)
+    return new
 
 
 def _completed_current(plan: Plan, state: RunState) -> bool:
@@ -744,12 +939,15 @@ def _advance_slots(plan: Plan, state: RunState, count: int) -> StepResult:
         raise RunError("slot count must be a non-negative integer")
     _validate_state(plan, state)
     clone = state.copy()
-    logs_before = len(clone.logs)
-    readouts_before = set(clone.readouts)
-    slices_before = set(clone.slices)
-    for _ in range(count):
-        _step_slot_inplace(plan, clone)
-    return _new_step_result(plan, clone, logs_before, readouts_before, slices_before)
+    if clone.config.check_policy == "slot":
+        clone.tdm.set_uncertainty_checks(False)
+    delta = _Delta()
+    try:
+        for _ in range(count):
+            _step_slot_inplace(plan, clone, delta)
+    finally:
+        clone.tdm.set_uncertainty_checks(True)
+    return _new_step_result(plan, clone, delta)
 
 
 def warmup(plan: Plan, state: RunState, slots: int) -> StepResult:
@@ -802,9 +1000,9 @@ def drain(plan: Plan, state: RunState, cutoff_slot: int) -> StepResult:
         raise RunError("cutoff_slot must be a positive integer")
     _validate_state(plan, state)
     clone = state.copy()
-    logs_before = len(clone.logs)
-    readouts_before = set(clone.readouts)
-    slices_before = set(clone.slices)
+    if clone.config.check_policy == "slot":
+        clone.tdm.set_uncertainty_checks(False)
+    delta = _Delta()
     if clone.slot_open or (
         clone.event_index == len(plan.events) and bool(plan.events)
     ):
@@ -817,10 +1015,13 @@ def drain(plan: Plan, state: RunState, cutoff_slot: int) -> StepResult:
         else min(clone.drain_from, drain_start)
     )
     desired_last = cutoff_slot - 1
-    while not (
-        _completed_current(plan, clone) and clone.slot >= desired_last
-    ):
-        if not clone.slot_open and clone.event_index == 0 and clone.slot > desired_last:
-            break
-        _step_slot_inplace(plan, clone)
-    return _new_step_result(plan, clone, logs_before, readouts_before, slices_before)
+    try:
+        while not (
+            _completed_current(plan, clone) and clone.slot >= desired_last
+        ):
+            if not clone.slot_open and clone.event_index == 0 and clone.slot > desired_last:
+                break
+            _step_slot_inplace(plan, clone, delta)
+    finally:
+        clone.tdm.set_uncertainty_checks(True)
+    return _new_step_result(plan, clone, delta)
