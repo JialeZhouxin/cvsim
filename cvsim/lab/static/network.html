@@ -23,6 +23,8 @@
     <button id="redo-btn" type="button" class="btn btn--ghost" disabled title="Ctrl+Shift+Z / Ctrl+Y">重做</button>
     <button id="duplicate-btn" type="button" class="btn btn--ghost" disabled title="Ctrl+D">复制选中</button>
     <button id="delete-btn" type="button" class="btn btn--ghost" disabled title="Delete">删除</button>
+    <button id="wrap-btn" type="button" class="btn btn--ghost" disabled title="把选中器件封装为组合器件">封装选中</button>
+    <button id="unwrap-btn" type="button" class="btn btn--ghost" disabled title="把选中的组合器件无损展开">展开选中</button>
     <button id="cancel-pending-btn" type="button" class="btn btn--ghost" hidden>取消接线</button>
     <span class="toolbar-sep" aria-hidden="true"></span>
     <button id="fit-btn" type="button" class="btn btn--ghost" title="适应全图">适应全图</button>
@@ -50,8 +52,9 @@
   <section class="panel canvas-panel" aria-label="光路画布">
     <div class="panel__head">
       <h1>自由光路画布</h1>
-      <span class="hint">点输出端口再点输入端口接线；Esc 取消；空白拖动平移；Shift 拖动框选</span>
+      <span class="hint">点输出端口再点输入端口接线；Esc 取消；空白拖动平移；Shift 拖动框选；双击组合器件进入内部</span>
     </div>
+    <div id="scope-breadcrumb" class="scope-breadcrumb" hidden></div>
     <div class="canvas-wrap" id="canvas-wrap">
       <svg id="network-canvas" class="network-canvas" xmlns="http://www.w3.org/2000/svg"
            role="application" aria-label="自由光路网络画布">
@@ -80,6 +83,7 @@
     </div>
     <div class="inspector-scroll">
       <section id="inspector" class="inspector" aria-label="所选对象参数"></section>
+      <section id="component-panel" class="component-panel" aria-label="组合器件定义与模型" hidden></section>
       <hr class="rule">
       <section id="observations-panel" class="observations-panel" aria-label="观测设置"></section>
       <hr class="rule">
@@ -137,6 +141,14 @@
         <div id="results-body" class="results-body"></div>
       </section>
     </div>
+  </section>
+
+  <section class="panel experiment-panel" id="experiment-panel" aria-label="持久实验、机器与分支">
+    <div class="panel__head">
+      <h1>持久实验、机器与分支</h1>
+      <span class="hint">机器固化参数偏差；命令按提交头与游标推进；临时运行仍保留在上方</span>
+    </div>
+    <div id="experiment-body" class="experiment-body"></div>
   </section>
 </main>
 

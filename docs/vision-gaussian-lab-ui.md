@@ -6,7 +6,7 @@
 > **This doc wins** for UI scope, interaction, and v0 acceptance. If it conflicts with simulator vision on **math/conventions**, simulator vision wins and this doc must be amended.
 
 **Last updated:** 2026-12-16
-**Status:** Locked direction after grilling (user chose “按推荐走”); L0–L5 landed; **F7 Fock 同壳双后端 landed（2026-08-13，§2.2 解锁 + §4.7 白名单）**; **P3A 自由光路工作台 landed（2026-12-16，§6.4，独立页面 `network.html`）**
+**Status:** Locked direction after grilling (user chose “按推荐走”); L0–L5 landed; **F7 Fock 同壳双后端 landed（2026-08-13，§2.2 解锁 + §4.7 白名单）**; **P3A 自由光路工作台 landed（2026-12-16，§6.4，独立页面 `network.html`）**; **P4 组合器件与可恢复实验 landed（2026-12-16，§6.5）**
 **Codebase today:** Lab UI package landed through L5 + F7；P3A 新增自由光路工作台与 `/network/*` 接口，复用 TDM 内核（见 §6.4）；backend calls public `cvsim.gaussian` + `cvsim.wigner` only（Fock 后端 public `cvsim.fock` only）。
 
 ---
@@ -249,6 +249,15 @@ Fock 结果面板：单模 Wigner（复用 `wigner_grid` Fock 分支）+ PNR 分
 
 ---
 
+### 6.5 P4 组合器件、虚拟机器与可恢复实验（2026-12-16）
+
+- **文件与层级**：新增 `optical_network_v2` 组合项目文件，组合定义可两级嵌套、按实例独立覆盖参数、显式声明端口映射；旧 `optical_network_v1` 可无损导入，原五线谱 `circuit_v1` 不变。v1 不强制升级，含组合定义的 v2 拒绝有损降级保存。
+- **展开与模型**：组合实例按逐件（`per_device`）或两种 MZI 约定（`mzi_equivalent` / `mach_zehnder`）展开，保留事件来源、端口依赖与参数来源；标定不匹配时自动失效并回退逐件，诊断定位到内部端口。等效模型只覆盖可证明等价的 MZI 器件，不改变量子态表示。
+- **机器与过程**：机器固化设计快照、静态参数偏差、分布抽样与标定版本；同一机器同一设置不重抽，不同机器个体参数独立。随机过程按槽预声明（独立、固定、AR(1)、轨迹），同槽多次读取复用一次演化；本振与信号相对相位按声明组合。随机性预声明与复验报告见 `docs/architecture/cvsim-p4-random-predeclaration.md` 与 `cvsim-p4-random-report.json`。
+- **持久实验与命令**：SQLite 单文件实验库保存机器、实验、分支、提交、检查点数组、结果行和命令回执，提交在单个事务内完成写入与头更新。命令按 `command_id` 去重，绑定预期提交头与游标；同分支只允许一个后台推进者，共享计算名额由 P3 临时任务与实验命令共用；暂停停在事件边界并释放名额，重启后未完成命令标记 `needs_verification` 供核对，不盲目重放。
+- **分支与导出**：未来控制分支只能调整已声明绑定的增益/偏置，只影响尚未生成的跨槽控制值，已排队控制与父历史不变；随机策略支持 `same`、`independent`、`paired`，配对分支按本分支条件分布生成而非复制读数。导出固定提交上界、只读，保留复数、目标顺序与配置摘要，无效数值输出 `null` 与原因。首版只读导出与本地恢复库分离，不承诺从 CSV 或 JSON 导出恢复状态。
+- **范围与限制**：P4 继续 Gaussian、正交离散时间模、整数槽延时、xxpp、真空方差 1/2；不包含 P5 的有限带宽、本振功率、光电流、ADC、分数延时和工程后验，不做自动分组、缓存或跨表示转换。验收证据见 `docs/architecture/cvsim-p4-baseline.md`。
+
 ## 7. `circuit_v0` JSON（serialize 探路）
 
 > **Amended 2026-08-07（ADR-0003）**: 核心正式 IR 已收编为 **`circuit_v1`**（`cvsim/gaussian/ir.py`，顶层 `nmode` + `ops`，无源概念，全 op 集）。Lab 直接读写 v1；`view/seed/ui` 为顶层扩展字段（核心忽略）；旧 v0 文件经翻译函数兼容。下方设计约束仍有效（除 schema 名与 sketch 字段布局），本节保留为历史探路记录。
@@ -369,6 +378,7 @@ v0 不要求 WebSocket；防抖在前端做完再 POST。
 
 | Ver | Date | Note |
 |-----|------|------|
+| 0.10.0 | 2026-12-16 | **P4 组合器件与可恢复实验 landed**：`optical_network_v2` 组合器件与两种 MZI、机器偏差与随机过程、SQLite 实验库、命令去重与暂停恢复、检查点、未来控制分支与只读导出；工作台新增持久实验面板，旧格式与 P3 临时运行保持兼容。验收记录见 `docs/architecture/cvsim-p4-baseline.md`。 |
 | 0.9.0 | 2026-12-16 | **P3A 自由光路工作台 landed**：新增 `network.html` 独立工作台（12 器件自由画布、`optical_network_v1` 文件、`/network/*` 接口）与 TDM 内核适配，两路/四路/六路可从空白搭建、保存、重开和运行；旧五线谱保留并补全复数、引用增益无损编辑。验收记录见 `docs/architecture/cvsim-p3-baseline.md`；P4 未开始。 |
 | 0.1.8 | 2026-09-14 | **ADR-0014 退役源节点**：前端 `state.nmode` 成模数唯一事实源（`sourceModes` 退役）；`state.nodes` 永不含 source；`OPS.vacuum`/`tmsv`/`coherent` 删除，托盘 12 项 4 组 → 11 项 3 组；左列源区改「模行」（每模一行，标签 `mode N · <初始态>` 读 `state.initial[N]`，纯标签不可点）；行内 `×` 删模（级联删门 + 上方索引 −1 + per-mode 数组按索引删除）；core IR 与 `nmode` 输出字节不变。任务 `09-14-lab-frontend-retire-source-nodes` |
 | 0.1.7 | 2026-08-07 | **circuit_v1 收编锁（ADR-0003）**：核心正式 IR（顶层 nmode + ops、无源、全 op 集、统一 modes、命名 params、view/seed/ui 扩展字段）；Lab 迁 v1（save 写 v1、load 兼容 v0 翻译）；任务 `08-06-cvsim-phase3-serialize-ir` |

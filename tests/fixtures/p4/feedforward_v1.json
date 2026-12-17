@@ -1,0 +1,188 @@
+{
+  "schema": "optical_network_v1",
+  "design_id": "ff-ui",
+  "revision": 0,
+  "library_version": "1",
+  "network": {
+    "clock_period_s": 4e-08,
+    "bases": [
+      {
+        "name": "discrete_orthogonal",
+        "kind": "discrete",
+        "orthogonal": true,
+        "windows": [
+          [
+            0,
+            1
+          ]
+        ],
+        "period_s": null
+      }
+    ],
+    "instances": [
+      {
+        "id": "y_src",
+        "kind": "coherent",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "alpha": [
+            0.282842712474619,
+            0.0
+          ]
+        }
+      },
+      {
+        "id": "hy",
+        "kind": "homodyne",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "phi": 0.0
+        }
+      },
+      {
+        "id": "i_src",
+        "kind": "coherent",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "alpha": [
+            0.0,
+            1.0
+          ]
+        }
+      },
+      {
+        "id": "hd_i",
+        "kind": "homodyne",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "phi": {
+            "$readout": {
+              "instance": "hy",
+              "port": "out",
+              "gain": 2.0,
+              "offset": 0.0,
+              "visible_after": 1,
+              "control_delay": 1,
+              "initial": 0.0
+            }
+          }
+        }
+      },
+      {
+        "id": "v_src",
+        "kind": "vacuum",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {}
+      },
+      {
+        "id": "disp",
+        "kind": "displace",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "alpha": {
+            "$readout": {
+              "instance": "hy",
+              "port": "out",
+              "gain": 0.5,
+              "offset": 0.0,
+              "visible_after": 1,
+              "control_delay": 1,
+              "initial": 0.0
+            }
+          }
+        }
+      },
+      {
+        "id": "hd_v",
+        "kind": "homodyne",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "phi": 0.0
+        }
+      }
+    ],
+    "connections": [
+      {
+        "id": "w0",
+        "source": [
+          "y_src",
+          "out"
+        ],
+        "target": [
+          "hy",
+          "in"
+        ]
+      },
+      {
+        "id": "w1",
+        "source": [
+          "i_src",
+          "out"
+        ],
+        "target": [
+          "hd_i",
+          "in"
+        ]
+      },
+      {
+        "id": "w2",
+        "source": [
+          "v_src",
+          "out"
+        ],
+        "target": [
+          "disp",
+          "in"
+        ]
+      },
+      {
+        "id": "w3",
+        "source": [
+          "disp",
+          "out"
+        ],
+        "target": [
+          "hd_v",
+          "in"
+        ]
+      }
+    ],
+    "external_ports": []
+  },
+  "layout": {
+    "title": "",
+    "nodes": {},
+    "view": {
+      "x": 0,
+      "y": 0,
+      "zoom": 1
+    },
+    "wires": {}
+  },
+  "observations": {
+    "targets": [],
+    "start_slot": null,
+    "xingqi": null
+  },
+  "run_defaults": {
+    "mode": "sample",
+    "warmup_slots": 0,
+    "acquisition_slots": 5,
+    "history": "full",
+    "budget_bytes": 67108864,
+    "seed": 9,
+    "repeat": 0,
+    "gate_impl": "local",
+    "check_policy": "slot",
+    "quadratures": [
+      "x"
+    ]
+  }
+}

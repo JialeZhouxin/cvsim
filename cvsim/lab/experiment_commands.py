@@ -1,0 +1,1326 @@
+"""Ordered experiment commands: dedupe, single advancer, pause and recovery."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from cvsim.lab.compute_gate import ComputeGate
+from cvsim.lab.experiment_session import (
+    Session,
+    SessionError,
+    Transition,
+    advance,
+    finish_session,
+    open_session,
+    pause_session,
+    resume_session,
+)
+from cvsim.lab.experiment_store import (
+    ExperimentStore,
+    StoreError,
+)
+from cvsim.tdm.errors import TdmError
+
+__all__ = [
+    "TRANSPORT_KEYS",
+    "CommandError",
+    "CommandReceipt",
+    "CommandService",
+    "request_digest",
+    "submit_command",
+    "get_command",
+    "default_service",
+    "configure_default_service",
+]
+
+TRANSPORT_KEYS = frozenset(
+    {
+        "submitted_at",
+        "timestamp",
+        "received_at",
+        "retry_at",
+        "retry",
+        "client_time",
+        "transport",
+        "poll",
+    }
+)
+_BACKGROUND_OPS = {"begin", "continue", "resume", "run", "start"}
+_SYNC_STEP_OPS = {"step_event": "event", "step_slot": "slot"}
+
+
+class CommandError(TdmError):
+    """Structured command error with stable code and diagnostics."""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
+        self.code = code
+        self.message = message
+        self.details = dict(details or {})
+        super().__init__(message)
+
+
+@dataclass(frozen=True)
+class CommandReceipt:
+    command_id: str
+    status: str
+    experiment_id: str
+    branch_id: str
+    commit_id: str | None
+    parent_commit_id: str | None
+    version: int | None
+    cursor: dict[str, Any] | None
+    request_digest: str
+    duplicate: bool = False
+    detail: dict[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "command_id": self.command_id,
+            "status": self.status,
+            "experiment_id": self.experiment_id,
+            "branch_id": self.branch_id,
+            "commit_id": self.commit_id,
+            "parent_commit_id": self.parent_commit_id,
+            "version": self.version,
+            "cursor": dict(self.cursor) if self.cursor else None,
+            "request_digest": self.request_digest,
+            "duplicate": bool(self.duplicate),
+            "detail": dict(self.detail) if self.detail else None,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> CommandReceipt:
+        return cls(
+            command_id=str(raw["command_id"]),
+            status=str(raw["status"]),
+            experiment_id=str(raw["experiment_id"]),
+            branch_id=str(raw["branch_id"]),
+            commit_id=raw.get("commit_id"),
+            parent_commit_id=raw.get("parent_commit_id"),
+            version=raw.get("version"),
+            cursor=raw.get("cursor"),
+            request_digest=str(raw.get("request_digest", "")),
+            duplicate=bool(raw.get("duplicate", False)),
+            detail=raw.get("detail"),
+        )
+
+
+def _canonical(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            str(key): _canonical(item)
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_canonical(item) for item in value]
+    if isinstance(value, complex):
+        return {"$complex": [value.real, value.imag]}
+    return value
+
+
+def request_digest(experiment_id: str, branch_id: str, command: Mapping[str, Any]) -> str:
+    """Digest of all execution semantics, excluding transport/retry fields."""
+
+    semantic = {
+        "experiment_id": str(experiment_id),
+        "branch_id": str(branch_id),
+    }
+    for key, value in command.items():
+        if key in TRANSPORT_KEYS:
+            continue
+        semantic[str(key)] = _canonical(value)
+    blob = json.dumps(
+        semantic, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _cursor_from_session(session: Session) -> dict[str, Any]:
+    return {
+        "setting": session.setting_name,
+        "setting_index": session.setting_index,
+        "phase": session.phase,
+        "slot": session.run_state.slot,
+        "event_index": session.run_state.event_index,
+        "slot_open": bool(session.run_state.slot_open),
+        "completed_slots": session.completed_slots,
+    }
+
+
+def _cursor_from_summary(summary: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "setting": summary.get("setting"),
+        "setting_index": summary.get("setting_index"),
+        "phase": summary.get("phase"),
+        "slot": summary.get("slot"),
+        "event_index": summary.get("event_index"),
+        "slot_open": summary.get("slot_open"),
+        "completed_slots": summary.get("completed_slots"),
+    }
+
+
+class CommandService:
+    """Command processor over one ExperimentStore with shared compute gate."""
+
+    def __init__(
+        self,
+        store: ExperimentStore,
+        *,
+        gate: ComputeGate | None = None,
+        worker_hook: Callable[[Mapping[str, Any]], None] | None = None,
+        pause_timeout_s: float = 5.0,
+        clock: Callable[[], float] = time.time,
+        recover: bool = True,
+    ) -> None:
+        if not isinstance(store, ExperimentStore):
+            raise TypeError("CommandService expects an ExperimentStore")
+        self.store = store
+        self.gate = gate or ComputeGate()
+        self._worker_hook = worker_hook
+        self._pause_timeout_s = float(pause_timeout_s)
+        self._clock = clock
+        self._lock = threading.RLock()
+        self._branch_locks: dict[str, threading.RLock] = {}
+        self._runners: dict[str, dict[str, Any]] = {}
+        if recover:
+            self.recover()
+
+    def _branch_lock(self, branch_key: str) -> threading.RLock:
+        with self._lock:
+            lock = self._branch_locks.get(branch_key)
+            if lock is None:
+                lock = threading.RLock()
+                self._branch_locks[branch_key] = lock
+            return lock
+
+    def _resolve_branch(self, experiment_id: str, branch_id: str) -> dict[str, Any]:
+        try:
+            return self.store.get_branch(branch_id, experiment_id)
+        except StoreError as exc:
+            raise CommandError(exc.code, exc.message, details=exc.details) from exc
+
+    def _command_expected(self, cmd: Mapping[str, Any]) -> tuple[Any, Any, Any, bool]:
+        nested = cmd.get("expected_head")
+        if isinstance(nested, Mapping):
+            expected_commit = nested.get(
+                "commit_id", nested.get("head_commit_id", nested.get("parent_commit_id"))
+            )
+            expected_version = nested.get("version", nested.get("branch_version"))
+            expected_cursor = nested.get(
+                "cursor", nested.get("expected_cursor", cmd.get("expected_cursor"))
+            )
+            return expected_commit, expected_version, expected_cursor, True
+        has_commit = any(
+            key in cmd
+            for key in (
+                "expected_commit_id",
+                "expected_commit",
+                "head_commit_id",
+                "parent_commit_id",
+                "expected_head_commit_id",
+            )
+        )
+        has_version = any(
+            key in cmd for key in ("expected_version", "branch_version", "expected_head_version")
+        )
+        expected_commit = cmd.get(
+            "expected_commit_id",
+            cmd.get(
+                "expected_commit",
+                cmd.get(
+                    "head_commit_id",
+                    cmd.get("parent_commit_id", cmd.get("expected_head_commit_id")),
+                ),
+            ),
+        )
+        expected_version = cmd.get(
+            "expected_version", cmd.get("branch_version", cmd.get("expected_head_version"))
+        )
+        expected_cursor = cmd.get("expected_cursor")
+        return expected_commit, expected_version, expected_cursor, has_commit and has_version
+
+    def _check_expected(
+        self,
+        session: Session,
+        branch: Mapping[str, Any],
+        cmd: Mapping[str, Any],
+        *,
+        require_cursor: bool = True,
+    ) -> None:
+        expected_commit, expected_version, expected_cursor, has_head = self._command_expected(cmd)
+        if not has_head:
+            raise CommandError(
+                "invalid_command",
+                "命令需要 expected_commit_id 与 expected_version（或 expected_head）",
+            )
+        current: dict[str, Any] = {
+            "commit_id": branch.get("commit_id"),
+            "version": branch.get("version"),
+            "cursor": _cursor_from_session(session),
+        }
+        if current["commit_id"] != expected_commit or int(expected_version) != int(
+            current["version"]
+        ):
+            raise CommandError(
+                "head_conflict",
+                "分支头版本或提交号与预期不一致",
+                details={
+                    "current": current,
+                    "expected": {"commit_id": expected_commit, "version": expected_version},
+                },
+            )
+        if require_cursor:
+            if not isinstance(expected_cursor, Mapping):
+                raise CommandError(
+                    "invalid_command",
+                    "命令需要 expected_cursor",
+                    details={"current": current},
+                )
+            required = ("setting", "phase", "slot", "event_index", "slot_open")
+            for key in required:
+                if key not in expected_cursor:
+                    raise CommandError(
+                        "invalid_command",
+                        f"expected_cursor 缺少字段 {key}",
+                        details={"current": current},
+                    )
+            current_cursor: Mapping[str, Any] = current["cursor"]
+            for key in required + ("completed_slots", "setting_index"):
+                if key in expected_cursor and expected_cursor[key] != current_cursor[key]:
+                    raise CommandError(
+                        "cursor_conflict",
+                        f"预期游标字段 {key} 与当前提交位置不一致",
+                        details={"current": current, "expected_cursor": dict(expected_cursor)},
+                    )
+
+    def _load_current(
+        self, experiment_id: str, branch: Mapping[str, Any]
+    ) -> tuple[Session, dict[str, Any]]:
+        branch_key = branch["branch_id"]
+        if branch.get("commit_id") is None:
+            try:
+                prepared = self.store.get_prepared(experiment_id)
+                exp = self.store.get_experiment(experiment_id)
+            except StoreError as exc:
+                raise CommandError(exc.code, exc.message, details=exc.details) from exc
+            start = dict((exp or {}).get("metadata", {}).get("start", {}) or {})
+            # Stored prepared runs already have parameter overrides baked into
+            # their design, so replaying the start payload must not reapply them.
+            start.pop("parameter_overrides", None)
+            try:
+                session = open_session(prepared, None, start)
+            except SessionError as exc:
+                raise CommandError(exc.code, exc.message, details=exc.details) from exc
+            return session, {"commit_id": None, "version": 0}
+        try:
+            session = self.store.load_committed(branch_key)
+        except StoreError as exc:
+            raise CommandError(exc.code, exc.message, details=exc.details) from exc
+        return session, {"commit_id": branch["commit_id"], "version": branch["version"]}
+
+    def _record_to_receipt(
+        self, record: Mapping[str, Any], *, duplicate: bool = False
+    ) -> CommandReceipt:
+        status = str(record.get("status", "unknown"))
+        raw_receipt = record.get("receipt")
+        if isinstance(raw_receipt, Mapping):
+            if "experiment_id" in raw_receipt and "session_summary" in raw_receipt:
+                # Stored by ExperimentStore.commit as a CommitReceipt.
+                summary = raw_receipt.get("session_summary", {})
+                return CommandReceipt(
+                    command_id=str(raw_receipt.get("command_id") or record.get("command_id", "")),
+                    status="committed",
+                    experiment_id=str(raw_receipt["experiment_id"]),
+                    branch_id=str(raw_receipt["branch_id"]),
+                    commit_id=raw_receipt.get("commit_id"),
+                    parent_commit_id=raw_receipt.get("parent_commit_id"),
+                    version=raw_receipt.get("version"),
+                    cursor=_cursor_from_summary(summary),
+                    request_digest=str(
+                        raw_receipt.get("request_digest", record.get("request_digest", ""))
+                    ),
+                    duplicate=duplicate,
+                    detail={"commit": dict(raw_receipt)},
+                )
+            if "request_digest" in raw_receipt and "status" in raw_receipt:
+                receipt = CommandReceipt.from_dict(raw_receipt)
+                if duplicate:
+                    receipt = CommandReceipt(
+                        **{**receipt.to_dict(), "duplicate": True, "detail": receipt.detail}
+                    )
+                return receipt
+        return CommandReceipt(
+            command_id=str(record.get("command_id", "")),
+            status=status,
+            experiment_id=str(record.get("experiment_id", "")),
+            branch_id=str(record.get("branch_id", "")),
+            commit_id=record.get("commit_id"),
+            parent_commit_id=record.get("parent_commit_id"),
+            version=record.get("version"),
+            cursor=record.get("cursor"),
+            request_digest=str(record.get("request_digest", "")),
+            duplicate=duplicate,
+            detail=record.get("detail"),
+        )
+
+    def _existing_receipt(
+        self,
+        experiment_id: str,
+        branch_key: str,
+        command_id: str,
+        digest: str,
+    ) -> CommandReceipt | None:
+        record = self.store.get_command(experiment_id, branch_key, command_id)
+        if record is None:
+            return None
+        if record.get("request_digest") != digest:
+            raise CommandError(
+                "command_conflict",
+                "同一 command_id 的内容与已受理请求不同",
+                details={"command_id": command_id},
+            )
+        return self._record_to_receipt(record, duplicate=True)
+
+    def _persist_receipt(
+        self,
+        experiment_id: str,
+        branch_key: str,
+        command_id: str,
+        digest: str,
+        op: str,
+        receipt: CommandReceipt,
+        *,
+        extra: Mapping[str, Any] | None = None,
+    ) -> CommandReceipt:
+        record: dict[str, Any] = {
+            "command_id": command_id,
+            "request_digest": digest,
+            "op": op,
+            "status": receipt.status,
+            "experiment_id": experiment_id,
+            "branch_id": branch_key,
+            "commit_id": receipt.commit_id,
+            "parent_commit_id": receipt.parent_commit_id,
+            "version": receipt.version,
+            "cursor": receipt.cursor,
+            "receipt": receipt.to_dict(),
+        }
+        if extra:
+            record.update(dict(extra))
+        self.store.put_command(
+            experiment_id,
+            branch_key,
+            command_id,
+            record,
+            request_digest=digest,
+            status=receipt.status,
+        )
+        return receipt
+
+    def _active_runner(self, branch_key: str) -> dict[str, Any] | None:
+        with self._lock:
+            runner = self._runners.get(branch_key)
+            if runner is not None and runner["thread"].is_alive():
+                return runner
+            return None
+
+    def submit_command(
+        self, experiment_id: str, branch_id: str, command: Mapping[str, Any]
+    ) -> CommandReceipt:
+        if not isinstance(command, Mapping):
+            raise CommandError("invalid_command", "命令必须是对象")
+        command_id = command.get("command_id")
+        if not isinstance(command_id, str) or not command_id:
+            raise CommandError("invalid_command", "命令需要非空 command_id")
+        op = command.get("op", command.get("action", command.get("command")))
+        if not isinstance(op, str) or not op:
+            raise CommandError("invalid_command", "命令需要 op")
+        op = op.lower()
+        supported = _BACKGROUND_OPS | set(_SYNC_STEP_OPS) | {"pause", "checkpoint", "cancel"}
+        if op not in supported:
+            raise CommandError("unsupported_command", f"不支持的命令 {op!r}")
+        branch = self._resolve_branch(experiment_id, branch_id)
+        branch_key = branch["branch_id"]
+        digest = request_digest(experiment_id, branch_key, command)
+        # Fast dedupe path before taking any execution lock.
+        with self._branch_lock(branch_key):
+            existing = self._existing_receipt(experiment_id, branch_key, command_id, digest)
+            if existing is not None:
+                return existing
+        if op in _SYNC_STEP_OPS:
+            return self._step_command(experiment_id, branch_key, command_id, op, command, digest)
+        if op == "checkpoint":
+            return self._checkpoint_command(experiment_id, branch_key, command_id, command, digest)
+        if op == "cancel":
+            return self._cancel_command(experiment_id, branch_key, command_id, command, digest)
+        if op == "pause":
+            return self._pause_command(experiment_id, branch_key, command_id, command, digest)
+        return self._start_background(
+            experiment_id,
+            branch_key,
+            command_id,
+            digest,
+            command,
+            op,
+        )
+
+    # -- synchronous step commands ---------------------------------------
+    def _step_command(
+        self,
+        experiment_id: str,
+        branch_key: str,
+        command_id: str,
+        op: str,
+        command: Mapping[str, Any],
+        digest: str,
+    ) -> CommandReceipt:
+        unit = _SYNC_STEP_OPS[op]
+        with self._branch_lock(branch_key):
+            existing = self._existing_receipt(experiment_id, branch_key, command_id, digest)
+            if existing is not None:
+                return existing
+            if self._active_runner(branch_key) is not None:
+                raise CommandError("branch_busy", "分支正在后台推进，不能执行单步命令")
+            branch = self._resolve_branch(experiment_id, branch_key)
+            session, head = self._load_current(experiment_id, branch)
+            self._check_expected(session, head, command)
+            try:
+                if session.phase == "paused":
+                    session = resume_session(session).session
+                transition = advance(session, unit=unit)
+            except SessionError as exc:
+                raise CommandError(exc.code, exc.message, details=exc.details) from exc
+            try:
+                commit = self.store.commit(
+                    {
+                        "experiment_id": experiment_id,
+                        "branch_id": branch_key,
+                        "commit_id": head["commit_id"],
+                        "version": head["version"],
+                    },
+                    transition,
+                    {"command_id": command_id, "request_digest": digest},
+                )
+            except StoreError as exc:
+                # A lost reply after durable commit still leaves the command
+                # record persisted; return it as a duplicate on retry.
+                raise CommandError(exc.code, exc.message, details=exc.details) from exc
+            receipt = CommandReceipt(
+                command_id=command_id,
+                status="committed",
+                experiment_id=experiment_id,
+                branch_id=branch_key,
+                commit_id=commit.commit_id,
+                parent_commit_id=commit.parent_commit_id,
+                version=commit.version,
+                cursor=_cursor_from_session(transition.session),
+                request_digest=digest,
+                detail={
+                    "commit": commit.to_dict(),
+                    "transition_kind": transition.kind,
+                    "records": len(transition.records),
+                    "moment_results": len(transition.moment_results),
+                },
+            )
+            self._persist_receipt(experiment_id, branch_key, command_id, digest, op, receipt)
+            return receipt
+
+    # -- checkpoint ------------------------------------------------------
+    def _checkpoint_command(
+        self,
+        experiment_id: str,
+        branch_key: str,
+        command_id: str,
+        command: Mapping[str, Any],
+        digest: str,
+    ) -> CommandReceipt:
+        with self._branch_lock(branch_key):
+            existing = self._existing_receipt(experiment_id, branch_key, command_id, digest)
+            if existing is not None:
+                return existing
+            if self._active_runner(branch_key) is not None:
+                raise CommandError("branch_busy", "分支正在后台推进，不能保存检查点")
+            branch = self._resolve_branch(experiment_id, branch_key)
+            session, head = self._load_current(experiment_id, branch)
+            self._check_expected(session, head, command)
+            cursor_before = _cursor_from_session(session)
+            transition = Transition(
+                session=session,
+                kind="checkpoint",
+                setting=session.setting_name,
+                slot=session.run_state.slot,
+                event_index=session.run_state.event_index,
+                slot_open=session.run_state.slot_open,
+                completed_slots=session.completed_slots,
+                phase=session.phase,
+                records=(),
+                moment_results=(),
+                retained=session.last_retained,
+                finalized=session.finalized,
+            )
+            try:
+                commit = self.store.commit(
+                    {
+                        "experiment_id": experiment_id,
+                        "branch_id": branch_key,
+                        "commit_id": head["commit_id"],
+                        "version": head["version"],
+                    },
+                    transition,
+                    {"command_id": command_id, "request_digest": digest},
+                )
+            except StoreError as exc:
+                raise CommandError(exc.code, exc.message, details=exc.details) from exc
+            name = command.get("name") or command.get("checkpoint_name")
+            receipt = CommandReceipt(
+                command_id=command_id,
+                status="committed",
+                experiment_id=experiment_id,
+                branch_id=branch_key,
+                commit_id=commit.commit_id,
+                parent_commit_id=commit.parent_commit_id,
+                version=commit.version,
+                cursor=cursor_before,
+                request_digest=digest,
+                detail={
+                    "commit": commit.to_dict(),
+                    "checkpoint_name": name,
+                    "no_physics": True,
+                },
+            )
+            self._persist_receipt(
+                experiment_id, branch_key, command_id, digest, "checkpoint", receipt
+            )
+            return receipt
+
+    # -- background execution -------------------------------------------
+    def _start_background(
+        self,
+        experiment_id: str,
+        branch_key: str,
+        command_id: str,
+        digest: str,
+        command: Mapping[str, Any],
+        op: str,
+    ) -> CommandReceipt:
+        with self._branch_lock(branch_key):
+            existing = self._existing_receipt(experiment_id, branch_key, command_id, digest)
+            if existing is not None:
+                return existing
+            if self._active_runner(branch_key) is not None:
+                raise CommandError("branch_busy", "分支已有后台推进者")
+            branch = self._resolve_branch(experiment_id, branch_key)
+            session, head = self._load_current(experiment_id, branch)
+            self._check_expected(session, head, command)
+            if session.phase in ("completed", "cancelled"):
+                raise CommandError(
+                    "session_finished",
+                    f"会话处于 {session.phase}，不能继续推进",
+                    details={
+                        "current": {
+                            "commit_id": head["commit_id"],
+                            "version": head["version"],
+                            "cursor": _cursor_from_session(session),
+                        }
+                    },
+                )
+            owner = f"branch:{branch_key}"
+            if not self.gate.try_acquire(owner):
+                raise CommandError(
+                    "compute_busy",
+                    "计算名额已被其它任务占用",
+                    details={"owner": self.gate.owner},
+                )
+            accepted = CommandReceipt(
+                command_id=command_id,
+                status="accepted",
+                experiment_id=experiment_id,
+                branch_id=branch_key,
+                commit_id=head["commit_id"],
+                parent_commit_id=head["commit_id"],
+                version=head["version"],
+                cursor=_cursor_from_session(session),
+                request_digest=digest,
+                detail={"op": op},
+            )
+            runner = {
+                "command_id": command_id,
+                "digest": digest,
+                "pause_event": threading.Event(),
+                "cancel_event": threading.Event(),
+                "done": threading.Event(),
+                "thread": None,
+                "head": head,
+                "session": session,
+                "error": None,
+            }
+            self._persist_receipt(experiment_id, branch_key, command_id, digest, op, accepted)
+            thread = threading.Thread(
+                target=self._run_worker,
+                args=(experiment_id, branch_key, command_id, digest, op, runner, session, head),
+                daemon=True,
+                name=f"experiment-{branch_key}-{command_id[:8]}",
+            )
+            runner["thread"] = thread
+            with self._lock:
+                self._runners[branch_key] = runner
+            try:
+                thread.start()
+            except Exception:
+                self.gate.release(owner)
+                with self._lock:
+                    self._runners.pop(branch_key, None)
+                raise
+            return accepted
+
+    def _run_worker(
+        self,
+        experiment_id: str,
+        branch_key: str,
+        command_id: str,
+        digest: str,
+        op: str,
+        runner: dict[str, Any],
+        session: Session,
+        head: dict[str, Any],
+    ) -> None:
+        owner = f"branch:{branch_key}"
+        pause_event: threading.Event = runner["pause_event"]
+        cancel_event: threading.Event = runner["cancel_event"]
+        status = "paused"
+        error: dict[str, Any] | None = None
+        try:
+            if session.phase == "paused":
+                resumed = resume_session(session)
+                session = resumed.session
+            while True:
+                if cancel_event.is_set() or pause_event.is_set():
+                    break
+                if session.phase in ("completed", "cancelled"):
+                    break
+                acc_records: list[dict[str, Any]] = []
+                acc_moments: list[dict[str, Any]] = []
+                retained: dict[str, Any] | None = None
+                progressed = False
+                # Execute one complete slot (or stop at pause/cancel event boundary).
+                while True:
+                    if pause_event.is_set() or cancel_event.is_set():
+                        break
+                    if session.phase in ("completed", "cancelled"):
+                        break
+                    try:
+                        transition = advance(session, unit="event")
+                    except SessionError:
+                        # Settled at last setting: finish below.
+                        break
+                    progressed = True
+                    acc_records.extend(transition.records)
+                    acc_moments.extend(transition.moment_results)
+                    if transition.retained is not None:
+                        retained = transition.retained
+                    session = transition.session
+                    if self._worker_hook is not None:
+                        self._worker_hook(
+                            {
+                                "branch": branch_key,
+                                "command_id": command_id,
+                                "session": session,
+                                "transition": transition,
+                                "records": len(acc_records),
+                            }
+                        )
+                    if session.settled:
+                        break
+                    if not session.run_state.slot_open:
+                        break
+                if progressed:
+                    kind = (
+                        "settled"
+                        if session.settled
+                        else ("paused" if pause_event.is_set() else "slot")
+                    )
+                    transition = Transition(
+                        session=session,
+                        kind=kind,
+                        setting=session.setting_name,
+                        slot=session.run_state.slot,
+                        event_index=session.run_state.event_index,
+                        slot_open=session.run_state.slot_open,
+                        completed_slots=session.completed_slots,
+                        phase=session.phase,
+                        records=tuple(acc_records),
+                        moment_results=tuple(acc_moments),
+                        retained=retained,
+                        finalized=session.finalized,
+                    )
+                    try:
+                        commit = self.store.commit(
+                            {
+                                "experiment_id": experiment_id,
+                                "branch_id": branch_key,
+                                "commit_id": head["commit_id"],
+                                "version": head["version"],
+                            },
+                            transition,
+                        )
+                    except StoreError as exc:
+                        error = {"code": exc.code, "message": exc.message, "details": exc.details}
+                        status = "failed"
+                        break
+                    head = {"commit_id": commit.commit_id, "version": commit.version}
+                    runner["head"] = head
+                    runner["session"] = session
+                    receipt = CommandReceipt(
+                        command_id=command_id,
+                        status="running",
+                        experiment_id=experiment_id,
+                        branch_id=branch_key,
+                        commit_id=commit.commit_id,
+                        parent_commit_id=commit.parent_commit_id,
+                        version=commit.version,
+                        cursor=_cursor_from_session(session),
+                        request_digest=digest,
+                        detail={"commits": 1, "progress": session.completed_slots},
+                    )
+                    self._persist_receipt(
+                        experiment_id, branch_key, command_id, digest, op, receipt
+                    )
+                if cancel_event.is_set() or pause_event.is_set():
+                    break
+                if session.settled:
+                    if session.setting_index + 1 >= len(session.prepared_effective.setting_runs):
+                        finished = finish_session(session, "completed")
+                        try:
+                            commit = self.store.commit(
+                                {
+                                    "experiment_id": experiment_id,
+                                    "branch_id": branch_key,
+                                    "commit_id": head["commit_id"],
+                                    "version": head["version"],
+                                },
+                                finished,
+                            )
+                        except StoreError as exc:
+                            error = {
+                                "code": exc.code,
+                                "message": exc.message,
+                                "details": exc.details,
+                            }
+                            status = "failed"
+                            break
+                        head = {"commit_id": commit.commit_id, "version": commit.version}
+                        session = finished.session
+                        runner["head"] = head
+                        runner["session"] = session
+                        status = "completed"
+                        break
+                    continue
+                if session.phase in ("completed", "cancelled"):
+                    status = session.phase
+                    break
+            if error is None:
+                if cancel_event.is_set():
+                    status = "stopped"
+                elif pause_event.is_set() and session.phase not in ("completed", "cancelled"):
+                    paused = pause_session(session)
+                    try:
+                        commit = self.store.commit(
+                            {
+                                "experiment_id": experiment_id,
+                                "branch_id": branch_key,
+                                "commit_id": head["commit_id"],
+                                "version": head["version"],
+                            },
+                            paused,
+                        )
+                        head = {"commit_id": commit.commit_id, "version": commit.version}
+                        session = paused.session
+                        runner["head"] = head
+                        runner["session"] = session
+                    except StoreError as exc:
+                        status = "failed"
+                        error = {"code": exc.code, "message": exc.message, "details": exc.details}
+                    else:
+                        status = "paused"
+                elif status not in ("completed", "failed"):
+                    status = "completed" if session.phase == "completed" else "paused"
+            receipt = CommandReceipt(
+                command_id=command_id,
+                status=status,
+                experiment_id=experiment_id,
+                branch_id=branch_key,
+                commit_id=head["commit_id"],
+                parent_commit_id=head["commit_id"],
+                version=head["version"],
+                cursor=_cursor_from_session(session),
+                request_digest=digest,
+                detail={"error": error} if error else {"op": op},
+            )
+            if error is None:
+                self._persist_receipt(experiment_id, branch_key, command_id, digest, op, receipt)
+            else:
+                record = {
+                    "command_id": command_id,
+                    "request_digest": digest,
+                    "op": op,
+                    "status": status,
+                    "experiment_id": experiment_id,
+                    "branch_id": branch_key,
+                    "commit_id": head["commit_id"],
+                    "version": head["version"],
+                    "cursor": _cursor_from_session(session),
+                    "receipt": receipt.to_dict(),
+                    "error": error,
+                }
+                self.store.put_command(
+                    experiment_id,
+                    branch_key,
+                    command_id,
+                    record,
+                    request_digest=digest,
+                    status=status,
+                )
+            runner["error"] = error
+        except Exception as exc:  # noqa: BLE001
+            runner["error"] = {"code": "command_failed", "message": str(exc)}
+            try:
+                record = {
+                    "command_id": command_id,
+                    "request_digest": digest,
+                    "op": op,
+                    "status": "failed",
+                    "experiment_id": experiment_id,
+                    "branch_id": branch_key,
+                    "commit_id": head["commit_id"],
+                    "version": head["version"],
+                    "cursor": _cursor_from_session(session),
+                    "error": runner["error"],
+                }
+                self.store.put_command(
+                    experiment_id,
+                    branch_key,
+                    command_id,
+                    record,
+                    request_digest=digest,
+                    status="failed",
+                )
+            except Exception:  # noqa: BLE001
+                pass
+        finally:
+            self.gate.release(owner)
+            with self._lock:
+                if self._runners.get(branch_key) is runner:
+                    self._runners.pop(branch_key, None)
+            runner["done"].set()
+
+    # -- pause / cancel --------------------------------------------------
+    def _pause_command(
+        self,
+        experiment_id: str,
+        branch_key: str,
+        command_id: str,
+        command: Mapping[str, Any],
+        digest: str,
+    ) -> CommandReceipt:
+        runner = self._active_runner(branch_key)
+        if runner is not None:
+            runner["pause_event"].set()
+            runner["done"].wait(self._pause_timeout_s)
+            with self._branch_lock(branch_key):
+                existing = self._existing_receipt(experiment_id, branch_key, command_id, digest)
+                if existing is not None:
+                    return existing
+                branch = self._resolve_branch(experiment_id, branch_key)
+                session, head = self._load_current(experiment_id, branch)
+                status = "paused" if runner["done"].is_set() else "pause_requested"
+                receipt = CommandReceipt(
+                    command_id=command_id,
+                    status=status,
+                    experiment_id=experiment_id,
+                    branch_id=branch_key,
+                    commit_id=head["commit_id"],
+                    parent_commit_id=head["commit_id"],
+                    version=head["version"],
+                    cursor=_cursor_from_session(session),
+                    request_digest=digest,
+                    detail={"worker_stopped": bool(runner["done"].is_set())},
+                )
+                return self._persist_receipt(
+                    experiment_id, branch_key, command_id, digest, "pause", receipt
+                )
+        with self._branch_lock(branch_key):
+            existing = self._existing_receipt(experiment_id, branch_key, command_id, digest)
+            if existing is not None:
+                return existing
+            branch = self._resolve_branch(experiment_id, branch_key)
+            session, head = self._load_current(experiment_id, branch)
+            self._check_expected(session, head, command)
+            if session.phase == "paused":
+                receipt = CommandReceipt(
+                    command_id=command_id,
+                    status="paused",
+                    experiment_id=experiment_id,
+                    branch_id=branch_key,
+                    commit_id=head["commit_id"],
+                    parent_commit_id=head["commit_id"],
+                    version=head["version"],
+                    cursor=_cursor_from_session(session),
+                    request_digest=digest,
+                    detail={"already_paused": True},
+                )
+                return self._persist_receipt(
+                    experiment_id, branch_key, command_id, digest, "pause", receipt
+                )
+            if session.phase in ("completed", "cancelled"):
+                raise CommandError(
+                    "session_finished",
+                    f"会话处于 {session.phase}，无需暂停",
+                    details={
+                        "current": {
+                            "commit_id": head["commit_id"],
+                            "version": head["version"],
+                            "cursor": _cursor_from_session(session),
+                        }
+                    },
+                )
+            paused = pause_session(session)
+            try:
+                commit = self.store.commit(
+                    {
+                        "experiment_id": experiment_id,
+                        "branch_id": branch_key,
+                        "commit_id": head["commit_id"],
+                        "version": head["version"],
+                    },
+                    paused,
+                )
+            except StoreError as exc:
+                raise CommandError(exc.code, exc.message, details=exc.details) from exc
+            receipt = CommandReceipt(
+                command_id=command_id,
+                status="paused",
+                experiment_id=experiment_id,
+                branch_id=branch_key,
+                commit_id=commit.commit_id,
+                parent_commit_id=commit.parent_commit_id,
+                version=commit.version,
+                cursor=_cursor_from_session(paused.session),
+                request_digest=digest,
+                detail={"commit": commit.to_dict()},
+            )
+            return self._persist_receipt(
+                experiment_id, branch_key, command_id, digest, "pause", receipt
+            )
+
+    def _cancel_command(
+        self,
+        experiment_id: str,
+        branch_key: str,
+        command_id: str,
+        command: Mapping[str, Any],
+        digest: str,
+    ) -> CommandReceipt:
+        runner = self._active_runner(branch_key)
+        if runner is not None:
+            runner["cancel_event"].set()
+            runner["done"].wait(self._pause_timeout_s)
+        with self._branch_lock(branch_key):
+            existing = self._existing_receipt(experiment_id, branch_key, command_id, digest)
+            if existing is not None:
+                return existing
+            branch = self._resolve_branch(experiment_id, branch_key)
+            session, head = self._load_current(experiment_id, branch)
+            expected_commit, expected_version, expected_cursor, has_head = self._command_expected(
+                command
+            )
+            if has_head and (
+                branch.get("commit_id") != expected_commit
+                or int(expected_version) != int(branch.get("version", 0))
+            ):
+                raise CommandError(
+                    "head_conflict",
+                    "取消命令的预期分支头已过期",
+                    details={
+                        "current": {
+                            "commit_id": branch.get("commit_id"),
+                            "version": branch.get("version"),
+                            "cursor": _cursor_from_session(session),
+                        }
+                    },
+                )
+            if session.phase == "cancelled":
+                status = "cancelled"
+                receipt = CommandReceipt(
+                    command_id=command_id,
+                    status=status,
+                    experiment_id=experiment_id,
+                    branch_id=branch_key,
+                    commit_id=head["commit_id"],
+                    parent_commit_id=head["commit_id"],
+                    version=head["version"],
+                    cursor=_cursor_from_session(session),
+                    request_digest=digest,
+                    detail={"already_cancelled": True},
+                )
+                return self._persist_receipt(
+                    experiment_id, branch_key, command_id, digest, "cancel", receipt
+                )
+            reason = "cancelled" if session.phase in ("completed", "settled") else "cutoff"
+            try:
+                finished = finish_session(session, reason)
+            except SessionError as exc:
+                raise CommandError(exc.code, exc.message, details=exc.details) from exc
+            try:
+                commit = self.store.commit(
+                    {
+                        "experiment_id": experiment_id,
+                        "branch_id": branch_key,
+                        "commit_id": head["commit_id"],
+                        "version": head["version"],
+                    },
+                    finished,
+                    {"command_id": command_id, "request_digest": digest},
+                )
+            except StoreError as exc:
+                raise CommandError(exc.code, exc.message, details=exc.details) from exc
+            receipt = CommandReceipt(
+                command_id=command_id,
+                status="cancelled",
+                experiment_id=experiment_id,
+                branch_id=branch_key,
+                commit_id=commit.commit_id,
+                parent_commit_id=commit.parent_commit_id,
+                version=commit.version,
+                cursor=_cursor_from_session(finished.session),
+                request_digest=digest,
+                detail={"commit": commit.to_dict(), "reason": reason},
+            )
+            return self._persist_receipt(
+                experiment_id, branch_key, command_id, digest, "cancel", receipt
+            )
+
+    # -- read-only queries and restart recovery --------------------------
+    def get_command(
+        self, experiment_id: str, branch_id: str, command_id: str
+    ) -> CommandReceipt | None:
+        branch = self._resolve_branch(experiment_id, branch_id)
+        record = self.store.get_command(experiment_id, branch["branch_id"], command_id)
+        if record is None:
+            return None
+        return self._record_to_receipt(record)
+
+    def wait_idle(
+        self, branch_id: str, *, experiment_id: str | None = None, timeout: float = 10.0
+    ) -> bool:
+        with self._lock:
+            keys = list(self._runners)
+        deadline = time.monotonic() + timeout
+        for key in keys:
+            if experiment_id is None or key.startswith(experiment_id + "/"):
+                runner = self._runners.get(key)
+                if runner is not None:
+                    remaining = max(0.0, deadline - time.monotonic())
+                    if not runner["done"].wait(remaining):
+                        return False
+        return True
+
+    def recover(self) -> list[CommandReceipt]:
+        """Verify recently committed heads for commands interrupted by restart.
+
+        Never re-executes a command blindly: each pending record is marked
+        ``needs_verification`` with the last committed head and cursor so the
+        client can explicitly resume from a known position.
+        """
+
+        recovered: list[CommandReceipt] = []
+        try:
+            pending = self.store.pending_commands()
+        except StoreError:
+            return recovered
+        for item in pending:
+            experiment_id = item["experiment_id"]
+            branch_key = item["branch_key"]
+            command_id = item["command_id"]
+            digest = item["request_digest"]
+            record = dict(item["record"])
+            detail: dict[str, Any] = {
+                "reason": "process_restart",
+                "verified": False,
+                "previous_status": item["status"],
+            }
+            commit_id = None
+            version = None
+            cursor = None
+            try:
+                branch = self.store.get_branch(branch_key)
+                if branch.get("commit_id") is not None:
+                    session = self.store.load_committed(branch_key)
+                    commit_id = branch["commit_id"]
+                    version = branch["version"]
+                    cursor = _cursor_from_session(session)
+                    detail["verified"] = True
+                    detail["current"] = {
+                        "commit_id": commit_id,
+                        "version": version,
+                        "cursor": cursor,
+                    }
+                    verification = self.store.verify_branch(branch_key)
+                    detail["branch_verification"] = verification
+                else:
+                    detail["verified"] = True
+                    detail["current"] = {"commit_id": None, "version": 0}
+            except StoreError as exc:
+                detail["verified"] = False
+                detail["error"] = {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "details": exc.details,
+                }
+            receipt = CommandReceipt(
+                command_id=command_id,
+                status="needs_verification",
+                experiment_id=experiment_id,
+                branch_id=branch_key,
+                commit_id=commit_id,
+                parent_commit_id=commit_id,
+                version=version,
+                cursor=cursor,
+                request_digest=digest,
+                detail=detail,
+            )
+            record.update(
+                {
+                    "status": "needs_verification",
+                    "receipt": receipt.to_dict(),
+                    "detail": detail,
+                    "commit_id": commit_id,
+                    "version": version,
+                    "cursor": cursor,
+                }
+            )
+            try:
+                self.store.put_command(
+                    experiment_id,
+                    branch_key,
+                    command_id,
+                    record,
+                    request_digest=digest,
+                    status="needs_verification",
+                )
+            except StoreError:
+                continue
+            recovered.append(receipt)
+        return recovered
+
+
+_DEFAULT_LOCK = threading.RLock()
+_DEFAULT_SERVICE: CommandService | None = None
+_DEFAULT_STORE: ExperimentStore | None = None
+_DEFAULT_GATE: ComputeGate | None = None
+
+
+def _default_store_path() -> Path:
+    configured = os.environ.get("CVSIM_EXPERIMENT_DB")
+    if configured:
+        return Path(configured)
+    local_dir = Path(os.environ.get("CVSIM_LOCAL_DIR", Path.cwd() / ".cvsim-local"))
+    return local_dir / "experiments.db"
+
+
+def configure_default_service(
+    *,
+    store: ExperimentStore | None = None,
+    path: str | Path | None = None,
+    gate: ComputeGate | None = None,
+    worker_hook: Callable[[Mapping[str, Any]], None] | None = None,
+) -> CommandService:
+    global _DEFAULT_SERVICE, _DEFAULT_STORE, _DEFAULT_GATE
+    with _DEFAULT_LOCK:
+        if _DEFAULT_SERVICE is not None:
+            raise CommandError(
+                "service_already_configured", "默认实验服务已配置；测试请直接构造 CommandService"
+            )
+        if store is None:
+            store = ExperimentStore(path if path is not None else _default_store_path())
+        if gate is not None:
+            service_gate = gate
+        elif _DEFAULT_GATE is not None:
+            service_gate = _DEFAULT_GATE
+        else:
+            # Production experiments and legacy network jobs must arbitrate the
+            # same single compute slot; tests can still inject isolated gates.
+            from cvsim.lab import network_jobs
+
+            service_gate = getattr(network_jobs.manager, "compute_gate", None) or ComputeGate()
+        _DEFAULT_GATE = service_gate
+        _DEFAULT_STORE = store
+        _DEFAULT_SERVICE = CommandService(
+            store, gate=service_gate, worker_hook=worker_hook, recover=False
+        )
+        _DEFAULT_SERVICE.recover()
+        return _DEFAULT_SERVICE
+
+
+def default_service() -> CommandService:
+    with _DEFAULT_LOCK:
+        if _DEFAULT_SERVICE is None:
+            return configure_default_service()
+        return _DEFAULT_SERVICE
+
+
+def reset_default_service() -> None:
+    """Test helper: close and drop the process-wide default service."""
+
+    global _DEFAULT_SERVICE, _DEFAULT_STORE, _DEFAULT_GATE
+    with _DEFAULT_LOCK:
+        if _DEFAULT_STORE is not None:
+            with contextlib.suppress(Exception):
+                _DEFAULT_STORE.close()
+        _DEFAULT_SERVICE = None
+        _DEFAULT_STORE = None
+        _DEFAULT_GATE = None
+
+
+def submit_command(
+    experiment_id: str,
+    branch_id: str,
+    command: Mapping[str, Any],
+    *,
+    service: CommandService | None = None,
+    store: ExperimentStore | None = None,
+    gate: ComputeGate | None = None,
+) -> CommandReceipt:
+    if service is None:
+        if store is not None:
+            service = CommandService(store, gate=gate, recover=False)
+        else:
+            service = default_service()
+    return service.submit_command(experiment_id, branch_id, command)
+
+
+def get_command(
+    experiment_id: str,
+    branch_id: str,
+    command_id: str,
+    *,
+    service: CommandService | None = None,
+    store: ExperimentStore | None = None,
+) -> CommandReceipt | None:
+    if service is None:
+        service = CommandService(store, recover=False) if store is not None else default_service()
+    return service.get_command(experiment_id, branch_id, command_id)

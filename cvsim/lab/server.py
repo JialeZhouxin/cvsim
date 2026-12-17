@@ -25,7 +25,9 @@ from cvsim.lab import (
     sample_circuit,
     scan_circuit,
 )
+from cvsim.lab.experiment_api import router as experiment_router
 from cvsim.lab.network_api import router as network_router
+from cvsim.lab.project_api import router as project_router
 from cvsim.lab.result import serialize
 
 app = FastAPI(title="cvsim Lab (Gaussian/Fock)", version="0.2.0")
@@ -190,6 +192,26 @@ for _network_route in network_router.routes:
         methods=sorted(_network_route.methods or ()),
         name=_network_route.name,
         tags=["network"],
+    )
+for _project_route in project_router.routes:
+    if not isinstance(_project_route, APIRoute):
+        continue
+    app.add_api_route(
+        _project_route.path,
+        _project_route.endpoint,
+        methods=sorted(_project_route.methods or ()),
+        name=_project_route.name,
+        tags=["network-projects"],
+    )
+for _experiment_route in experiment_router.routes:
+    if not isinstance(_experiment_route, APIRoute):
+        continue
+    app.add_api_route(
+        _experiment_route.path,
+        _experiment_route.endpoint,
+        methods=sorted(_experiment_route.methods or ()),
+        name=_experiment_route.name,
+        tags=["network-experiments"],
     )
 # Mount last so API routes keep precedence (FastAPI prefix swallowing).
 app.mount("/", StaticFiles(directory=_STATIC_DIR, html=True), name="static")

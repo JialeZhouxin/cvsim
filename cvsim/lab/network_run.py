@@ -92,6 +92,7 @@ SETTINGS_KEYS = {
     "check_policy",
     "quadratures",
     "observe",
+    "processes",
 }
 _XINGQI_LETTERS = ("A", "B", "C", "D")
 
@@ -288,7 +289,16 @@ def _normalize_settings(
                 f"settings.observe[{index}]",
             )
         observe.append(str(stage))
-    return {
+    processes_raw = base.get("processes")
+    processes: dict[str, Any] | None = None
+    if processes_raw is not None:
+        from cvsim.tdm.processes import ProcessError, validate_process_spec
+
+        try:
+            processes = dict(validate_process_spec(processes_raw))
+        except ProcessError as exc:
+            _raise_settings(str(exc), "settings.processes")
+    out = {
         "mode": mode,
         "warmup_slots": int(warmup),
         "acquisition_slots": int(acquisition),
@@ -301,6 +311,9 @@ def _normalize_settings(
         "quadratures": quadratures,
         "observe": observe,
     }
+    if processes is not None:
+        out["processes"] = processes
+    return out
 
 
 def _compile_design(design: NetworkDesign) -> Plan:
@@ -879,6 +892,7 @@ def _build_setting(
                 gate_impl=gate_impl,
                 history="full",
                 check_policy=check_policy,
+                processes=settings.get("processes"),
             )
             full_estimate: dict[str, Any] | None
             try:
@@ -914,6 +928,7 @@ def _build_setting(
         gate_impl=gate_impl,
         history=history_policy,
         check_policy=check_policy,
+        processes=settings.get("processes"),
     )
     try:
         validate_config(plan, config)

@@ -69,3 +69,6 @@ lab_server*.log*
 docs/architecture/*.html
 docs/architecture/*.png
 
+
+# P4 默认本地实验库（隔离测试应显式指定 CVSIM_EXPERIMENT_DB）
+.cvsim-local/

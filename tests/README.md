@@ -5,9 +5,9 @@
 
 | 类别 | 数量 | 命名 | 跑法 | CI |
 | --- | --- | --- | --- | --- |
-| pytest 单测/集成 | 146 | `test_*.py` | `.venv/Scripts/python.exe -m pytest tests/ -q` | ✅ 4 个 Python 版本 |
-| node leaf 契约层 | 15 | `*.test.mjs` | `node --test tests/*.test.mjs` | ✅ `frontend` job |
-| CDP 浏览器探针 | 13 | `lab_*_probe.mjs` | `node tests/lab_xxx_probe.mjs` | ❌ 需真实浏览器 |
+| pytest 单测/集成 | 163 | `test_*.py` | `.venv/Scripts/python.exe -m pytest tests/ -q` | ✅ 4 个 Python 版本 |
+| node leaf 契约层 | 17 | `*.test.mjs` | `node --test tests/*.test.mjs` | ✅ `frontend` job |
+| CDP 浏览器探针 | 14 | `lab_*_probe.mjs` | `node tests/lab_xxx_probe.mjs` | ❌ 需真实浏览器 |
 | 调试探针 | 1 | `_debug_probe.mjs` | `node tests/_debug_probe.mjs` | ❌ |
 | 手工审查脚本 | 2 | `probes/_adversarial_*_review.py` | `PYTHONPATH=. .venv/Scripts/python.exe tests/probes/_adversarial_channel_review.py` | ❌ pytest 不收集 |
 | .dsh 日志读取器 | 1 | `scripts/dsh_log.mjs` | `node scripts/dsh_log.mjs --self-check` | ❌ 需本机有 ~/.dsh 会话 |
@@ -24,7 +24,7 @@
 2. **整页集成** — `tests/lab_*_probe.mjs`。真起 uvicorn + headless 浏览器 + CDP，
    验 DOM 装配和像素。慢，且依赖本机环境。其中 `tests/lab_network_probe.mjs`
    是新工作台 P3A 的真实指针/键盘/文件/下载验收探针，覆盖两路、六路、四路星启版、
-   旧五线谱回归与窄窗口；结果报告写入 `docs/architecture/cvsim-p3-network-probe.json`。
+   旧五线谱回归与窄窗口；结果报告写入 `docs/architecture/cvsim-p3-network-probe.json`。 `tests/lab_experiment_probe.mjs` 是 P4 持久实验面板的真实浏览器探针（隔离临时实验库，覆盖机器创建、单步/检查点/运行、分支、下载导出、刷新找回与 v2 项目校验）；结果报告写入 `docs/architecture/cvsim-p4-experiment-probe.json`。
 3. **源码形状守卫** — `tests/test_lab_ui.py`。断言"源码里有某串"这类结构性质。
    这类断言**不是行为测试**，文件里有一份 `SHAPE_GUARDS` 表逐条标注理由，
    并有 meta-guard `test_shape_guards_are_declared_not_silently_behavioural`

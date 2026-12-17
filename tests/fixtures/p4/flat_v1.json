@@ -1,0 +1,56 @@
+{
+  "schema": "optical_network_v1",
+  "design_id": "p4-flat-v1",
+  "revision": 0,
+  "library_version": "1",
+  "network": {
+    "clock_period_s": 4e-08,
+    "bases": [
+      {
+        "name": "discrete_orthogonal",
+        "kind": "discrete",
+        "orthogonal": true,
+        "windows": [[0, 1]],
+        "period_s": null
+      }
+    ],
+    "instances": [
+      {"id": "src", "kind": "coherent", "version": 1, "basis": "discrete_orthogonal", "params": {"alpha": [0.7, 0.0]}},
+      {"id": "bs", "kind": "beamsplitter", "version": 1, "basis": "discrete_orthogonal", "params": {"theta": -0.7853981633974483, "phi": 0.0}},
+      {"id": "hd", "kind": "homodyne", "version": 1, "basis": "discrete_orthogonal", "params": {"phi": 0.0}},
+      {"id": "dly", "kind": "delay", "version": 1, "basis": "discrete_orthogonal", "params": {"d": 3}},
+      {"id": "keep", "kind": "keep", "version": 1, "basis": "discrete_orthogonal", "params": {}}
+    ],
+    "connections": [
+      {"id": "w0", "source": ["src", "out"], "target": ["bs", "in0"]},
+      {"id": "w1", "source": ["bs", "out0"], "target": ["hd", "in"]},
+      {"id": "w2", "source": ["bs", "out1"], "target": ["dly", "in"]},
+      {"id": "w3", "source": ["dly", "out"], "target": ["bs", "in1"]}
+    ],
+    "external_ports": []
+  },
+  "layout": {
+    "title": "P4 flat reference",
+    "nodes": {
+      "src": {"name": "source", "x": 20, "y": 40},
+      "bs": {"name": "splitter", "x": 220, "y": 140},
+      "hd": {"name": "detector", "x": 420, "y": 40},
+      "dly": {"name": "delay", "x": 420, "y": 200}
+    },
+    "view": {"x": 0, "y": 0, "zoom": 1},
+    "wires": {}
+  },
+  "observations": {"targets": [], "start_slot": null, "xingqi": null},
+  "run_defaults": {
+    "mode": "sample",
+    "warmup_slots": 0,
+    "acquisition_slots": 4,
+    "history": "full",
+    "budget_bytes": 67108864,
+    "seed": 0,
+    "repeat": 0,
+    "gate_impl": "local",
+    "check_policy": "slot",
+    "quadratures": ["x"]
+  }
+}

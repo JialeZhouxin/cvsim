@@ -117,6 +117,7 @@ class _NetworkJob:
     error: dict[str, Any] | None = None
     thread: threading.Thread | None = None
     item_seq: int = 0
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 def _finite_number(value: Any) -> bool:
@@ -260,8 +261,14 @@ class NetworkJobManager:
         ttl_seconds: float = JOB_TTL_SECONDS,
         max_retained_jobs: int = MAX_RETAINED_JOBS,
         clock: Callable[[], float] = time.monotonic,
+        compute_gate: Any | None = None,
     ) -> None:
         self._lock = threading.RLock()
+        if compute_gate is None:
+            from cvsim.lab.compute_gate import ComputeGate
+
+            compute_gate = ComputeGate()
+        self._compute_gate = compute_gate
         self._run_factory = run_factory
         self.ttl_seconds = float(ttl_seconds)
         self.max_retained_jobs = int(max_retained_jobs)
@@ -269,6 +276,12 @@ class NetworkJobManager:
         self._jobs: OrderedDict[str, _NetworkJob] = OrderedDict()
         self._tombstones: OrderedDict[str, tuple[str, float]] = OrderedDict()
         self._active_run_id: str | None = None
+
+    @property
+    def compute_gate(self) -> Any:
+        """Return the process-wide single-slot gate guarded by this manager."""
+
+        return self._compute_gate
 
     # ------------------------------------------------------------------
     # Lifecycle helpers
@@ -384,6 +397,7 @@ class NetworkJobManager:
             "started_at": job.started_at,
             "finished_at": job.finished_at,
             "updated_at": job.updated_at,
+            "project": dict(job.metadata) if job.metadata else None,
         }
 
     # ------------------------------------------------------------------
@@ -400,43 +414,78 @@ class NetworkJobManager:
             if self._active_busy_locked():
                 raise JobBusyError
             prepared = prepare_run(design, settings)
-            run_id = uuid.uuid4().hex
-            job = _NetworkJob(
-                run_id=run_id,
-                prepared=prepared,
-                status="queued",
-                created_at=time.time(),
-                updated_at=time.time(),
-                total_slots=prepared.total_slots,
-                warmup_slots=prepared.warmup_slots,
-                acquisition_slots=prepared.acquisition_slots,
-            )
-            for run in prepared.setting_runs:
-                job.progress[run.name] = {
-                    "name": run.name,
-                    "mode": run.mode,
-                    "history": run.history,
-                    "plan_version": run.plan_version,
-                    "config_version": run.config_version,
-                    "query_version": run.query_version,
-                    "status": "not_started",
-                    "completed_slots": 0,
-                    "last_slot": None,
-                    "total_slots": run.total_slots,
-                    "warmup_slots": run.warmup_slots,
-                    "acquisition_slots": run.acquisition_slots,
-                }
-            self._jobs[run_id] = job
-            self._active_run_id = run_id
-            thread = threading.Thread(
-                target=self._worker,
-                args=(job,),
-                daemon=True,
-                name=f"network-run-{run_id[:8]}",
-            )
-            job.thread = thread
+            return self._enqueue_locked(prepared)
+
+    def submit_prepared(
+        self,
+        prepared: PreparedRun,
+        *,
+        metadata: Mapping[str, Any] | None = None,
+        _already_locked: bool = False,
+    ) -> dict[str, Any]:
+        """Submit an already validated :class:`PreparedRun` (project runner)."""
+
+        if not isinstance(prepared, PreparedRun):
+            raise TypeError("submit_prepared expects a PreparedRun")
+        if _already_locked:
+            return self._enqueue_locked(prepared, metadata=metadata)
+        with self._lock:
+            now = self._clock()
+            self._reap_locked(now)
+            if self._active_busy_locked():
+                raise JobBusyError
+            return self._enqueue_locked(prepared, metadata=metadata)
+
+    def _enqueue_locked(
+        self,
+        prepared: PreparedRun,
+        *,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        run_id = uuid.uuid4().hex
+        if not self._compute_gate.try_acquire(f"network:{run_id}"):
+            raise JobBusyError
+        job = _NetworkJob(
+            run_id=run_id,
+            prepared=prepared,
+            status="queued",
+            created_at=time.time(),
+            updated_at=time.time(),
+            total_slots=prepared.total_slots,
+            warmup_slots=prepared.warmup_slots,
+            acquisition_slots=prepared.acquisition_slots,
+            metadata=dict(metadata or {}),
+        )
+        for run in prepared.setting_runs:
+            job.progress[run.name] = {
+                "name": run.name,
+                "mode": run.mode,
+                "history": run.history,
+                "plan_version": run.plan_version,
+                "config_version": run.config_version,
+                "query_version": run.query_version,
+                "status": "not_started",
+                "completed_slots": 0,
+                "last_slot": None,
+                "total_slots": run.total_slots,
+                "warmup_slots": run.warmup_slots,
+                "acquisition_slots": run.acquisition_slots,
+            }
+        self._jobs[run_id] = job
+        self._active_run_id = run_id
+        thread = threading.Thread(
+            target=self._worker,
+            args=(job,),
+            daemon=True,
+            name=f"network-run-{run_id[:8]}",
+        )
+        job.thread = thread
+        try:
             thread.start()
-            return self._snapshot_locked(job)
+        except Exception:
+            self._compute_gate.release(f"network:{run_id}")
+            raise
+        return self._snapshot_locked(job)
 
     def get(self, run_id: str) -> dict[str, Any]:
         with self._lock:
@@ -717,6 +766,7 @@ class NetworkJobManager:
                 "committed": {
                     run.name: committed_item(run) for run in prepared.setting_runs
                 },
+                "project": dict(job.metadata) if job.metadata else None,
             }
 
     def reap(self) -> None:
@@ -927,6 +977,7 @@ class NetworkJobManager:
                 job.current_setting = None
                 if self._active_run_id == job.run_id:
                     self._active_run_id = None
+                self._compute_gate.release(f"network:{job.run_id}")
                 self._reap_locked(self._clock())
 
 

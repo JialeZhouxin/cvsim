@@ -76,6 +76,8 @@ uv run --frozen --extra lab python -m cvsim.lab   # 启动 http://127.0.0.1:8000
 
 自由光路工作台入口：`http://127.0.0.1:8000/static/network.html`（旧五线谱仍在 `/static/index.html`）。新工作台使用 `optical_network_v1` 文件与 `/network/*` 接口，复用 TDM 内核，支持两路循环、四源星启版与六路网络的自由搭建、保存重开和理论/单轮采样运行；验收与限制见 [`docs/architecture/cvsim-p3-baseline.md`](./docs/architecture/cvsim-p3-baseline.md)。
 
+P4 在同一工作台下方新增持久实验面板：支持 `optical_network_v2` 组合器件（封装、展开、逐件与严格等效 MZI 两种模型）、虚拟机器参数偏差与标定、重复实验批次、逐事件/逐槽推进、暂停恢复、检查点、SQLite 实验库、未来控制分支与只读导出，路由位于 `/network/machines` 与 `/network/experiments` 下。旧 `circuit_v1`、`optical_network_v1`、五线谱和 P3 临时运行保持可用；验收证据与限制见 [`docs/architecture/cvsim-p4-baseline.md`](./docs/architecture/cvsim-p4-baseline.md)。P5 的有限带宽、本振功率、光电流、ADC 与分数延时模型未包含。
+
 ## 教程
 
 三表示各一本新手 Jupyter：[`tutorials/README.md`](./tutorials/README.md)

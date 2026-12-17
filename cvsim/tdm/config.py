@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -87,8 +88,11 @@ class RunConfig:
     gate_impl: Literal["dense", "local"] = "dense"
     history: Literal["full", "bounded"] = "full"
     check_policy: Literal["strict", "slot"] = "strict"
+    processes: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
+        if self.processes is not None:
+            object.__setattr__(self, "processes", copy.deepcopy(dict(self.processes)))
         if isinstance(self.inputs, Mapping):
             frozen_inputs: dict[str, Any] = {}
             for source, override in self.inputs.items():
@@ -336,6 +340,14 @@ def validate_config(plan: Plan, config: RunConfig) -> None:
         not is_int(config.budget_bytes) or config.budget_bytes < 0
     ):
         raise RunError("budget_bytes must be a non-negative integer or None")
+    if config.processes is not None:
+        # Local import: processes -> measurement -> config would cycle at module load.
+        from cvsim.tdm.processes import ProcessError, validate_process_spec
+
+        try:
+            validate_process_spec(config.processes)
+        except ProcessError as exc:
+            raise RunError(f"invalid processes: {exc}") from exc
     if not isinstance(config.inputs, Mapping):
         raise RunError("inputs must be a mapping")
     if not isinstance(config.readouts, Mapping):
@@ -462,6 +474,19 @@ def config_fingerprint(plan: Plan, config: RunConfig) -> str:
         ValueError: if a value cannot be converted to the expected number.
     """
 
+    processes_block: dict[str, Any] = {}
+    if config.processes is not None:
+        # Local import: processes -> measurement -> config would cycle at module load.
+        from cvsim.tdm.processes import validate_process_spec
+
+        processes_block["processes"] = hashlib.sha256(
+            json.dumps(
+                validate_process_spec(config.processes),
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode("utf-8")
+        ).hexdigest()
     data = {
         "plan_version": plan.version,
         "measurement_mode": config.measurement_mode,
@@ -472,6 +497,7 @@ def config_fingerprint(plan: Plan, config: RunConfig) -> str:
         "gate_impl": config.gate_impl,
         "history": config.history,
         "check_policy": config.check_policy,
+        **processes_block,
         "inputs": {
             source: _canonical_override(override)
             for source, override in sorted(config.inputs.items())

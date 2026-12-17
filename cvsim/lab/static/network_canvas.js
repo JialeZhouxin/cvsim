@@ -89,11 +89,27 @@ export function initNetworkCanvas(svg, api) {
     return { x, y, w: NODE_W, h: NODE_H };
   }
 
-  function portGeometry(design, catalog) {
+  function portGeometry(design, catalog, definitions) {
     const geometry = new Map();
     const instances = design?.network?.instances || [];
     for (const inst of instances) {
-      const dev = catalog?.[inst.kind];
+      let dev = catalog?.[inst.kind];
+      if (inst.kind === "component") {
+        const def = (definitions || []).find((item) =>
+          item.definition_id === inst.definition_id
+          && item.version === inst.definition_version);
+        if (def) {
+          dev = {
+            label: `${def.definition_id}@${def.version}`,
+            ports: (def.ports || []).map((port) => ({
+              ...port,
+              basis_required: port.signal === "optical",
+            })),
+            component: true,
+            definition: def,
+          };
+        }
+      }
       const { inputs, outputs, all } = devicePorts(dev);
       const box = nodeBox(inst.id, design);
       const map = new Map();
@@ -131,7 +147,10 @@ export function initNetworkCanvas(svg, api) {
     nodesLayer.replaceChildren();
     transientLayer.replaceChildren();
     if (!design) return;
-    const geometry = portGeometry(design, catalog);
+    const definitions = api.getDefinitions
+      ? api.getDefinitions()
+      : (design.definitions || []);
+    const geometry = portGeometry(design, catalog, definitions);
 
     for (const conn of design.network.connections || []) {
       const src = geometry.get(conn.source[0]);
@@ -185,7 +204,9 @@ export function initNetworkCanvas(svg, api) {
       title.textContent = `${display} (${inst.id}) · ${ginfo.dev?.label || inst.kind}`;
       const kind = el("text", { class: "node-kind", x: 10, y: 37 });
       let subtitle = ginfo.dev?.label || inst.kind;
-      if (inst.kind === "delay") {
+      if (inst.kind === "component") {
+        subtitle = `${inst.definition_id}@${inst.definition_version} · ${inst.model || "per_device"}`;
+      } else if (inst.kind === "delay") {
         const slots = inst.params?.d;
         const period = design.network.clock_period_s ?? 40e-9;
         subtitle = `延时 ${slots} 槽 · ${slotTimeLabel(slots, period)}`;
@@ -228,6 +249,10 @@ export function initNetworkCanvas(svg, api) {
           return;
         }
         api.onNodeClick?.(inst.id, ev);
+      });
+      g.addEventListener("dblclick", (ev) => {
+        ev.stopPropagation();
+        api.onNodeDoubleClick?.(inst.id, ev);
       });
 
       for (const [portName, pinfo] of ginfo.ports) {

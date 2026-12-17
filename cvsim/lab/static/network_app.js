@@ -23,6 +23,24 @@ import {
   slotTimeLabel,
 } from "./network_results.js";
 import { initNetworkCanvas } from "./network_canvas.js";
+import {
+  addDefinitionParameter,
+  applyScopedEdit,
+  checkUpgradeImpact,
+  cloneSelection,
+  deriveLocalDefinitionVersion,
+  findDefinition,
+  isV2Project,
+  normalizeProject,
+  scopeDefinitionView,
+  unwrapComponent as unwrapProjectComponent,
+  updateInstanceModel,
+  updateInstanceParam,
+  upgradeInstance,
+  wrapSelection,
+} from "./network_hierarchy.js";
+import { renderComponentPanel } from "./network_component_panel.js";
+import { initExperimentPanel } from "./experiment_panel.js";
 import { createSeqGuard, makeRefCountedBusy, requestLab } from "./request.js";
 
 const POLL_MS = 120;
@@ -108,10 +126,14 @@ const state = {
   jobToken: 0,
   submitting: false,
   settingsError: null,
+  scope: null,
+  rootProject: null,
+  componentNotice: null,
 };
 
 let dom = {};
 let canvas = null;
+let experimentPanel = null;
 const validationGuard = createSeqGuard();
 const runGuard = createSeqGuard();
 let validateTimer = null;
@@ -121,11 +143,40 @@ function devicesList() {
   return Object.values(state.devices || {});
 }
 
+function deviceForInstance(inst, design = state.design) {
+  if (!inst) return null;
+  if (inst.kind !== "component") return state.devices[inst.kind] || null;
+  let project = design;
+  if (!project || project.schema !== "optical_network_v2") {
+    project = state.rootProject || state.design;
+  }
+  const def = isV2Project(project)
+    ? findDefinition(project, inst.definition_id, inst.definition_version)
+    : null;
+  if (!def) return null;
+  return {
+    label: `${def.definition_id}@${def.version}`,
+    component: true,
+    ports: (def.ports || []).map((port) => ({
+      ...port,
+      basis_required: port.signal === "optical",
+    })),
+    params: {},
+  };
+}
+
 function measurementInstances() {
   return state.design.network.instances.filter((inst) => {
-    const dev = state.devices[inst.kind];
+    const dev = deviceForInstance(inst);
     return dev?.ports?.some((p) => p.signal === "classical" && p.direction === "out");
   });
+}
+
+function defaultMeasurementPort(instanceId) {
+  const inst = state.design.network.instances.find((item) => item.id === instanceId);
+  const dev = deviceForInstance(inst);
+  const out = (dev?.ports || []).find((p) => p.signal === "classical" && p.direction === "out");
+  return out?.name || "out";
 }
 
 function instanceLabel(id) {
@@ -135,10 +186,22 @@ function instanceLabel(id) {
 }
 
 function semanticDesign(design = state.design) {
+  if (design && design.schema === "optical_network_v2") {
+    return {
+      schema: design.schema,
+      network: design.network,
+      observations: design.observations,
+      definitions: design.definitions || [],
+    };
+  }
   return {
     network: design.network,
     observations: design.observations,
   };
+}
+
+function currentSemanticTarget() {
+  return state.scope ? state.rootProject : state.design;
 }
 
 function setStatus(message, kind = "") {
@@ -297,25 +360,252 @@ function addDevice(kind, point = null) {
   commitDesign(next, { select: id, status: `已添加 ${device.label || kind} (${id})` });
 }
 
+// Apply one edited in-scope view to the root project.  Definition edits
+// materialize the instance's local definition version on first change; layout
+// and display-only changes leave the root untouched.
+function applyScopedChange(nextView) {
+  const applied = applyScopedEdit(state.rootProject, state.scope, nextView);
+  if (!applied.ok) return applied;
+  if (applied.changed) {
+    state.rootProject = applied.project;
+    state.scope = { ...state.scope, ...applied.scope, edited: true };
+  }
+  return applied;
+}
+
 function commitDesign(next, opts = {}) {
   if (!next || next === state.design) {
     if (opts.status) setStatus(opts.status, "warn");
     return false;
   }
+  let changedRoot = true;
+  if (state.scope) {
+    const applied = applyScopedChange(next);
+    if (!applied.ok) {
+      state.componentNotice = applied.diagnostics
+        .map((d) => `${d.code}: ${d.message}`).join("；") || "内部编辑未应用";
+      setStatus("内部编辑未应用，请查看诊断", "warn");
+      renderAll();
+      return false;
+    }
+    changedRoot = applied.changed;
+    if (changedRoot && next.layout) {
+      next.layout.title = `${state.scope.definitionId}@${state.scope.version} 内部`;
+    }
+  }
   state.history.push(clone(state.design));
   state.design = next;
-  state.dirty = true;
+  if (changedRoot) state.dirty = true;
   state.copyNotice = null;
+  state.componentNotice = null;
   if (opts.select !== undefined) {
     state.selection = opts.select instanceof Set
       ? new Set(opts.select)
       : (opts.select ? new Set([opts.select]) : new Set());
   }
-  if (!opts.keepDiagnostic) state.diagnostic = null;
+  if (!opts.keepDiagnostic && changedRoot) state.diagnostic = null;
   renderAll();
   if (opts.status) setStatus(opts.status);
-  scheduleValidate();
+  if (changedRoot) scheduleValidate();
   return true;
+}
+
+function defaultScopeLayout(def) {
+  const nodes = {};
+  (def.instances || []).forEach((inst, index) => {
+    nodes[inst.id] = {
+      name: inst.id,
+      x: 80 + (index % 3) * 200,
+      y: 80 + Math.floor(index / 3) * 120,
+    };
+  });
+  return nodes;
+}
+
+function enterScope(instanceId) {
+  if (state.scope) {
+    setStatus("当前只支持一层内部编辑，请先通过面包屑返回总览", "warn");
+    return;
+  }
+  if (!isV2Project(state.design)) {
+    setStatus("仅组合器件项目支持进入内部", "warn");
+    return;
+  }
+  const inst = state.design.network.instances.find((item) => item.id === instanceId);
+  if (!inst || inst.kind !== "component") {
+    setStatus("请双击组合器件进入内部", "warn");
+    return;
+  }
+  const view = scopeDefinitionView(state.design, instanceId);
+  if (!view.ok) {
+    state.componentNotice = view.diagnostics.map((d) => `${d.code}: ${d.message}`).join("；");
+    renderAll();
+    return;
+  }
+  const def = view.definition;
+  state.rootProject = state.design;
+  state.scope = {
+    rootInstanceId: instanceId,
+    definitionId: def.definition_id,
+    version: def.version,
+    localized: false,
+    edited: false,
+    outerHistory: state.history,
+    outerSelection: new Set(state.selection),
+  };
+  state.history = createHistory(80);
+  state.design = {
+    schema: "optical_network_v1",
+    design_id: state.rootProject.design_id,
+    revision: state.rootProject.revision,
+    library_version: state.rootProject.library_version,
+    network: {
+      clock_period_s: state.rootProject.network.clock_period_s,
+      bases: clone(state.rootProject.network.bases),
+      instances: clone(def.instances || []),
+      connections: clone(def.connections || []),
+      external_ports: [],
+    },
+    layout: {
+      title: `${def.definition_id}@${def.version} 内部`,
+      nodes: defaultScopeLayout(def),
+      view: { x: 0, y: 0, zoom: 1 },
+      wires: {},
+    },
+    observations: clone(state.rootProject.observations),
+    run_defaults: clone(state.rootProject.run_defaults),
+  };
+  state.selection = new Set();
+  state.pendingPort = null;
+  state.diagnostic = null;
+  state.componentNotice = null;
+  state.validation = { pending: false, body: null, error: null, checked: false };
+  renderAll();
+  setStatus(`已进入 ${instanceId} 内部（定义 ${def.definition_id}@${def.version}，编辑时生成局部版本）`);
+}
+
+function exitScope() {
+  if (!state.scope) return;
+  const rootId = state.scope.rootInstanceId;
+  const edited = Boolean(state.scope.edited);
+  const outerHistory = state.scope.outerHistory;
+  const outerSelection = state.scope.outerSelection;
+  state.design = state.rootProject;
+  state.rootProject = null;
+  state.scope = null;
+  if (edited) {
+    state.history.clear();
+    state.selection = new Set([rootId]);
+    state.dirty = true;
+  } else {
+    state.history = outerHistory || createHistory(80);
+    state.selection = outerSelection ? new Set(outerSelection) : new Set([rootId]);
+  }
+  state.pendingPort = null;
+  state.componentNotice = null;
+  renderAll();
+  setStatus("已返回项目总览");
+  if (edited) scheduleValidate(0);
+}
+
+function wrapSelected() {
+  if (state.scope) {
+    setStatus("请先返回总览再封装选中器件", "warn");
+    return;
+  }
+  const ids = [...state.selection].filter((id) => !id.startsWith("wire:"));
+  if (!ids.length) {
+    setStatus("请先选择要封装的器件", "warn");
+    return;
+  }
+  const result = wrapSelection(state.design, ids, { devices: state.devices });
+  if (!result.ok) {
+    state.componentNotice = result.diagnostics.map((d) => `${d.code}: ${d.message}`).join("；");
+    setStatus("封装未完成，请查看诊断", "warn");
+    renderAll();
+    return;
+  }
+  commitDesign(result.project, {
+    select: result.instanceId,
+    status: `已封装为组合器件 ${result.instanceId}（定义 ${result.definitionId}@1）`,
+  });
+}
+
+function unwrapSelectedComponent(instanceId = null) {
+  if (state.scope) {
+    setStatus("请先返回总览再展开组合器件", "warn");
+    return;
+  }
+  let id = instanceId;
+  if (!id) {
+    const ids = [...state.selection].filter((sel) => !sel.startsWith("wire:"));
+    if (ids.length !== 1) {
+      setStatus("请选择一个组合器件再展开", "warn");
+      return;
+    }
+    id = ids[0];
+  }
+  if (!isV2Project(state.design)) {
+    setStatus("当前是平面文件，没有可展开的组合器件", "warn");
+    return;
+  }
+  const result = unwrapProjectComponent(state.design, id, { devices: state.devices });
+  if (!result.ok) {
+    state.componentNotice = result.diagnostics.map((d) => `${d.code}: ${d.message}`).join("；");
+    setStatus("展开未完成，请查看诊断", "warn");
+    renderAll();
+    return;
+  }
+  commitDesign(result.project, {
+    select: new Set(result.instanceIds || []),
+    status: `已把 ${id} 展开为 ${ (result.instanceIds || []).length } 个器件`,
+  });
+}
+
+function componentSetModel(instanceId, model) {
+  const next = updateInstanceModel(state.design, instanceId, model);
+  if (next === state.design) return;
+  commitDesign(next, { select: instanceId, status: `已把 ${instanceId} 的模型设为 ${model}` });
+}
+
+function componentSetParam(instanceId, name, value) {
+  const next = updateInstanceParam(state.design, instanceId, name, value);
+  if (next === state.design) return;
+  commitDesign(next, { select: instanceId, status: `已更新 ${instanceId}.${name}` });
+}
+
+function componentUpgrade(instanceId, version) {
+  const result = upgradeInstance(state.design, instanceId, version);
+  if (!result.ok) {
+    state.componentNotice = (result.diagnostics || [])
+      .map((d) => `${d.code}: ${d.message}`).join("；") || "升级存在阻塞绑定";
+    setStatus("升级被阻止，请查看绑定影响", "warn");
+    renderAll();
+    return;
+  }
+  state.componentNotice = (result.impacts || []).length
+    ? `已升级，提示：${result.impacts.map((i) => i.code).join(", ")}`
+    : null;
+  commitDesign(result.project, { select: instanceId, status: `已把 ${instanceId} 升级到 v${version}` });
+}
+
+function componentAddBinding(instanceId, binding) {
+  const derived = deriveLocalDefinitionVersion(state.design, instanceId, (def) => {
+    def.parameters = Array.isArray(def.parameters) ? def.parameters : [];
+    def.parameters.push(clone(binding));
+    delete def.content_hash;
+  });
+  if (!derived.ok) {
+    state.componentNotice = derived.diagnostics.map((d) => `${d.code}: ${d.message}`).join("；");
+    renderAll();
+    return;
+  }
+  const initialValue = binding.default !== undefined ? binding.default : 0;
+  const withValue = updateInstanceParam(derived.project, instanceId, binding.name, initialValue);
+  commitDesign(withValue, {
+    select: instanceId,
+    status: `已添加参数绑定 ${binding.name}（本地版本 v${derived.version}）`,
+  });
 }
 
 function undo() {
@@ -331,8 +621,24 @@ function redo() {
 }
 
 function applyLoadedOrRestored(design, message) {
-  state.design = design;
-  state.dirty = true;
+  const restored = clone(design);
+  let changedRoot = true;
+  if (state.scope) {
+    const applied = applyScopedChange(restored);
+    if (!applied.ok) {
+      state.componentNotice = applied.diagnostics
+        .map((d) => `${d.code}: ${d.message}`).join("；") || "撤销未能同步到项目";
+      setStatus("撤销未应用，请查看诊断", "warn");
+      renderAll();
+      return;
+    }
+    changedRoot = applied.changed;
+    if (changedRoot && restored.layout) {
+      restored.layout.title = `${state.scope.definitionId}@${state.scope.version} 内部`;
+    }
+  }
+  state.design = restored;
+  if (changedRoot) state.dirty = true;
   state.diagnostic = null;
   state.pendingPort = null;
   state.copyNotice = null;
@@ -345,7 +651,7 @@ function applyLoadedOrRestored(design, message) {
   }));
   renderAll();
   setStatus(message);
-  scheduleValidate();
+  if (changedRoot) scheduleValidate();
 }
 
 function deleteSelection() {
@@ -370,6 +676,30 @@ function duplicateSelection() {
   if (!ids.length) {
     setStatus("请先选择要复制的器件", "warn");
     return;
+  }
+  const usesHierarchy = !state.scope && isV2Project(state.design);
+  if (usesHierarchy) {
+    const result = cloneSelection(state.design, ids, { devices: state.devices });
+    if (!result.ok) {
+      state.componentNotice = result.diagnostics.map((d) => `${d.code}: ${d.message}`).join("；");
+      renderAll();
+      return;
+    }
+    state.copyNotice = "复制已生成独立实例与物理身份；控制引用已随选区重映射";
+    commitDesign(result.project, {
+      select: new Set(result.instanceIds),
+      status: `已复制 ${ids.length} 个对象`,
+    });
+    state.copyNotice = "复制已生成独立实例与物理身份；控制引用已随选区重映射";
+    renderInspector();
+    return;
+  }
+  if (state.scope) {
+    const hasComponent = ids.some((id) => state.design.network.instances.find((i) => i.id === id)?.kind === "component");
+    if (hasComponent) {
+      setStatus("内部编辑暂不支持复制嵌套组合器件，请返回总览复制", "warn");
+      return;
+    }
   }
   const newIds = [];
   const copied = copySelection(state.design, ids, (oldId) => {
@@ -507,7 +837,9 @@ function selectInstance(id, additive = false) {
     state.selection = new Set([id]);
   }
   state.pendingPort = null;
+  state.componentNotice = null;
   renderInspector();
+  renderComponentInspector();
   updateToolbar();
   canvas?.render();
 }
@@ -516,6 +848,7 @@ function selectWire(id) {
   state.selection = new Set([`wire:${id}`]);
   state.pendingPort = null;
   renderInspector();
+  renderComponentInspector();
   updateToolbar();
   canvas?.render();
 }
@@ -650,11 +983,17 @@ function collectSettings(updateDesign = false, pushHistory = false) {
     });
     const next = applyEdit(state.design, { type: "set_run_defaults", run_defaults: nextDefaults });
     if (!deepEqual(next.run_defaults, state.design.run_defaults)) {
-      if (pushHistory) state.history.push(clone(state.design));
-      state.design = next;
-      state.dirty = true;
-      scheduleValidate();
-      renderMeta();
+      let applied = { ok: true, changed: true };
+      if (state.scope) applied = applyScopedChange(next);
+      if (!applied.ok) {
+        setStatus("运行设置未同步到项目", "warn");
+      } else if (applied.changed) {
+        if (pushHistory) state.history.push(clone(state.design));
+        state.design = next;
+        state.dirty = true;
+        scheduleValidate();
+        renderMeta();
+      }
     }
   }
   if (errors.length) return { settings: rawDefaults, valid: false, error: errorText };
@@ -826,7 +1165,7 @@ function renderObservations() {
       }
       const nextObs = clone(obs);
       const source = measurements[0];
-      nextObs.targets[idx].terms.push({ instance: source.id, port: "out", offset: 0, weight: 1.0 });
+      nextObs.targets[idx].terms.push({ instance: source.id, port: defaultMeasurementPort(source.id), offset: 0, weight: 1.0 });
       updateObservations(nextObs);
     });
     card.append(addTerm);
@@ -850,7 +1189,7 @@ function renderObservations() {
     nextObs.targets.push({
       name,
       unit: "raw",
-      terms: [{ instance: source.id, port: "out", offset: 0, weight: 1.0 }],
+      terms: [{ instance: source.id, port: defaultMeasurementPort(source.id), offset: 0, weight: 1.0 }],
     });
     updateObservations(nextObs);
   });
@@ -1177,6 +1516,25 @@ function renderInspector() {
     dom.inspector.append(h("p", { class: "hint" }, "所选实例已不存在"));
     return;
   }
+  if (inst.kind === "component") {
+    const nodeLayoutComp = state.design.layout.nodes?.[id] || {};
+    dom.inspector.append(
+      h("h2", { class: "inspector__title" }, `组合器件 · ${inst.definition_id}@${inst.definition_version}`),
+      h("p", { class: "hint mono" }, `ID: ${inst.id} · 模型 ${inst.model || "per_device"} · 基底 ${inst.basis}`),
+      h("p", { class: "hint" }, "在右侧组合面板切换模型、编辑绑定或展开；双击可进入内部局部编辑。"),
+    );
+    const renameComp = h("input", {
+      id: "rename-input", class: "input", type: "text",
+      value: nodeLayoutComp.name ?? inst.id, placeholder: "显示名（不改变物理身份）",
+    });
+    renameComp.addEventListener("change", (ev) => {
+      const next = applyEdit(state.design, { type: "rename_instance", id: inst.id, name: ev.target.value });
+      commitDesign(next, { select: inst.id, status: `已改显示名 ${inst.id}` });
+    });
+    dom.inspector.append(h("label", { class: "field" },
+      h("span", { class: "field__label" }, "显示名（不改变实例 ID 与物理身份）"), renameComp));
+    return;
+  }
   const dev = state.devices[inst.kind] || {};
   const nodeLayout = state.design.layout.nodes?.[id] || {};
   dom.inspector.append(
@@ -1231,7 +1589,12 @@ function renderMeta() {
   }
   if (dom.meta) {
     const d = state.design;
-    dom.meta.textContent = `design_id=${d.design_id} · revision=${d.revision} · 器件 ${d.network.instances.length} · 连线 ${d.network.connections.length}`;
+    const schemaLabel = state.scope ? "definition-scope" : (d.schema || "optical_network_v1");
+    const defCount = state.scope ? 1 : (d.definitions || []).length;
+    const scopeText = state.scope
+      ? ` · 内部 ${state.scope.rootInstanceId} (${state.scope.definitionId}@${state.scope.version})`
+      : "";
+    dom.meta.textContent = `design_id=${d.design_id} · revision=${d.revision} · ${schemaLabel} · 定义 ${defCount} · 器件 ${d.network.instances.length} · 连线 ${d.network.connections.length}${scopeText}`;
   }
 }
 
@@ -1242,8 +1605,63 @@ function updateToolbar() {
   const wireCount = [...state.selection].filter((id) => id.startsWith("wire:")).length;
   if (dom.deleteBtn) dom.deleteBtn.disabled = nodeCount + wireCount === 0;
   if (dom.duplicateBtn) dom.duplicateBtn.disabled = nodeCount === 0;
+  const onlyNodeId = nodeCount === 1 ? [...state.selection].find((id) => !id.startsWith("wire:")) : null;
+  const onlyInst = onlyNodeId ? state.design.network.instances.find((i) => i.id === onlyNodeId) : null;
+  if (dom.wrapBtn) dom.wrapBtn.disabled = Boolean(state.scope) || nodeCount === 0;
+  if (dom.unwrapBtn) dom.unwrapBtn.disabled = Boolean(state.scope) || !(onlyInst && onlyInst.kind === "component");
   if (dom.cancelPendingBtn) dom.cancelPendingBtn.hidden = !state.pendingPort;
   if (dom.runBtn) dom.runBtn.disabled = state.submitting;
+}
+
+function renderBreadcrumb() {
+  if (!dom.scopeBreadcrumb) return;
+  dom.scopeBreadcrumb.replaceChildren();
+  if (!state.scope) {
+    dom.scopeBreadcrumb.hidden = true;
+    return;
+  }
+  dom.scopeBreadcrumb.hidden = false;
+  const back = h("button", { type: "button", id: "scope-back-btn", class: "btn btn--ghost btn--small" }, "总览");
+  back.addEventListener("click", exitScope);
+  dom.scopeBreadcrumb.append(
+    back,
+    h("span", { class: "hint" }, " / "),
+    h("span", { class: "mono small" },
+      `实例 ${state.scope.rootInstanceId} · 定义 ${state.scope.definitionId}@${state.scope.version}（局部编辑）`),
+  );
+}
+
+function renderComponentInspector() {
+  if (!dom.componentPanel) return;
+  let instanceId = null;
+  if (!state.scope && state.selection.size === 1) {
+    const [only] = [...state.selection];
+    if (!only.startsWith("wire:")) {
+      const inst = state.design.network.instances.find((item) => item.id === only);
+      if (inst && inst.kind === "component") instanceId = inst.id;
+    }
+  }
+  renderComponentPanel(dom.componentPanel, {
+    h,
+    project: state.scope ? null : state.design,
+    instanceId,
+    devices: state.devices,
+    validationBody: state.validation.body,
+    notice: state.componentNotice,
+    onNotice: (message) => {
+      state.componentNotice = message;
+      renderComponentInspector();
+      setStatus(message, "warn");
+    },
+    actions: {
+      setModel: componentSetModel,
+      setParam: componentSetParam,
+      enter: enterScope,
+      unwrap: unwrapSelectedComponent,
+      upgrade: componentUpgrade,
+      addBinding: componentAddBinding,
+    },
+  });
 }
 
 function renderAll() {
@@ -1253,7 +1671,9 @@ function renderAll() {
     ? state.design.network.connections.some((c) => `wire:${c.id}` === id)
     : state.design.network.instances.some((i) => i.id === id))));
   canvas?.render();
+  renderBreadcrumb();
   renderInspector();
+  renderComponentInspector();
   renderSettingsControls();
   renderObservations();
   renderValidationState();
@@ -1342,6 +1762,22 @@ function renderValidationState() {
     info.push(h("p", { class: "mono small" },
       `星启权重：${body.xingqi.weights_standard ? "标准权重" : "非标准权重（不显示 dB）"}；归一化 ${body.xingqi.vacuum_norm}；零化子顺序 ${(body.xingqi.nullifier_order || []).join(", ")}`));
   }
+  if (body.project) {
+    const proj = body.project;
+    info.push(h("p", { class: "mono small" },
+      `组合项目身份 ${proj.identity || "—"} · 定义 ${(proj.definitions || []).length} · 展开实例 ${proj.expansion?.expanded_instances ?? "—"} · 展开事件 ${proj.expansion?.expanded_events ?? "—"}`));
+    for (const [path, choice] of Object.entries(proj.model_choices || body.model_choices || {})) {
+      info.push(h("p", { class: "mono small" },
+        `实例 ${path} 模型：请求 ${choice.requested_model || choice.requested} → 实际 ${choice.actual_model || choice.actual}${choice.reason ? `（${choice.reason}）` : ""}${choice.fallback ? " [逐件回退]" : ""}`));
+      for (const rev of choice.calibration_to_review || []) {
+        info.push(h("p", { class: "notice notice--warn" },
+          `标定待复核 ${path} / ${rev.id}@${rev.version ?? "?"}: ${(rev.reasons || []).join(", ")}`));
+      }
+    }
+    for (const item of proj.diagnostics || []) {
+      info.push(h("p", { class: "notice notice--warn" }, `${item.code}: ${item.message}`));
+    }
+  }
   if (body.execution_order?.length) {
     const details = h("details", { class: "execution-order" },
       h("summary", {}, `执行顺序（${body.execution_order.reduce((n, s) => n + (s.events?.length || 0), 0)} 个事件）`));
@@ -1392,7 +1828,7 @@ function renderRunPanel() {
   }
   const status = job.snapshot?.status || job.status || "queued";
   const historical = job.submittedSemantic
-    && !deepEqual(semanticDesign(state.design), job.submittedSemantic);
+    && !deepEqual(semanticDesign(currentSemanticTarget()), job.submittedSemantic);
   const statusText = {
     queued: "排队中",
     running: "采集中",
@@ -1688,16 +2124,22 @@ function renderRetainedResults(res, items, job) {
   }
 }
 
+function projectForRun() {
+  if (state.scope && state.rootProject) return state.rootProject;
+  return state.design;
+}
+
 async function runValidate() {
-  const payload = {
-    design: state.design,
-    settings: collectSettings(false, false).settings,
-  };
+  const target = projectForRun();
+  const projectMode = isV2Project(target);
+  const payload = projectMode
+    ? { project: target, settings: collectSettings(false, false).settings }
+    : { design: target, settings: collectSettings(false, false).settings };
   const seq = validationGuard.next();
   state.validation.pending = true;
   state.validation.error = null;
   renderValidationState();
-  await requestLab("/network/validate", {
+  await requestLab(projectMode ? "/network/projects/validate" : "/network/validate", {
     payload,
     seq,
     guard: validationGuard,
@@ -1709,6 +2151,7 @@ async function runValidate() {
       state.validation.body = body;
       state.validation.error = null;
       renderValidationState();
+      renderComponentInspector();
     },
     onError: (err) => {
       if (!validationGuard.isCurrent(seq)) return;
@@ -1717,6 +2160,7 @@ async function runValidate() {
       state.validation.body = null;
       state.validation.error = err;
       renderValidationState();
+      renderComponentInspector();
     },
   }).catch(() => {});
 }
@@ -1740,11 +2184,15 @@ async function startRun() {
   }
   state.submitting = true;
   updateToolbar();
-  const designSnapshot = clone(state.design);
+  const target = projectForRun();
+  const projectMode = isV2Project(target);
+  const designSnapshot = clone(target);
   const settings = collected.settings;
   const seq = runGuard.next();
-  await requestLab("/network/runs", {
-    payload: { design: designSnapshot, settings },
+  await requestLab(projectMode ? "/network/projects/runs" : "/network/runs", {
+    payload: projectMode
+      ? { project: designSnapshot, settings }
+      : { design: designSnapshot, settings },
     seq,
     guard: runGuard,
     fetchImpl: globalThis.fetch,
@@ -1989,6 +2437,9 @@ function newBlankDesign() {
     return;
   }
   state.design = blankDesign({});
+  state.scope = null;
+  state.rootProject = null;
+  state.componentNotice = null;
   state.history.clear();
   state.selection = new Set();
   state.pendingPort = null;
@@ -2006,7 +2457,7 @@ function newBlankDesign() {
 }
 
 function saveDesign() {
-  const payload = clone(state.design);
+  const payload = clone(state.scope && state.rootProject ? state.rootProject : state.design);
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -2314,7 +2765,10 @@ export function normalizeLoadedDesign(parsed, devices = state.devices) {
   if (parsed.library_version !== undefined && typeof parsed.library_version !== "string") {
     throw loadError("library_version 必须是字符串");
   }
-  const designId = requireNonEmptyString(parsed.design_id, "design_id");
+  if (typeof parsed.design_id !== "string" || !parsed.design_id) {
+    throw loadError("缺少有效的 design_id");
+  }
+  const designId = parsed.design_id;
   const revision = parsed.revision === undefined
     ? 0 : requireNonNegInt(parsed.revision, "revision");
   if (!isPlainObject(parsed.network)
@@ -2506,8 +2960,43 @@ async function openDesignFile(file) {
     setStatus("这是旧五线谱 circuit_v1 文件，请到旧工作台 index.html 打开；当前画布未改变。", "warn");
     return;
   }
+  if (parsed.schema === "optical_network_v2") {
+    const rawLib = parsed.library_version === undefined ? "1" : parsed.library_version;
+    const currentLib = String(state.schema?.library_version ?? "1");
+    if (typeof rawLib !== "string" || rawLib !== currentLib) {
+      setStatus(`器件库版本不匹配：文件 ${String(rawLib)}，当前 ${currentLib}；当前画布未改变。`, "error");
+      return;
+    }
+    let normalizedProject;
+    try {
+      normalizedProject = normalizeProject(parsed, { devices: state.devices });
+    } catch (err) {
+      setStatus(`组合项目文件无效：${err.message}；当前画布未改变。`, "error");
+      return;
+    }
+    if (state.dirty && !window.confirm(`当前画布有未保存修改，确定打开 ${file.name} 并放弃这些修改吗？`)) {
+      setStatus("已取消打开文件，保留当前画布与撤销记录");
+      return;
+    }
+    state.scope = null;
+    state.rootProject = null;
+    state.componentNotice = null;
+    state.design = normalizedProject;
+    state.history.clear();
+    state.selection = new Set();
+    state.pendingPort = null;
+    state.diagnostic = null;
+    state.dirty = false;
+    state.copyNotice = null;
+    state.validation = { pending: false, body: null, error: null, checked: false };
+    state.runError = null;
+    renderAll();
+    setStatus(`已打开组合项目 ${file.name}`);
+    scheduleValidate(0);
+    return;
+  }
   if (parsed.schema !== "optical_network_v1") {
-    setStatus(`不支持的文件格式 ${parsed.schema ?? "(缺失)"}，请使用 optical_network_v1 文件；当前画布未改变。`, "error");
+    setStatus(`不支持的文件格式 ${parsed.schema ?? "(缺失)"}，请使用 optical_network_v1 或 optical_network_v2 文件；当前画布未改变。`, "error");
     return;
   }
   const rawLibraryVersion = parsed.library_version === undefined ? "1" : parsed.library_version;
@@ -2531,6 +3020,9 @@ async function openDesignFile(file) {
     setStatus("已取消打开文件，保留当前画布与撤销记录");
     return;
   }
+  state.scope = null;
+  state.rootProject = null;
+  state.componentNotice = null;
   state.design = normalized;
   state.history.clear();
   state.selection = new Set();
@@ -2551,6 +3043,8 @@ function bindEvents() {
   dom.redoBtn?.addEventListener("click", redo);
   dom.deleteBtn?.addEventListener("click", deleteSelection);
   dom.duplicateBtn?.addEventListener("click", duplicateSelection);
+  dom.wrapBtn?.addEventListener("click", wrapSelected);
+  dom.unwrapBtn?.addEventListener("click", () => unwrapSelectedComponent());
   dom.fitBtn?.addEventListener("click", () => canvas?.fit());
   dom.zoomInBtn?.addEventListener("click", () => canvas?.zoomBy(1.15));
   dom.zoomOutBtn?.addEventListener("click", () => canvas?.zoomBy(1 / 1.15));
@@ -2689,6 +3183,8 @@ async function init() {
     meta: document.getElementById("design-meta"),
     titleInput: document.getElementById("title-input"),
     inspector: document.getElementById("inspector"),
+    componentPanel: document.getElementById("component-panel"),
+    scopeBreadcrumb: document.getElementById("scope-breadcrumb"),
     settingsPanel: document.getElementById("settings-panel"),
     observationsPanel: document.getElementById("observations-panel"),
     validationStatus: document.getElementById("validation-status"),
@@ -2710,6 +3206,8 @@ async function init() {
     redoBtn: document.getElementById("redo-btn"),
     deleteBtn: document.getElementById("delete-btn"),
     duplicateBtn: document.getElementById("duplicate-btn"),
+    wrapBtn: document.getElementById("wrap-btn"),
+    unwrapBtn: document.getElementById("unwrap-btn"),
     fitBtn: document.getElementById("fit-btn"),
     zoomInBtn: document.getElementById("zoom-in-btn"),
     zoomOutBtn: document.getElementById("zoom-out-btn"),
@@ -2724,10 +3222,19 @@ async function init() {
   canvas = initNetworkCanvas(dom.canvas, {
     getDesign: () => state.design,
     getCatalog: () => state.devices,
+    getDefinitions: () => {
+      if (state.scope && state.rootProject?.definitions) return state.rootProject.definitions;
+      if (state.design?.definitions?.length) return state.design.definitions;
+      return state.rootProject?.definitions || [];
+    },
     getSelection: () => state.selection,
     getPending: () => state.pendingPort,
     getDiagnostic: () => state.diagnostic,
     onNodeClick: (id, ev) => selectInstance(id, Boolean(ev?.shiftKey)),
+    onNodeDoubleClick: (id) => {
+      const inst = state.design.network.instances.find((item) => item.id === id);
+      if (inst?.kind === "component") enterScope(id);
+    },
     onWireClick: (id) => selectWire(id),
     onPortClick: (inst, port, def) => onPortClick(inst, port, def),
     onNodeMove: (id, x, y) => {
@@ -2751,7 +3258,8 @@ async function init() {
     },
     onViewChange: (view) => {
       state.design = applyEdit(state.design, { type: "set_layout_view", view });
-      state.dirty = true;
+      // Pan/zoom inside a component scope is ephemeral view layout.
+      if (!state.scope) state.dirty = true;
     },
   });
   bindEvents();
@@ -2771,6 +3279,17 @@ async function init() {
     return;
   }
   renderAll();
+  const experimentRoot = document.getElementById("experiment-body");
+  if (experimentRoot) {
+    experimentPanel = initExperimentPanel({
+      root: experimentRoot,
+      panel: document.getElementById("experiment-panel"),
+      h,
+      getDesign: () => clone(projectForRun()),
+      getSettings: () => collectSettings(false, false).settings,
+    });
+    if (experimentPanel) experimentPanel.refresh().catch(() => {});
+  }
   setStatus("空白画布就绪：从左侧器件库添加器件，点击输出端口再点输入端口接线");
   scheduleValidate(0);
 }

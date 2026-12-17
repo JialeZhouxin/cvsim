@@ -745,8 +745,13 @@ def test_errors_expiry_overbudget_and_switch_design(
     assert second_page["identity"]["run_id"] == second_id
     assert first_page["items"] != second_page["items"]
 
-    # Expiry reaps terminal jobs and reports a distinct code.
-    short = network_jobs.NetworkJobManager(ttl_seconds=0.01)
+    # Expiry reaps terminal jobs and reports a distinct code.  A controllable
+    # clock keeps the pre-expiry read deterministic (polling cannot outrun a
+    # 0.01 s wall-clock TTL); production TTLs stay untouched.
+    now = [100.0]
+    short = network_jobs.NetworkJobManager(
+        ttl_seconds=0.01, clock=lambda: now[0]
+    )
     monkeypatch.setattr(network_jobs, "manager", short)
     try:
         post = client.post(
@@ -756,7 +761,11 @@ def test_errors_expiry_overbudget_and_switch_design(
         assert post.status_code == 202, post.text
         run_id = post.json()["run_id"]
         assert _wait_terminal(run_id)["status"] == "completed"
-        time.sleep(0.05)
+        # Before the expiry instant the result remains readable.
+        readable = client.get(f"/network/runs/{run_id}")
+        assert readable.status_code == 200
+        assert readable.json()["status"] == "completed"
+        now[0] += 0.05
         expired = client.get(f"/network/runs/{run_id}")
         assert expired.status_code == 404
         assert expired.json()["detail"]["code"] == "run_expired"

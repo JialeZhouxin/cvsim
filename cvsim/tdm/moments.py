@@ -669,6 +669,7 @@ def resume_moments(
     *,
     config: RunConfig | None = None,
     queries: Sequence[MomentQuery] | None = None,
+    policy: Any | None = None,
 ) -> RunState:
     """Validate and resume an unconditional run, optionally checking queries.
 
@@ -699,7 +700,7 @@ def resume_moments(
                 f"run state belongs to moment queries {state.query_version}, not {expected}"
             )
     resume_fn = _runtime.resume
-    return resume_fn(plan, state, config=config)
+    return resume_fn(plan, state, config=config, policy=policy)
 
 
 def moment_results(state: RunState) -> tuple[MomentResult, ...]:

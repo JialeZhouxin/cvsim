@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -12,10 +13,12 @@ import numpy as np
 
 from cvsim.circuit_common import real_phi
 from cvsim.gaussian.observables import (
+    _heterodyne_params,
     heterodyne_mean,
     heterodyne_sample,
     homodyne_mean,
     homodyne_sample,
+    homodyne_var,
 )
 from cvsim.tdm._validation import is_finite_complex, is_finite_real, is_int
 from cvsim.tdm.compiler import CompiledReadout, Plan, PlannedEvent
@@ -27,6 +30,7 @@ from cvsim.tdm.errors import (
     UnavailableReadoutError,
 )
 from cvsim.tdm.network import EventKey, ModeId, ReadoutRef
+from cvsim.tdm.policy import resolve_policy_gain_offset
 from cvsim.tdm.state import TdmState
 
 
@@ -151,6 +155,9 @@ def resolve_readout_value(
     compiled: CompiledReadout,
     slot: int,
     readouts: dict[EventKey, float | complex],
+    *,
+    gain: float | None = None,
+    offset: float | None = None,
 ) -> float | complex:
     """Resolve a compiled feed-forward binding at a target slot.
 
@@ -199,7 +206,9 @@ def resolve_readout_value(
             f"{compiled.target_instance}.{compiled.target_param}: missing record {key}"
         )
     raw = readouts[key]
-    value = complex(raw) * compiled.gain + compiled.offset
+    applied_gain = compiled.gain if gain is None else float(gain)
+    applied_offset = compiled.offset if offset is None else float(offset)
+    value = complex(raw) * applied_gain + applied_offset
     if not is_finite_complex(value):
         raise RunError(f"{compiled.target_instance}.{compiled.target_param}: non-finite readout")
     if value.imag == 0.0:
@@ -215,6 +224,7 @@ def resolve_event_params(
     *,
     pending: dict[tuple[str, str], float | complex] | None = None,
     require_pending: bool = False,
+    policy: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve fixed parameters and visible readout references for one event.
 
@@ -268,7 +278,13 @@ def resolve_event_params(
                 f"{event.instance}.{name}: control for slot {slot} was not queued"
             )
         else:
-            resolved = resolve_readout_value(binding, slot, readouts)
+            overlay = resolve_policy_gain_offset(policy, event.instance, name, slot)
+            if overlay is None:
+                resolved = resolve_readout_value(binding, slot, readouts)
+            else:
+                resolved = resolve_readout_value(
+                    binding, slot, readouts, gain=overlay[0], offset=overlay[1]
+                )
         if event.kind in {"beamsplitter", "phase", "homodyne"} and name in {
             "theta",
             "phi",
@@ -297,6 +313,8 @@ def measure_mode(
     config: RunConfig,
     readouts: dict[EventKey, float | complex],
     consumed: set[EventKey],
+    branch_policy: str = "same",
+    branch_tag: str = "",
 ) -> MeasurementRecord:
     """Apply one ideal measurement and condition the TDM joint state.
 
@@ -355,8 +373,21 @@ def measure_mode(
         elif config.measurement_mode == "mean":
             outcome = homodyne_mean(state.state, physical, phi)
         else:
-            rng = event_rng(config.seed, config.repeat, "homodyne", readout_key)
-            outcome = homodyne_sample(state.state, physical, phi, rng=rng)
+            if branch_policy == "independent":
+                label = f"homodyne:branch:{branch_tag}"
+                rng = event_rng(config.seed, config.repeat, label, readout_key)
+                outcome = homodyne_sample(state.state, physical, phi, rng=rng)
+            elif branch_policy == "paired":
+                base_rng = event_rng(config.seed, config.repeat, "homodyne", readout_key)
+                z = float(base_rng.normal())
+                mu = homodyne_mean(state.state, physical, phi)
+                variance = homodyne_var(state.state, physical, phi)
+                if variance <= 1e-14:
+                    raise RunError(f"homodyne variance too small at {event.instance}")
+                outcome = mu + math.sqrt(variance) * z
+            else:
+                rng = event_rng(config.seed, config.repeat, "homodyne", readout_key)
+                outcome = homodyne_sample(state.state, physical, phi, rng=rng)
         state.condition_homodyne(mode, phi, outcome)
         consumed.add(readout_key)
         return MeasurementRecord(key=readout_key, value=float(outcome))
@@ -372,8 +403,19 @@ def measure_mode(
         elif config.measurement_mode == "mean":
             outcome_c = heterodyne_mean(state.state, physical)
         else:
-            rng = event_rng(config.seed, config.repeat, "heterodyne", readout_key)
-            outcome_c = heterodyne_sample(state.state, physical, rng=rng)
+            if branch_policy == "independent":
+                label = f"heterodyne:branch:{branch_tag}"
+                rng = event_rng(config.seed, config.repeat, label, readout_key)
+                outcome_c = heterodyne_sample(state.state, physical, rng=rng)
+            elif branch_policy == "paired":
+                base_rng = event_rng(config.seed, config.repeat, "heterodyne", readout_key)
+                base_z = base_rng.normal(size=2)
+                mean_vec, cov_mat = _heterodyne_params(state.state, physical)
+                z_vec = mean_vec + np.linalg.cholesky(cov_mat) @ base_z
+                outcome_c = complex((z_vec[0] + 1j * z_vec[1]) / np.sqrt(2.0))
+            else:
+                rng = event_rng(config.seed, config.repeat, "heterodyne", readout_key)
+                outcome_c = heterodyne_sample(state.state, physical, rng=rng)
         state.condition_heterodyne(mode, outcome_c)
         consumed.add(readout_key)
         return MeasurementRecord(key=readout_key, value=complex(outcome_c))

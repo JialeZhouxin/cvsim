@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -36,6 +37,17 @@ from cvsim.tdm.network import (
     SOURCE_KINDS,
     EventKey,
     ModeId,
+)
+from cvsim.tdm.policy import (
+    PolicyError,
+    policy_fingerprint,
+    resolve_policy_gain_offset,
+    validate_control_policy,
+)
+from cvsim.tdm.processes import (
+    advance_processes,
+    initialize_processes,
+    resolve_event_inputs,
 )
 from cvsim.tdm.state import TdmState
 
@@ -115,6 +127,11 @@ class RunState:
     run_kind: str = "conditional"
     moment_state: MomentState | None = None
     query_version: str = ""
+    process_state: Any | None = None
+    control_policy: Any | None = None
+    policy_version: str = ""
+    random_policy: str = "same"
+    random_tag: str = ""
 
     def copy(self) -> RunState:
         """Return an independent copy of the run state.
@@ -160,6 +177,17 @@ class RunState:
                 self.moment_state.copy() if self.moment_state is not None else None
             ),
             query_version=self.query_version,
+            process_state=(
+                self.process_state.copy() if self.process_state is not None else None
+            ),
+            control_policy=(
+                copy.deepcopy(dict(self.control_policy))
+                if self.control_policy is not None
+                else None
+            ),
+            policy_version=self.policy_version,
+            random_policy=self.random_policy,
+            random_tag=self.random_tag,
         )
 
 
@@ -248,6 +276,30 @@ def _validate_state(plan: Plan, state: RunState) -> None:
             "closed slot cursor must sit at the start or end of the event list"
         )
     _moments.validate_moment_state(plan, state)
+    if state.config.processes is not None:
+        if state.process_state is None:
+            raise ConfigMismatchError(
+                "run configuration declares processes but state has no process state"
+            )
+        cached = state.process_state.cached_slot
+        if state.slot_open and cached != state.slot:
+            raise ConfigMismatchError(
+                f"process state cached slot {cached} does not match open slot {state.slot}"
+            )
+        if cached is not None and cached > state.slot:
+            raise ConfigMismatchError(
+                f"process state cached slot {cached} is ahead of run slot {state.slot}"
+            )
+    elif state.process_state is not None:
+        raise ConfigMismatchError(
+            "run state carries process state but configuration declares no processes"
+        )
+    try:
+        validate_control_policy(state)
+    except PolicyError as exc:
+        raise ConfigMismatchError(f"control policy mismatch: {exc}") from exc
+    if state.random_policy not in {"same", "independent", "paired"}:
+        raise ConfigMismatchError(f"unknown random branch policy {state.random_policy!r}")
 
 
 def _metrics(plan: Plan, state: RunState) -> dict[str, Any]:
@@ -318,6 +370,17 @@ def initialize(plan: Plan, config: RunConfig) -> RunState:
         slot_open=False,
         active_peak=tdm.nmode,
     )
+    if config.processes is not None:
+        state.process_state = initialize_processes(
+            config.processes,
+            {
+                "seed": config.seed,
+                "repeat": config.repeat,
+                "plan_version": plan.version,
+                "config_version": state.config_version,
+                "model_version": "gaussian-v1",
+            },
+        )
     _note_peaks(state)
     return state
 
@@ -352,6 +415,8 @@ def _begin_slot(plan: Plan, state: RunState, delta: _Delta | None = None) -> Non
             )
         )
     state.slot_open = True
+    if state.process_state is not None:
+        state.process_state, _ = advance_processes(state.process_state, state.slot)
     state.active_peak = max(state.active_peak, state.tdm.nmode)
     _moments.begin_slot(state, state.slot, delta)
 
@@ -443,14 +508,18 @@ def _resolve_params(
     plan: Plan, state: RunState, event: PlannedEvent, slot: int
 ) -> dict[str, Any]:
     pending = _pending_for_event(plan, state, event, slot)
-    return resolve_event_params(
+    resolved = resolve_event_params(
         plan,
         event,
         slot,
         state.readouts,
         pending=pending,
         require_pending=True,
+        policy=state.control_policy,
     )
+    if state.process_state is not None:
+        resolved = resolve_event_inputs(event, state.process_state, resolved)
+    return resolved
 
 
 def _schedule_controls(
@@ -464,9 +533,20 @@ def _schedule_controls(
             or binding.total_delay <= 0
         ):
             continue
-        value = complex(record.value) * binding.gain + binding.offset
-        scaled: float | complex = float(value.real) if value.imag == 0.0 else value
         target_slot = slot + binding.total_delay
+        applied_gain = binding.gain
+        applied_offset = binding.offset
+        if state.control_policy is not None:
+            overlay = resolve_policy_gain_offset(
+                state.control_policy,
+                binding.target_instance,
+                binding.target_param,
+                target_slot,
+            )
+            if overlay is not None:
+                applied_gain, applied_offset = overlay
+        value = complex(record.value) * applied_gain + applied_offset
+        scaled: float | complex = float(value.real) if value.imag == 0.0 else value
         state.pending_controls.append(
             PendingControl(
                 target_slot=target_slot,
@@ -629,6 +709,8 @@ def _execute_event_inplace(
             config=state.config,
             readouts=state.readouts,
             consumed=state.consumed,
+            branch_policy=state.random_policy,
+            branch_tag=state.random_tag,
         )
         state.readouts[record.key] = record.value
         if delta is not None:
@@ -891,7 +973,11 @@ def snapshot(state: RunState) -> RunState:
 
 
 def resume(
-    plan: Plan, state: RunState, *, config: RunConfig | None = None
+    plan: Plan,
+    state: RunState,
+    *,
+    config: RunConfig | None = None,
+    policy: Any | None = None,
 ) -> RunState:
     """Validate plan/config/cursor identity and return an independent copy.
 
@@ -911,6 +997,11 @@ def resume(
     """
 
     _validate_state(plan, state)
+    expected_policy = policy_fingerprint(policy) if policy is not None else ""
+    if state.policy_version != expected_policy:
+        raise ConfigMismatchError(
+            "run state control policy version does not match the supplied policy"
+        )
     state.tdm.validate(uncertainty=True)
     if config is not None:
         expected = config_fingerprint(plan, config)

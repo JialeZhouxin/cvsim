@@ -1,0 +1,243 @@
+{
+  "schema": "optical_network_v2",
+  "design_id": "project-api",
+  "revision": 2,
+  "library_version": "1",
+  "network": {
+    "clock_period_s": 4e-08,
+    "bases": [
+      {
+        "name": "discrete_orthogonal",
+        "kind": "discrete",
+        "orthogonal": true,
+        "windows": [
+          [
+            0,
+            1
+          ]
+        ],
+        "period_s": null
+      }
+    ],
+    "instances": [
+      {
+        "id": "src",
+        "kind": "coherent",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "alpha": [
+            0.7,
+            0.0
+          ]
+        }
+      },
+      {
+        "id": "pkg",
+        "kind": "component",
+        "definition_id": "loop_pkg",
+        "definition_version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "theta": -0.7853981633974483,
+          "delay_slots": 3
+        },
+        "physical_map": {
+          "bs": "bs",
+          "dly": "dly"
+        }
+      },
+      {
+        "id": "hd",
+        "kind": "homodyne",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "phi": 0.0
+        }
+      }
+    ],
+    "connections": [
+      {
+        "id": "w0",
+        "source": [
+          "src",
+          "out"
+        ],
+        "target": [
+          "pkg",
+          "in"
+        ]
+      },
+      {
+        "id": "w1",
+        "source": [
+          "pkg",
+          "out"
+        ],
+        "target": [
+          "hd",
+          "in"
+        ]
+      }
+    ],
+    "external_ports": []
+  },
+  "definitions": [
+    {
+      "definition_id": "loop_pkg",
+      "version": 1,
+      "instances": [
+        {
+          "id": "bs",
+          "kind": "beamsplitter",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "theta": -0.7853981633974483,
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "dly",
+          "kind": "delay",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "d": 3
+          }
+        }
+      ],
+      "connections": [
+        {
+          "id": "loop_delay",
+          "source": [
+            "bs",
+            "out1"
+          ],
+          "target": [
+            "dly",
+            "in"
+          ]
+        },
+        {
+          "id": "loop_back",
+          "source": [
+            "dly",
+            "out"
+          ],
+          "target": [
+            "bs",
+            "in1"
+          ]
+        }
+      ],
+      "ports": [
+        {
+          "name": "in",
+          "direction": "in",
+          "signal": "optical",
+          "basis": "discrete_orthogonal",
+          "unit": "raw",
+          "endpoint": [
+            "bs",
+            "in0"
+          ]
+        },
+        {
+          "name": "out",
+          "direction": "out",
+          "signal": "optical",
+          "basis": "discrete_orthogonal",
+          "unit": "raw",
+          "endpoint": [
+            "bs",
+            "out0"
+          ]
+        }
+      ],
+      "parameters": [
+        {
+          "name": "theta",
+          "type": "real",
+          "unit": "rad",
+          "domain": {
+            "kind": "finite"
+          },
+          "target": {
+            "path": [
+              "bs"
+            ],
+            "field": "theta"
+          }
+        },
+        {
+          "name": "delay_slots",
+          "type": "integer",
+          "unit": "slots",
+          "domain": {
+            "kind": "finite"
+          },
+          "target": {
+            "path": [
+              "dly"
+            ],
+            "field": "d"
+          }
+        }
+      ],
+      "models": [
+        "per_device",
+        "mzi_equivalent"
+      ],
+      "parameter_evidence": {},
+      "calibration": [],
+      "content_hash": "f06eb1ec30f9920eb52c4e2c6f3c61996a75ed4278c84ef90e75330a3753dc49"
+    }
+  ],
+  "layout": {
+    "title": "project-api",
+    "nodes": {
+      "src": {
+        "name": "src",
+        "x": 0,
+        "y": 0
+      },
+      "pkg": {
+        "name": "pkg",
+        "x": 100,
+        "y": 0
+      },
+      "hd": {
+        "name": "hd",
+        "x": 200,
+        "y": 0
+      }
+    },
+    "view": {
+      "x": 0,
+      "y": 0,
+      "zoom": 1
+    },
+    "wires": {}
+  },
+  "observations": {
+    "targets": [],
+    "start_slot": null,
+    "xingqi": null
+  },
+  "run_defaults": {
+    "mode": "sample",
+    "warmup_slots": 0,
+    "acquisition_slots": 4,
+    "history": "bounded",
+    "budget_bytes": 67108864,
+    "seed": 4,
+    "repeat": 0,
+    "gate_impl": "local",
+    "check_policy": "slot",
+    "quadratures": [
+      "x"
+    ]
+  }
+}

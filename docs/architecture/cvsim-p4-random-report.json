@@ -1,0 +1,47 @@
+{
+  "acceptance": {
+    "r_half_interval": [
+      0.4663769715119776,
+      0.5321803602615824
+    ],
+    "r_zero_interval": [
+      -0.04384783987127647,
+      0.04384783987127647
+    ]
+  },
+  "exceptions": "探索种子 17 的混合相关低于近似下限，按预声明保留且不作为验收依据",
+  "exploration_seed_17": {
+    "n": 4096,
+    "r_half": 0.4599734222440731,
+    "r_zero": -0.030346539983795426,
+    "seed": 17,
+    "values_sha256": {
+      "phase:A": "890e7acc903bab2b48764794cabc6d173eb624717682d89151a6556d284ba9b6",
+      "phase:B": "98b3ed29902ef1aaa555a9052273f596283c440be18d10bfa4994b6a7ac5d504",
+      "phase:shared": "50fbf09f86b902ef40d42e7f52c9816e8997df2519c218ebcf26b5eefe8eed4f"
+    }
+  },
+  "formal": {
+    "n": 4096,
+    "r_half": 0.49435899915423337,
+    "r_zero": -0.0011621267006171117,
+    "seed": 20261216,
+    "values_sha256": {
+      "phase:A": "cd9823ed5d7584ce3648f1a3b542f7a653b53924364d289fe2b88af0b7041273",
+      "phase:B": "c6edf43c110a07aa75c5cfecfd2de9f514e1a3ed8f561c60de6a295f6bb5d89a",
+      "phase:shared": "da5420807434bac7e44178f2f30b16244e9a7d7e0293a4561c9a1a60b22ed806"
+    }
+  },
+  "predeclaration": "docs/architecture/cvsim-p4-random-predeclaration.md",
+  "replicate": {
+    "n": 4096,
+    "r_half": 0.4766636195908047,
+    "r_zero": -0.019134210482969455,
+    "seed": 20261217,
+    "values_sha256": {
+      "phase:A": "5c9ba7fab9026e1f4ee6e6ad75de2044c4440b950874f39a7185be823f65853a",
+      "phase:B": "8c56f9464e856644608bedd61579fe9c7211f04d51722894f678ca7c8a929e52",
+      "phase:shared": "9a791f5a923e2c72d0d8c8c0ccad86929cd9ddb9934cc1e39afa95211604981f"
+    }
+  }
+}

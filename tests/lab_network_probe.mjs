@@ -23,7 +23,10 @@ const REF_TWO_SIX = JSON.parse(fs.readFileSync(path.join(ROOT, "tests/fixtures/p
 const REF_XG = JSON.parse(fs.readFileSync(path.join(ROOT, "tests/fixtures/p0/xingqi_reference.json"), "utf8"));
 const REF_XG_COV = JSON.parse(fs.readFileSync(path.join(ROOT, "tests/fixtures/p3/xingqi_output_covariance.json"), "utf8"));
 const XG_CASE = Object.fromEntries(REF_XG.cases.map((c) => [c.id, c]));
-const DOCS_DIR = path.join(ROOT, "docs/architecture");
+const DOCS_DIR = process.env.PROBE_REPORT_DIR
+  ? path.resolve(process.env.PROBE_REPORT_DIR)
+  : path.join(ROOT, "docs/architecture");
+fs.mkdirSync(DOCS_DIR, { recursive: true });
 const REPORT_PATH = path.join(DOCS_DIR, "cvsim-p3-network-probe.json");
 
 const failures = [];
@@ -545,7 +548,27 @@ async function waitRunTerminal(s, timeoutMs = 240000) {
     return /状态：(已完成|失败|取消(?!中)|已取消|已释放)/.test(t);
   })()`, timeoutMs, 120);
   if (!ok) throw new Error("run did not reach terminal state");
-  await sleep(250);
+  // The terminal status renders before the full result pages are refetched;
+  // wait until the results panel leaves the placeholder and stops changing.
+  const deadline = Date.now() + 30000;
+  let lastSig = "";
+  let stableSince = 0;
+  while (Date.now() < deadline) {
+    const sig = await s.eval(`(() => {
+      const body = document.getElementById("results-body");
+      const meta = document.getElementById("results-meta");
+      return [body?.textContent || "", body?.children.length || 0, meta?.textContent || ""].join("|");
+    })()`);
+    const ready = sig.length > 2 && !sig.includes("等待结果数据");
+    if (!ready || sig !== lastSig) {
+      lastSig = sig;
+      stableSince = Date.now();
+    } else if (Date.now() - stableSince >= 700) {
+      break;
+    }
+    await sleep(120);
+  }
+  await sleep(60);
   return s.eval(`(() => ({
     status: document.getElementById("run-status")?.textContent || "",
     progress: document.getElementById("progress-list")?.textContent || "",
