@@ -76,6 +76,7 @@ from cvsim.tdm.timebase import SampleClock, sample_times
 __all__ = [
     "ENGINEERING_EXPERIMENT_SCHEMA",
     "EngineeringChannel",
+    "EngineeringLabError",
     "PreparedEngineeringRun",
     "ChannelProgress",
     "LabEngineeringState",
@@ -87,6 +88,8 @@ __all__ = [
     "advance_lab_engineering",
     "serialize_lab_state",
     "deserialize_lab_state",
+    "reextract_window_rows",
+    "build_response_model",
 ]
 
 ENGINEERING_EXPERIMENT_SCHEMA = "engineering_experiment_config_v1"
@@ -102,6 +105,22 @@ ALGORITHM_VERSIONS = {
 }
 
 
+class EngineeringLabError(TdmError):
+    """Structured Lab engineering state/readout error with a stable code."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "engineering_lab_invalid",
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
+        self.code = code
+        self.message = message
+        self.details = dict(details or {})
+        super().__init__(message)
+
+
 def _canonical(payload: Any) -> str:
     return json.dumps(
         payload,
@@ -114,6 +133,31 @@ def _canonical(payload: Any) -> str:
 
 def _hash(payload: Any) -> str:
     return hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+
+
+def build_response_model(response_plan: ResponsePlan) -> dict[str, Any]:
+    """Build the canonical stored response model (with content hash) for a plan."""
+
+    if not isinstance(response_plan, ResponsePlan):
+        raise EngineeringLabError(
+            "response_plan must be a ResponsePlan", code="invalid_response_plan"
+        )
+    response_model: dict[str, Any] = {
+        "kind": response_plan.kind,
+        "dt": response_plan.dt,
+        "fc_hz": response_plan.fc_hz,
+        "dc_gain": response_plan.dc_gain,
+        "fir_coeffs": list(response_plan.fir_coeffs),
+        "unit": response_plan.unit,
+        "pole": response_plan.pole if response_plan.kind == "single_pole" else None,
+        "tail_samples": response_plan.tail_samples,
+        "delay_samples": response_plan.delay_samples,
+        "version": response_plan.version,
+    }
+    response_model["content_hash"] = _hash(
+        {k: v for k, v in response_model.items() if k != "content_hash"}
+    )
+    return response_model
 
 
 def _json_safe(value: Any) -> Any:
@@ -512,21 +556,7 @@ def _build_channels(
         # Validate causality early (direct feedback loops are not configured
         # here but a zero latency with a direct response would be rejected).
         initialize_engineering_state(run_plan)
-        response_model = {
-            "kind": response_plan.kind,
-            "dt": response_plan.dt,
-            "fc_hz": response_plan.fc_hz,
-            "dc_gain": response_plan.dc_gain,
-            "fir_coeffs": list(response_plan.fir_coeffs),
-            "unit": response_plan.unit,
-            "pole": response_plan.pole if response_plan.kind == "single_pole" else None,
-            "tail_samples": response_plan.tail_samples,
-            "delay_samples": response_plan.delay_samples,
-            "version": response_plan.version,
-        }
-        response_model["content_hash"] = _hash(
-            {k: v for k, v in response_model.items() if k != "content_hash"}
-        )
+        response_model = build_response_model(response_plan)
         channel = EngineeringChannel(
             receiver_id=cid,
             decision=decision,
@@ -1026,11 +1056,46 @@ class LabEngineeringStep:
     summary: dict[str, Any]
 
 
+def _first_sample_index_at_or_after(clock: SampleClock, time_s: float) -> int:
+    """Absolute sample index of the first clock sample at or after ``time_s``."""
+
+    origin = float(clock.origin_s)
+    period = float(clock.actual_period_s)
+    if not math.isfinite(period) or period <= 0.0:
+        raise EngineeringLabError("clock actual period must be positive", code="invalid_clock")
+    max_jitter = max((abs(float(v)) for v in clock.jitter.values()), default=0.0)
+    lo = max(0, int(math.floor((float(time_s) - origin - max_jitter) / period)) - 1)
+    idx = lo
+    while clock.actual_time(idx) < float(time_s):
+        idx += 1
+    return int(idx)
+
+
+def _fresh_response_state(
+    response_plan: ResponsePlan, clock: SampleClock, slot_start_s: float, period_s: float
+) -> ResponseState:
+    fresh = initialize_response(response_plan, 1)
+    grid = sample_times(clock, slot_start_s, slot_start_s + period_s)
+    if grid.count:
+        first_index = int(grid.indices[0])
+    else:
+        first_index = _first_sample_index_at_or_after(clock, slot_start_s)
+    return ResponseState(
+        filter_state=fresh.filter_state,
+        input_buffer=fresh.input_buffer,
+        output_buffer=fresh.output_buffer,
+        sample_index=first_index,
+        last_time_s=first_index * float(response_plan.dt),
+        channels=fresh.channels,
+    )
+
+
 def initialize_lab_engineering_state(run: PreparedEngineeringRun) -> LabEngineeringState:
     progress: dict[str, ChannelProgress] = {}
     for cid, ch in sorted(run.channels.items()):
+        period_s = float(ch.run_plan.slot_period_s)
         progress[cid] = ChannelProgress(
-            response_state=initialize_response(ch.response_plan, 1)
+            response_state=_fresh_response_state(ch.response_plan, ch.clock, 0.0, period_s)
             if ch.response_plan is not None
             else None,
             pending=[],
@@ -1138,7 +1203,10 @@ def _build_window_result(
     exact_analog: bool,
     triggers_control: bool,
     weights: Any,
+    *,
+    calibration: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    cal = calibration if calibration is not None else channel.calibration
     return {
         "name": name,
         "detector": channel.receiver_id,
@@ -1152,8 +1220,8 @@ def _build_window_result(
         "exact_analog": bool(exact_analog),
         "triggers_control": bool(triggers_control),
         "weights": _json_safe(weights),
-        "calibration_version": channel.calibration.get("version", "v0"),
-        "reference_plane": channel.calibration.get("reference_plane", "adc_input"),
+        "calibration_version": cal.get("version", "v0"),
+        "reference_plane": cal.get("reference_plane", "adc_input"),
     }
 
 
@@ -1184,11 +1252,27 @@ def _process_slot_waveform(
     response_plan = channel.response_plan
     assert response_plan is not None
     state_in = progress.response_state or initialize_response(response_plan, 1)
+    if n and int(grid.indices[0]) != int(state_in.sample_index):
+        raise EngineeringLabError(
+            f"slot {slot}: 响应状态游标 {int(state_in.sample_index)} 与首个样本索引 "
+            f"{int(grid.indices[0])} 不一致",
+            code="response_state_misaligned",
+            details={
+                "slot": int(slot),
+                "state_sample_index": int(state_in.sample_index),
+                "grid_first_index": int(grid.indices[0]),
+            },
+        )
+    until_s = (
+        (int(grid.indices[-1]) + 1) * float(response_plan.dt)
+        if n
+        else int(state_in.sample_index) * float(response_plan.dt)
+    )
     block = advance_response(
         response_plan,
         state_in,
         normalized.reshape((n, 1)),
-        until_s=(int(grid.indices[-1]) + 1) * clock.actual_period_s if n else stop_s,
+        until_s=until_s,
     )
     filtered_norm = np.asarray(block.values[:, 0], dtype=float)
     physical = channel.scale * filtered_norm + channel.offset
@@ -1211,6 +1295,7 @@ def _process_slot_waveform(
         sample_block = samples
         waveform_columns: dict[str, Any] = {
             "times_s": [float(v) for v in samples.actual_times],
+            "sample_indices": [int(v) for v in samples.indices],
             "codes": codes,
             "missing": missing,
             "saturated": saturated,
@@ -1229,6 +1314,7 @@ def _process_slot_waveform(
         ]
         waveform_columns = {
             "times_s": [float(v) for v in times],
+            "sample_indices": [int(v) for v in grid.indices],
             "codes": codes,
             "missing": missing,
             "saturated": saturated,
@@ -1341,6 +1427,304 @@ def _process_slot_waveform(
     return block_payload, block.state, windows_out
 
 
+def _finite_float(value: Any, *, label: str, code: str) -> float:
+    if isinstance(value, bool) or not isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        raise EngineeringLabError(f"{label} must be a real number", code=code)
+    number = float(value)
+    if not math.isfinite(number):
+        raise EngineeringLabError(f"{label} must be finite", code=code)
+    return number
+
+
+def _recover_normalized_sample_from_block(
+    block: Mapping[str, Any], channel: EngineeringChannel
+) -> float:
+    """Recover the ideal normalized sample from a legacy waveform block.
+
+    Only models with an invertible deterministic constant-input relation are
+    accepted (identity or single-pole without quantization).  Anything else is
+    rejected explicitly rather than silently defaulting to zero.
+    """
+
+    if bool(block.get("quantized", channel.quantized)):
+        raise EngineeringLabError(
+            "旧 pending 缺少 value，且量化波形无法可靠还原理想样本",
+            code="legacy_pending_unrecoverable",
+        )
+    samples = block.get("samples")
+    if not isinstance(samples, Mapping):
+        raise EngineeringLabError(
+            "旧 pending 缺少 value，且波形块缺少 samples",
+            code="legacy_pending_unrecoverable",
+        )
+    raw_values = samples.get("reconstructed_v")
+    if not isinstance(raw_values, (list, tuple, np.ndarray)):
+        raise EngineeringLabError(
+            "旧 pending 缺少 value，且波形块缺少 reconstructed_v",
+            code="legacy_pending_unrecoverable",
+        )
+    try:
+        values = np.asarray(
+            [np.nan if item is None else float(item) for item in raw_values], dtype=float
+        )
+    except (TypeError, ValueError) as exc:
+        raise EngineeringLabError(
+            f"旧 pending 波形数值无法解析：{exc}", code="legacy_pending_unrecoverable"
+        ) from exc
+    if values.ndim != 1 or values.size == 0:
+        raise EngineeringLabError(
+            "旧 pending 波形数值为空或形状非法", code="legacy_pending_unrecoverable"
+        )
+    response = block.get("response")
+    if not isinstance(response, Mapping):
+        response = channel.response_model
+    kind = str(response.get("kind", "identity"))
+    try:
+        dc_gain = float(response.get("dc_gain", 1.0))
+    except (TypeError, ValueError) as exc:
+        raise EngineeringLabError(
+            "旧 pending 响应增益非法", code="legacy_pending_unrecoverable"
+        ) from exc
+    if not math.isfinite(dc_gain) or dc_gain <= 0.0:
+        raise EngineeringLabError(
+            "旧 pending 响应增益非正", code="legacy_pending_unrecoverable"
+        )
+    scale = float(channel.scale)
+    offset = float(channel.offset)
+    if abs(scale) < 1e-30 or not math.isfinite(scale) or not math.isfinite(offset):
+        raise EngineeringLabError(
+            "旧 pending 通道换算系数非法", code="legacy_pending_unrecoverable"
+        )
+    filtered = (values - offset) / scale
+    delay_raw = response.get("delay_samples", 0)
+    try:
+        delay_samples = int(delay_raw)
+    except (TypeError, ValueError) as exc:
+        raise EngineeringLabError(
+            "旧 pending 响应延迟非法", code="legacy_pending_unrecoverable"
+        ) from exc
+    if delay_samples < 0:
+        raise EngineeringLabError(
+            "旧 pending 响应延迟为负", code="legacy_pending_unrecoverable"
+        )
+    candidates: list[float] = []
+    if kind == "identity":
+        if delay_samples >= filtered.size:
+            raise EngineeringLabError(
+                "旧 pending identity 波形有效样本不足",
+                code="legacy_pending_unrecoverable",
+            )
+        for value in filtered[delay_samples:]:
+            if math.isfinite(float(value)):
+                candidates.append(float(value) / dc_gain)
+    elif kind == "single_pole":
+        pole_raw = response.get("pole")
+        if pole_raw is None:
+            fc_raw = response.get("fc_hz")
+            dt = _finite_float(
+                response.get("dt", channel.clock.period_s),
+                label="response dt",
+                code="legacy_pending_unrecoverable",
+            )
+            if fc_raw is None:
+                raise EngineeringLabError(
+                    "旧 pending single_pole 缺少 pole/fc_hz",
+                    code="legacy_pending_unrecoverable",
+                )
+            fc = _finite_float(
+                fc_raw, label="response fc_hz", code="legacy_pending_unrecoverable"
+            )
+            pole_raw = math.exp(-2.0 * math.pi * fc * dt)
+        try:
+            pole = float(pole_raw)
+        except (TypeError, ValueError) as exc:
+            raise EngineeringLabError(
+                "旧 pending single_pole 极点非法", code="legacy_pending_unrecoverable"
+            ) from exc
+        if not (0.0 < pole < 1.0):
+            raise EngineeringLabError(
+                "旧 pending single_pole 极点超出因果稳定范围",
+                code="legacy_pending_unrecoverable",
+            )
+        alpha = (1.0 - pole) * dc_gain
+        if abs(alpha) < 1e-30:
+            raise EngineeringLabError(
+                "旧 pending single_pole 递推系数为零", code="legacy_pending_unrecoverable"
+            )
+        for index in range(delay_samples + 1, filtered.size):
+            y_prev = float(filtered[index - 1])
+            y_cur = float(filtered[index])
+            if math.isfinite(y_prev) and math.isfinite(y_cur):
+                candidates.append((y_cur - pole * y_prev) / alpha)
+    else:
+        raise EngineeringLabError(
+            f"旧 pending 缺少 value，且响应类型 {kind!r} 无法可靠还原",
+            code="legacy_pending_unrecoverable",
+        )
+    if not candidates:
+        raise EngineeringLabError(
+            "旧 pending 缺少 value，且波形不含可还原样本",
+            code="legacy_pending_unrecoverable",
+        )
+    first = candidates[0]
+    tolerance = 1e-8 * max(1.0, abs(first))
+    if any(abs(value - first) > tolerance for value in candidates):
+        raise EngineeringLabError(
+            "旧 pending 缺少 value，且波形递推得到的样本不一致",
+            code="legacy_pending_unrecoverable",
+        )
+    return float(np.mean(np.asarray(candidates, dtype=float)))
+
+
+def _pending_record_from_entry(
+    pending: Mapping[str, Any],
+    channel: EngineeringChannel,
+    period_s: float,
+) -> dict[str, Any]:
+    if not isinstance(pending, Mapping):
+        raise EngineeringLabError("pending entry must be a mapping", code="invalid_pending_entry")
+    block = pending.get("block")
+    if not isinstance(block, Mapping):
+        raise EngineeringLabError(
+            "pending entry is missing waveform block", code="invalid_pending_entry"
+        )
+    raw_record_id = pending.get("record_id")
+    if raw_record_id is None:
+        raise EngineeringLabError(
+            "pending entry is missing record_id", code="invalid_pending_entry"
+        )
+    raw_slot = pending.get("slot", block.get("slot"))
+    if isinstance(raw_slot, bool) or not isinstance(raw_slot, (int, np.integer)):
+        raise EngineeringLabError(
+            "pending entry slot must be an integer", code="invalid_pending_entry"
+        )
+    slot = int(raw_slot)
+    if slot < 0:
+        raise EngineeringLabError(
+            "pending entry slot must be non-negative", code="invalid_pending_entry"
+        )
+    block_slot = block.get("slot")
+    if block_slot is not None and not isinstance(block_slot, bool):
+        try:
+            block_slot_int = int(block_slot)
+        except (TypeError, ValueError) as exc:
+            raise EngineeringLabError(
+                "waveform block slot must be an integer", code="invalid_pending_entry"
+            ) from exc
+        if block_slot_int != slot:
+            raise EngineeringLabError(
+                "pending entry slot does not match waveform block slot",
+                code="invalid_pending_entry",
+            )
+    if "value" in pending and pending["value"] is not None:
+        value = _finite_float(
+            pending["value"], label="pending value", code="invalid_pending_entry"
+        )
+    else:
+        value = _recover_normalized_sample_from_block(block, channel)
+    raw_measured = pending.get("measured_s")
+    measured_s = (
+        _finite_float(raw_measured, label="pending measured_s", code="invalid_pending_entry")
+        if raw_measured is not None
+        else (slot + 1) * period_s
+    )
+    raw_window = pending.get("window")
+    if raw_window is None:
+        window = [slot * period_s, (slot + 1) * period_s]
+    else:
+        if not isinstance(raw_window, (list, tuple)) or len(raw_window) != 2:
+            raise EngineeringLabError(
+                "pending entry window must be [start_s, stop_s]", code="invalid_pending_entry"
+            )
+        w0 = _finite_float(
+            raw_window[0], label="pending window start_s", code="invalid_pending_entry"
+        )
+        w1 = _finite_float(
+            raw_window[1], label="pending window stop_s", code="invalid_pending_entry"
+        )
+        if w1 <= w0:
+            raise EngineeringLabError(
+                "pending entry window requires stop_s > start_s", code="invalid_pending_entry"
+            )
+        window = [w0, w1]
+    raw_available = pending.get("available_s")
+    available_s = (
+        _finite_float(
+            raw_available, label="pending available_s", code="invalid_pending_entry"
+        )
+        if raw_available is not None
+        else measured_s + float(channel.run_plan.delivery_latency_s)
+    )
+    raw_quantized = pending.get("quantized")
+    quantized = (
+        bool(raw_quantized)
+        if raw_quantized is not None
+        else bool(block.get("quantized", channel.quantized))
+    )
+    raw_saturated = pending.get("saturated")
+    saturated = (
+        bool(raw_saturated)
+        if raw_saturated is not None
+        else bool(block.get("saturated_any", False))
+    )
+    raw_source = pending.get("sample_source", "external")
+    raw_device = pending.get("device")
+    if raw_device is None:
+        raw_device = block.get("detector", channel.receiver_id)
+    return {
+        "id": str(raw_record_id),
+        "slot": slot,
+        "device": str(raw_device),
+        "value": value,
+        "sample_source": str(raw_source),
+        "measured_s": measured_s,
+        "available_s": available_s,
+        "delivered_s": available_s,
+        "window": window,
+        "quantized": quantized,
+        "saturated": saturated,
+        "hidden": False,
+    }
+
+
+def _validate_lab_advance_inputs(
+    state: LabEngineeringState, slot: int, slot_end_s: Any, period_s: float
+) -> None:
+    if not isinstance(state, LabEngineeringState):
+        raise EngineeringLabError(
+            "state must be LabEngineeringState", code="invalid_state"
+        )
+    if isinstance(slot, bool) or not isinstance(slot, (int, np.integer)) or int(slot) < 0:
+        raise EngineeringLabError(
+            "slot must be a non-negative integer", code="invalid_slot"
+        )
+    cursor = int(state.state.slot)
+    if int(slot) != cursor:
+        raise EngineeringLabError(
+            f"slot {int(slot)} 与状态槽位游标 {cursor} 不一致",
+            code="slot_cursor_mismatch",
+            details={"slot": int(slot), "cursor": cursor},
+        )
+    if isinstance(slot_end_s, bool) or not isinstance(
+        slot_end_s, (int, float, np.integer, np.floating)
+    ):
+        raise EngineeringLabError(
+            "slot_end_s must be a real number", code="invalid_slot_end_s"
+        )
+    slot_end = float(slot_end_s)
+    if not math.isfinite(slot_end):
+        raise EngineeringLabError("slot_end_s must be finite", code="invalid_slot_end_s")
+    expected = (int(slot) + 1) * period_s
+    if not math.isclose(slot_end, expected, rel_tol=1e-12, abs_tol=1e-18):
+        raise EngineeringLabError(
+            f"slot_end_s={slot_end:.12g} 与槽周期预期 {expected:.12g} 不一致",
+            code="slot_end_mismatch",
+            details={"slot_end_s": slot_end, "expected_s": expected, "slot": int(slot)},
+        )
+
+
 def advance_lab_engineering(
     run: PreparedEngineeringRun,
     state: LabEngineeringState,
@@ -1351,21 +1735,27 @@ def advance_lab_engineering(
 ) -> LabEngineeringStep:
     """Advance every channel by one closed slot and emit public deliveries."""
 
+    period = float(run.channels[run.primary].run_plan.slot_period_s)
+    _validate_lab_advance_inputs(state, slot, slot_end_s, period)
+    if not isinstance(ideal_samples, Mapping):
+        raise EngineeringLabError(
+            "ideal_samples must be a mapping", code="invalid_ideal_samples"
+        )
     new_state = state.copy()
-    period = run.channels[run.primary].run_plan.slot_period_s
     retain = bool(run.spec.storage.get("retain_waveforms", False))
     delivered_records: list[dict[str, Any]] = []
     windows_out: list[dict[str, Any]] = []
     waveforms_out: list[dict[str, Any]] = []
     controls_out: list[dict[str, Any]] = []
     events_out: list[dict[str, Any]] = []
-    pending_blocks: dict[str, dict[str, Any]] = {}
     primary_result = None
     for cid in sorted(run.channels):
         channel = run.channels[cid]
         if cid not in ideal_samples:
             raise CausalityError(f"slot {slot}: 缺少接收链 {cid} 的理想读出样本")
-        x_sample = float(ideal_samples[cid])
+        x_sample = _finite_float(
+            ideal_samples[cid], label=f"slot {slot} ideal sample {cid}", code="invalid_ideal_sample"
+        )
         progress = new_state.progress.setdefault(cid, ChannelProgress())
         block, new_resp_state, slot_windows = _process_slot_waveform(
             run,
@@ -1381,7 +1771,20 @@ def advance_lab_engineering(
         measured_s = float(slot_end_s)
         available_s = measured_s + float(channel.run_plan.delivery_latency_s)
         record_id = f"{cid}:window:{slot}"
-        pending_blocks[record_id] = block
+        window = (slot * period, (slot + 1) * period)
+        pending_entry = {
+            "record_id": record_id,
+            "slot": slot,
+            "device": cid,
+            "value": x_sample,
+            "sample_source": "external",
+            "measured_s": measured_s,
+            "available_s": available_s,
+            "window": [float(window[0]), float(window[1])],
+            "quantized": bool(channel.quantized),
+            "saturated": bool(block["saturated_any"]),
+            "block": block,
+        }
         # Primary channel uses the B5 causal state; secondary channels mirror
         # delivery timing and emit records without their own control loop.
         if cid == run.primary:
@@ -1402,14 +1805,7 @@ def advance_lab_engineering(
             new_state.state = primary_result.state
             events_out.extend(primary_result.events)
             controls_out.extend(primary_result.control_events)
-            progress.pending.append(
-                {
-                    "record_id": record_id,
-                    "slot": slot,
-                    "available_s": available_s,
-                    "block": block,
-                }
-            )
+            progress.pending.append(dict(pending_entry))
             delivered_ids = {rec["id"] for rec in primary_result.public_records}
             for pending in list(progress.pending):
                 if pending["record_id"] not in delivered_ids:
@@ -1433,38 +1829,29 @@ def advance_lab_engineering(
                     p for p in progress.pending if p["record_id"] != pending["record_id"]
                 ]
         else:
-            progress.pending.append(
-                {
-                    "record_id": record_id,
-                    "slot": slot,
-                    "available_s": available_s,
-                    "block": block,
-                }
+            progress.pending.append(dict(pending_entry))
+            due = sorted(
+                [
+                    p
+                    for p in progress.pending
+                    if float(p["available_s"]) <= float(slot_end_s)
+                ],
+                key=lambda p: (float(p["available_s"]), int(p["slot"]), str(p["record_id"])),
             )
-            due = [
-                p for p in progress.pending if float(p["available_s"]) <= float(slot_end_s)
-            ]
             for pending in due:
                 progress.pending.remove(pending)
-                rec = {
-                    "id": pending["record_id"],
-                    "slot": pending["slot"],
-                    "device": cid,
-                    "value": x_sample,
-                    "measured_s": measured_s,
-                    "available_s": float(pending["available_s"]),
-                    "delivered_s": float(pending["available_s"]),
-                    "quantized": bool(channel.quantized),
-                    "saturated": bool(pending["block"]["saturated_any"]),
-                    "hidden": False,
-                }
+                # Deliver the record produced by its own slot.  Using the
+                # current loop variables here would leak the current slot's
+                # sample/time into a delayed record (cross-slot mixing).
+                rec = _pending_record_from_entry(pending, channel, period)
+                pending_slot = int(rec["slot"])
                 delivered_record = _public_record_payload(
                     run, channel, rec, pending["block"], progress
                 )
                 delivered_records.append(delivered_record)
                 if retain:
                     committed = _committed_waveform_block(
-                        pending["block"], run, rec, int(pending["slot"])
+                        pending["block"], run, rec, pending_slot
                     )
                     waveforms_out.append(committed)
                     progress.archive_ids.append(committed["block_id"])
@@ -1499,6 +1886,477 @@ def advance_lab_engineering(
             "primary_slot": int(new_state.state.slot),
         },
     )
+
+
+def _sample_column_array(
+    raw: Any,
+    *,
+    name: str,
+    length: int | None = None,
+) -> np.ndarray:
+    if isinstance(raw, (str, bytes)) or raw is None:
+        raise EngineeringLabError(
+            f"stored waveform {name} must be a 1-D array", code="invalid_samples"
+        )
+    try:
+        array = np.asarray(raw)
+    except (TypeError, ValueError) as exc:
+        raise EngineeringLabError(
+            f"stored waveform {name} is not a valid array: {exc}", code="invalid_samples"
+        ) from exc
+    if array.ndim != 1:
+        raise EngineeringLabError(
+            f"stored waveform {name} must be a 1-D array", code="invalid_samples"
+        )
+    if length is not None and array.shape[0] != length:
+        raise EngineeringLabError(
+            f"stored waveform {name} length mismatch: got {array.shape[0]}, expected {length}",
+            code="sample_length_mismatch",
+        )
+    return array
+
+
+def _infer_sample_indices(
+    times: np.ndarray, channel: EngineeringChannel
+) -> np.ndarray:
+    clock = channel.clock
+    origin = float(clock.origin_s)
+    period = float(clock.actual_period_s)
+    if not math.isfinite(period) or period <= 0.0:
+        raise EngineeringLabError(
+            "sample clock actual period must be positive", code="invalid_clock"
+        )
+    max_jitter = max((abs(float(v)) for v in clock.jitter.values()), default=0.0)
+    radius = int(math.ceil(max_jitter / period)) + 2
+    tolerance = max(1e-18, 1e-9 * period)
+    inferred: list[int] = []
+    for time_s in times:
+        t = float(time_s)
+        estimate = int(math.floor((t - origin) / period))
+        matches = [
+            idx
+            for idx in range(max(0, estimate - radius), max(0, estimate + radius + 1))
+            if abs(clock.actual_time(idx) - t) <= tolerance
+        ]
+        if len(matches) != 1:
+            raise EngineeringLabError(
+                "cannot infer sample indices from stored timestamps",
+                code="sample_index_unresolved",
+                details={"time_s": t},
+            )
+        inferred.append(matches[0])
+    return np.asarray(inferred, dtype=np.int64)
+
+
+def reextract_window_rows(
+    run: PreparedEngineeringRun,
+    block: Mapping[str, Any],
+    *,
+    windows: Sequence[Mapping[str, Any] | WindowSpec] | None = None,
+    channel_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Re-extract time-mode windows from one stored waveform block.
+
+    Uses only the fixed stored samples/timestamps and the declared
+    calibration.  No optics, response filtering, ADC or random draws are
+    repeated, so the original experiment record stays unchanged.  Window
+    templates (mapping or :class:`WindowSpec`) are slot-relative and must stay
+    within ``[0, period_s]``; partially out-of-slot windows are marked invalid
+    rather than amplifying edge samples.
+    """
+
+    if not isinstance(block, Mapping):
+        raise EngineeringLabError(
+            "stored waveform block must be a mapping", code="invalid_stored_block"
+        )
+    cid = str(channel_id or block.get("detector", ""))
+    if cid not in run.channels:
+        raise EngineeringLabError(
+            f"unknown engineering channel {cid!r}", code="unknown_channel"
+        )
+    channel = run.channels[cid]
+    samples_raw = block.get("samples")
+    if not isinstance(samples_raw, Mapping):
+        raise EngineeringLabError(
+            "stored waveform block has no samples", code="missing_samples"
+        )
+    raw_times = samples_raw.get("times_s", [])
+    times_array = _sample_column_array(raw_times, name="times_s")
+    try:
+        times = times_array.astype(float)
+    except (TypeError, ValueError) as exc:
+        raise EngineeringLabError(
+            f"stored waveform times_s is not numeric: {exc}", code="invalid_samples"
+        ) from exc
+    if not np.all(np.isfinite(times)):
+        raise EngineeringLabError(
+            "stored waveform times_s contains non-finite values", code="invalid_samples"
+        )
+    n = int(times.shape[0])
+    raw_missing = samples_raw.get("missing")
+    if raw_missing is None:
+        missing = np.zeros(n, dtype=bool)
+    else:
+        missing_array = _sample_column_array(
+            raw_missing, name="missing", length=n
+        )
+        missing = missing_array.astype(bool)
+    raw_saturated = samples_raw.get("saturated")
+    if raw_saturated is None:
+        saturated = np.zeros(n, dtype=bool)
+    else:
+        saturated_array = _sample_column_array(
+            raw_saturated, name="saturated", length=n
+        )
+        saturated = saturated_array.astype(bool)
+    raw_recon = samples_raw.get("reconstructed_v", [])
+    recon_array = _sample_column_array(raw_recon, name="reconstructed_v", length=n)
+    try:
+        recon = np.asarray(
+            [np.nan if item is None else float(item) for item in recon_array.tolist()],
+            dtype=float,
+        )
+    except (TypeError, ValueError) as exc:
+        raise EngineeringLabError(
+            f"stored waveform reconstructed_v is not numeric: {exc}",
+            code="invalid_samples",
+        ) from exc
+    raw_slot = block.get("slot", 0)
+    if isinstance(raw_slot, bool) or not isinstance(raw_slot, (int, np.integer)):
+        raise EngineeringLabError(
+            "stored waveform block slot must be an integer", code="invalid_block_slot"
+        )
+    slot = int(raw_slot)
+    if slot < 0:
+        raise EngineeringLabError(
+            "stored waveform block slot must be non-negative", code="invalid_block_slot"
+        )
+    raw_count = block.get("sample_count")
+    if raw_count is not None:
+        if isinstance(raw_count, bool) or not isinstance(raw_count, (int, np.integer)):
+            raise EngineeringLabError(
+                "stored waveform sample_count must be an integer",
+                code="sample_length_mismatch",
+            )
+        if int(raw_count) != n:
+            raise EngineeringLabError(
+                "stored waveform sample_count length mismatch",
+                code="sample_length_mismatch",
+            )
+    period = float(channel.run_plan.slot_period_s)
+    if "sample_indices" in samples_raw:
+        raw_indices = samples_raw["sample_indices"]
+        if isinstance(raw_indices, (str, bytes)) or raw_indices is None:
+            raise EngineeringLabError(
+                "stored waveform sample_indices must be a 1-D array",
+                code="invalid_samples",
+            )
+        try:
+            index_array = np.asarray(raw_indices)
+        except (TypeError, ValueError) as exc:
+            raise EngineeringLabError(
+                f"stored waveform sample_indices is not a valid array: {exc}",
+                code="invalid_samples",
+            ) from exc
+        if index_array.ndim != 1 or index_array.shape[0] != n:
+            raise EngineeringLabError(
+                "stored waveform sample_indices length mismatch",
+                code="sample_length_mismatch",
+            )
+        try:
+            index_float = index_array.astype(float)
+        except (TypeError, ValueError) as exc:
+            raise EngineeringLabError(
+                f"stored waveform sample_indices is not numeric: {exc}",
+                code="invalid_samples",
+            ) from exc
+        if not np.all(np.isfinite(index_float)) or not np.all(
+            index_float == np.rint(index_float)
+        ):
+            raise EngineeringLabError(
+                "stored waveform sample_indices must be integers",
+                code="invalid_samples",
+            )
+        if np.any(index_float < 0):
+            raise EngineeringLabError(
+                "stored waveform sample_indices must be non-negative",
+                code="invalid_samples",
+            )
+        indices = np.rint(index_float).astype(np.int64)
+    else:
+        indices = _infer_sample_indices(times, channel)
+    if n > 1 and np.any(np.diff(indices) <= 0):
+        raise EngineeringLabError(
+            "stored waveform sample_indices must be strictly increasing",
+            code="invalid_sample_indices",
+        )
+    if n == 0:
+        return []
+    clock_payload = block.get("clock", {}) if isinstance(block.get("clock"), Mapping) else {}
+    clock_name = str(clock_payload.get("name", channel.clock.name))
+    clock_version = str(clock_payload.get("version", channel.clock.version))
+    adc_info = block.get("adc")
+    if adc_info is None:
+        adc_info = channel.adc
+    quantized = bool(block.get("quantized", False))
+    if quantized:
+        if not isinstance(adc_info, Mapping):
+            raise EngineeringLabError(
+                "stored quantized waveform block is missing ADC metadata",
+                code="missing_adc_info",
+            )
+        raw_codes = samples_raw.get("codes", [])
+        codes_array = _sample_column_array(raw_codes, name="codes", length=n)
+        code_values: list[int] = []
+        for item in codes_array.tolist():
+            if item is None:
+                code_values.append(-1)
+                continue
+            if isinstance(item, bool):
+                raise EngineeringLabError(
+                    "stored waveform codes must be integers", code="invalid_samples"
+                )
+            try:
+                if isinstance(item, float) and not item.is_integer():
+                    raise ValueError("non-integer code")
+                code_values.append(int(item))
+            except (TypeError, ValueError) as exc:
+                raise EngineeringLabError(
+                    f"stored waveform codes contain invalid value {item!r}",
+                    code="invalid_samples",
+                ) from exc
+        codes = np.asarray(code_values, dtype=np.int64)
+        try:
+            adc_low = float(adc_info.get("vmin", 0.0))
+            adc_high = float(adc_info.get("vmax", 1.0))
+            adc_bits = int(adc_info.get("bits", 1))
+        except (TypeError, ValueError) as exc:
+            raise EngineeringLabError(
+                f"stored waveform ADC metadata is invalid: {exc}",
+                code="invalid_adc_info",
+            ) from exc
+        sample_block = SampleBlock(
+            indices=indices,
+            nominal_times=times.copy(),
+            actual_times=times.copy(),
+            analog_v=recon.copy(),
+            observation_v=recon.copy(),
+            codes=codes,
+            missing=missing,
+            saturated=saturated,
+            low=adc_low,
+            high=adc_high,
+            bits=adc_bits,
+            encoding=str(adc_info.get("encoding", "synthetic_equal_width")),
+            delivery_times_s=times.copy(),
+            clock_name=clock_name,
+            clock_version=clock_version,
+            jitter_source="stored",
+            unit=channel.unit,
+        )
+        use_quantized = True
+    else:
+        sample_block = SampleBlock(
+            indices=indices,
+            nominal_times=times.copy(),
+            actual_times=times.copy(),
+            analog_v=recon.copy(),
+            observation_v=recon.copy(),
+            codes=np.full(n, -1, dtype=np.int64),
+            missing=missing,
+            saturated=saturated,
+            low=0.0,
+            high=0.0,
+            bits=0,
+            encoding="synthetic_analog",
+            delivery_times_s=times.copy(),
+            clock_name=clock_name,
+            clock_version=clock_version,
+            jitter_source="stored",
+            unit=channel.unit,
+        )
+        use_quantized = False
+    raw_calibration = block.get("calibration")
+    if raw_calibration is None:
+        calibration_map = dict(channel.calibration)
+    elif isinstance(raw_calibration, Mapping):
+        calibration_map = dict(raw_calibration)
+    else:
+        raise EngineeringLabError(
+            "stored waveform calibration must be a mapping",
+            code="invalid_calibration",
+        )
+    try:
+        calibration = Calibration(**calibration_map)
+    except (TypeError, ValueError) as exc:
+        raise EngineeringLabError(
+            f"stored waveform calibration is invalid: {exc}",
+            code="invalid_calibration",
+        ) from exc
+    templates: Sequence[Any]
+    if windows is None:
+        templates = run.spec.windows
+    else:
+        raw_windows: Any = windows
+        if not isinstance(raw_windows, Sequence) or isinstance(raw_windows, (str, bytes)):
+            raise EngineeringLabError(
+                "windows must be a sequence of WindowSpec or mappings",
+                code="invalid_windows",
+            )
+        templates = raw_windows
+    offset = slot * period
+    entries: list[tuple[str, Any]] = []
+    for index, item in enumerate(templates):
+        if isinstance(item, WindowSpec):
+            name = f"w{index}" if not item.name else item.name
+            a_rel = float(item.start_s)
+            b_rel = float(item.stop_s)
+            integration = item.integration
+        elif isinstance(item, Mapping):
+            name = str(item.get("name", item.get("label", f"w{index}")))
+            integration = str(item.get("integration", "rectangular"))
+            raw_start = item.get("start_s", 0.0)
+            raw_stop = item.get("stop_s", period)
+            if isinstance(raw_start, bool) or isinstance(raw_stop, bool):
+                raise EngineeringLabError(
+                    f"window[{index}] start_s/stop_s must be real numbers",
+                    code="invalid_window",
+                )
+            try:
+                a_rel = float(raw_start)
+                b_rel = float(raw_stop)
+            except (TypeError, ValueError) as exc:
+                raise EngineeringLabError(
+                    f"window[{index}] start_s/stop_s must be real numbers",
+                    code="invalid_window",
+                ) from exc
+            if not math.isfinite(a_rel) or not math.isfinite(b_rel):
+                raise EngineeringLabError(
+                    f"window[{index}] start_s/stop_s must be finite",
+                    code="invalid_window",
+                )
+        else:
+            raise EngineeringLabError(
+                "window entries must be WindowSpec or mapping",
+                code="invalid_window",
+            )
+        if b_rel <= a_rel:
+            entries.append(
+                (
+                    "invalid",
+                    {
+                        "name": name,
+                        "start_s": offset + a_rel,
+                        "stop_s": offset + b_rel,
+                        "reason": "window_invalid",
+                    },
+                )
+            )
+            continue
+        overlaps_slot = a_rel < period and b_rel > 0.0
+        out_of_slot = a_rel < 0.0 or b_rel > period + 1e-18
+        if overlaps_slot and out_of_slot:
+            entries.append(
+                (
+                    "invalid",
+                    {
+                        "name": name,
+                        "start_s": offset + a_rel,
+                        "stop_s": offset + b_rel,
+                        "reason": "window_out_of_slot",
+                    },
+                )
+            )
+            continue
+        try:
+            spec = WindowSpec(
+                start_s=offset + a_rel,
+                stop_s=offset + b_rel,
+                name=name,
+                integration=integration,
+            )
+        except TdmError as exc:
+            entries.append(
+                (
+                    "invalid",
+                    {
+                        "name": name,
+                        "start_s": offset + a_rel,
+                        "stop_s": offset + b_rel,
+                        "reason": getattr(exc, "code", None) or "window_invalid",
+                    },
+                )
+            )
+            continue
+        entries.append(("valid", spec))
+    if not entries:
+        return []
+    valid_positions = [i for i, (kind, _) in enumerate(entries) if kind == "valid"]
+    valid_specs = [entries[i][1] for i in valid_positions]
+    rows_by_position: dict[int, dict[str, Any]] = {}
+    if valid_specs:
+        try:
+            wb = extract_windows(
+                sample_block, valid_specs, calibration, use_quantized=use_quantized
+            )
+        except TdmError as exc:
+            reason = getattr(exc, "code", None) or "window_invalid"
+            for pos, spec in zip(valid_positions, valid_specs, strict=True):
+                rows_by_position[pos] = _build_window_result(
+                    channel,
+                    spec.name,
+                    spec.start_s,
+                    spec.stop_s,
+                    None,
+                    False,
+                    reason,
+                    "normalized_quadrature",
+                    use_quantized,
+                    not use_quantized,
+                    False,
+                    [],
+                    calibration=calibration_map,
+                )
+        else:
+            for idx, position in enumerate(valid_positions):
+                rows_by_position[position] = _build_window_result(
+                    channel,
+                    wb.names[idx],
+                    wb.intervals[idx][0],
+                    wb.intervals[idx][1],
+                    float(wb.values[idx]) if wb.valid[idx] else None,
+                    bool(wb.valid[idx]),
+                    wb.reasons[idx] if idx < len(wb.reasons) else "",
+                    "normalized_quadrature",
+                    bool(wb.quantized),
+                    bool(wb.exact_analog),
+                    bool(wb.triggers_control[idx]),
+                    wb.weights[idx].tolist() if idx < len(wb.weights) else [],
+                    calibration=calibration_map,
+                )
+    rows: list[dict[str, Any]] = []
+    for position, (kind, payload) in enumerate(entries):
+        if kind == "valid":
+            rows.append(rows_by_position[position])
+            continue
+        rows.append(
+            _build_window_result(
+                channel,
+                str(payload["name"]),
+                float(payload["start_s"]),
+                float(payload["stop_s"]),
+                None,
+                False,
+                str(payload["reason"]),
+                "normalized_quadrature",
+                use_quantized,
+                not use_quantized,
+                False,
+                [],
+                calibration=calibration_map,
+            )
+        )
+    return rows
 
 
 def _public_record_payload(
