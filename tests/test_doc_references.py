@@ -25,7 +25,7 @@ CURRENT_DOCS = ("README.md", "CONTEXT.md")
 #: 抓取 `tests/xxx.py` 这类仓库相对路径；前面不能紧跟路径字符（避免抓到 URL 尾巴）。
 PATH_REF = re.compile(
     r"(?<![\w/.-])((?:tests|cvsim|docs|scripts|examples|benchmarks)/[\w./-]+"
-    r"\.(?:py|js|mjs|md|json|toml|cfg|ipynb))"
+    r"\.(?:json|py|js|mjs|md|toml|cfg|ipynb))"
 )
 
 

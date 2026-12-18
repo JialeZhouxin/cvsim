@@ -1,0 +1,12 @@
+{
+  "schema": "receiver_binding_v1",
+  "source": "synthetic",
+  "note": "合成参数，仅用于软件验证",
+  "beam_splitter": {"T": 0.5, "phi": 0.0, "port_order": "signal_to_diff"},
+  "pd_minus": {"responsivity_a_per_w": 1.0, "polarity": 1, "reference_plane": "pd_output", "source": "synthetic"},
+  "pd_plus": {"responsivity_a_per_w": 1.0, "polarity": 1, "reference_plane": "pd_output", "source": "synthetic"},
+  "lo": {"power_w": 0.001, "wavelength_m": 1.55e-6, "phase": 0.0, "matched": true},
+  "electronic": {"transimpedance_ohm": 1000.0, "bandwidth_hz": 1.0e8},
+  "reference_plane": "optical_input",
+  "calibration_version": "synthetic-v1"
+}

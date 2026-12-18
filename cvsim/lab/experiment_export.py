@@ -103,6 +103,25 @@ def _export_row(
     }
     if row["kind"] == "record":
         raw_value = payload.get("value")
+        eng_meta = {}
+        if payload.get("unit") is not None:
+            eng_meta = {
+                "unit": payload.get("unit"),
+                "dimension": payload.get("dimension"),
+                "axis": payload.get("axis"),
+                "device": payload.get("instance"),
+                "measured_s": payload.get("measured_s"),
+                "available_s": payload.get("available_s"),
+                "delivered_s": payload.get("delivered_s"),
+                "quantized": bool(payload.get("quantized", False)),
+                "saturated": bool(payload.get("saturated", False)),
+                "valid": bool(payload.get("valid", True)),
+                "reason": payload.get("reason"),
+                "model": payload.get("model"),
+                "calibration_status": payload.get("calibration_status"),
+                "config_fingerprint": payload.get("config_fingerprint"),
+            }
+        finite = True
         if isinstance(raw_value, Mapping) and {"re", "im"} <= set(raw_value):
             base.update(
                 {
@@ -133,6 +152,53 @@ def _export_row(
                     "reason": None if finite else "non_finite",
                 }
             )
+        if eng_meta:
+            base.update(eng_meta)
+            if not base.get("valid", True) and base.get("reason") is None:
+                base["reason"] = "invalid"
+            if not finite:
+                base["valid"] = False
+                base["value"] = None
+                base["reason"] = base.get("reason") or "non_finite"
+        return base
+    if row["kind"] == "window":
+        valid = bool(payload.get("valid", False))
+        value = payload.get("value")
+        window_value: float | None
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(float(value))
+        ):
+            window_value = None
+        else:
+            window_value = float(value)
+        base.update(
+            {
+                "kind": "window",
+                "slot": payload.get("slot"),
+                "start_s": payload.get("start_s"),
+                "stop_s": payload.get("stop_s"),
+                "unit": payload.get("unit", "normalized_quadrature"),
+                "dimension": "quadrature",
+                "axis": "window",
+                "device": payload.get("detector"),
+                "window_name": payload.get("name"),
+                "value": window_value if valid else None,
+                "valid": bool(valid and window_value is not None),
+                "reason": (
+                    payload.get("reason")
+                    if not valid
+                    else (None if window_value is not None else "non_finite")
+                ),
+                "quantized": bool(payload.get("quantized", False)),
+                "exact_analog": bool(payload.get("exact_analog", True)),
+                "triggers_control": bool(payload.get("triggers_control", False)),
+                "weights": _plain(payload.get("weights", [])),
+                "calibration_version": payload.get("calibration_version"),
+                "reference_plane": payload.get("reference_plane"),
+            }
+        )
         return base
     # Moment result rows keep target order and null out invalid values with reason.
     valid = bool(payload.get("valid", False))
@@ -258,6 +324,13 @@ def export_branch(
     commit_id: str | None = None,
     setting: str | None = None,
     channel: str | None = None,
+    kind: str | None = None,
+    device: str | None = None,
+    time_start_s: float | None = None,
+    time_end_s: float | None = None,
+    info_start_s: float | None = None,
+    info_end_s: float | None = None,
+    include_waveforms: bool = True,
 ) -> dict[str, Any]:
     """Export committed rows at one fixed commit bound across all pages."""
 
@@ -286,6 +359,12 @@ def export_branch(
                 commit_id=bound,
                 setting=setting,
                 channel=channel,
+                kind=kind,
+                device=device,
+                time_start_s=time_start_s,
+                time_end_s=time_end_s,
+                info_start_s=info_start_s,
+                info_end_s=info_end_s,
                 limit=1000,
                 cursor=cursor,
             )
@@ -309,6 +388,20 @@ def export_branch(
         for index, row in enumerate(exported_rows)
         if not row.get("valid", True)
     ]
+    waveform_payload: dict[str, Any] | None = None
+    if include_waveforms:
+        try:
+            waveform_payload = store.query_waveforms(
+                experiment_id,
+                branch["branch_id"],
+                commit_id=bound,
+                device=device,
+                slot_start=None,
+                slot_stop=None,
+                limit=1000,
+            )
+        except StoreError as exc:
+            raise ExportError(exc.code, exc.message, details=exc.details) from exc
     metadata = experiment.get("metadata", {}) or {}
     prov_meta = metadata.get("prepared_provenance")
     provenance_meta = prov_meta if isinstance(prov_meta, Mapping) else None
@@ -361,6 +454,8 @@ def export_branch(
             "metadata": _plain(branch.get("metadata", {})),
         },
     }
+    if metadata.get("engineering") is not None:
+        provenance["engineering"] = _plain(metadata.get("engineering"))
     payload: dict[str, Any] = {
         "schema": EXPORT_SCHEMA,
         "experiment_id": experiment_id,
@@ -374,20 +469,34 @@ def export_branch(
             "metadata": _plain(metadata),
             "experiment_created_at": experiment["created_at"],
             "branch_version": bound_version,
-            "filters": {"setting": setting, "channel": channel},
+            "filters": {
+                "setting": setting,
+                "channel": channel,
+                "kind": kind,
+                "device": device,
+                "time_start_s": time_start_s,
+                "time_end_s": time_end_s,
+                "info_start_s": info_start_s,
+                "info_end_s": info_end_s,
+            },
         },
         "provenance": provenance,
         "unit_convention": {
             "default": "raw",
-            "record": "raw",
+            "record": "raw or declared engineering unit (V/A/normalized_quadrature)",
             "moment": "raw",
+            "window": "normalized_quadrature",
             "target_units": dict(target_units),
-            "note": "后端数值按 raw 约定输出；dB 等换算由前端派生，不在导出中伪造单位。",
+            "note": "后端数值按各字段声明的 unit 输出；dB 等换算由前端派生，不在导出中伪造单位。",
         },
         "row_count": len(exported_rows),
         "rows": exported_rows,
         "invalid_values": invalid,
     }
+    if waveform_payload is not None:
+        payload["waveform_blocks"] = _plain(waveform_payload["blocks"])
+        payload["waveform_count"] = int(waveform_payload["count"])
+        payload["waveforms_truncated"] = bool(waveform_payload.get("truncated", False))
     payload["checksum"] = {
         "algorithm": "sha256",
         "value": export_checksum(payload),
@@ -415,6 +524,12 @@ def export_to_csv(payload: Mapping[str, Any]) -> str:
             "value",
             "mean",
             "covariance",
+            "unit",
+            "dimension",
+            "axis",
+            "device",
+            "available_s",
+            "waveform_codes",
         ]
     )
     for row in payload.get("rows", []):
@@ -435,6 +550,38 @@ def export_to_csv(payload: Mapping[str, Any]) -> str:
                     row.get("reason") or "",
                     "",
                     value_text,
+                    "",
+                    "",
+                    row.get("unit", "raw"),
+                    row.get("dimension") or "",
+                    row.get("axis") or "",
+                    row.get("device") or "",
+                    row.get("available_s") if row.get("available_s") is not None else "",
+                    "",
+                ]
+            )
+        elif row["kind"] == "window":
+            value = row.get("value")
+            writer.writerow(
+                [
+                    row["commit_id"],
+                    row["row_index"],
+                    row["setting"],
+                    row["kind"],
+                    row["channel"],
+                    row.get("slot"),
+                    "",
+                    "",
+                    row.get("valid"),
+                    row.get("reason") or "",
+                    row.get("window_name") or "",
+                    json.dumps(value, ensure_ascii=False) if value is not None else "",
+                    "",
+                    "",
+                    row.get("unit", "normalized_quadrature"),
+                    row.get("dimension") or "quadrature",
+                    row.get("axis") or "window",
+                    row.get("device") or "",
                     "",
                     "",
                 ]
@@ -460,6 +607,39 @@ def export_to_csv(payload: Mapping[str, Any]) -> str:
                     json.dumps(row.get("covariance"), ensure_ascii=False)
                     if row.get("covariance") is not None
                     else "",
+                    row.get("unit", "raw"),
+                    row.get("dimension") or "",
+                    row.get("axis") or "",
+                    row.get("device") or "",
+                    "",
+                    "",
                 ]
             )
+    for block in payload.get("waveform_blocks", []) or []:
+        block_payload = block.get("payload", {})
+        samples = block_payload.get("samples", {})
+        writer.writerow(
+            [
+                block.get("commit_id", payload.get("bound_commit_id", "")),
+                "",
+                block.get("setting", ""),
+                "waveform",
+                f"{block.get('detector', '')}.waveform",
+                block.get("slot"),
+                "",
+                "",
+                bool(block_payload.get("valid", False)),
+                ",".join(block_payload.get("reasons", []) or []),
+                block.get("block_id", ""),
+                json.dumps(samples.get("reconstructed_v", []), ensure_ascii=False),
+                "",
+                "",
+                block_payload.get("unit", ""),
+                "waveform",
+                "time",
+                block.get("detector", ""),
+                block_payload.get("delivered_s", ""),
+                json.dumps(samples.get("codes", []), ensure_ascii=False),
+            ]
+        )
     return buffer.getvalue()

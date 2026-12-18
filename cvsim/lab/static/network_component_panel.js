@@ -258,5 +258,8 @@ export function renderComponentPanel(container, ctx) {
     type: "button", id: "component-unwrap-btn", class: "btn btn--ghost btn--small",
   }, "展开为平面器件");
   unwrapBtn.addEventListener("click", () => actions.unwrap(instanceId));
-  container.append(h("div", { class: "component-actions" }, enterBtn, unwrapBtn));
+  const engineeringHint = h("p", {
+    id: "component-engineering-hint", class: "hint small",
+  }, "工程接收链、延时偏差与 ADC 设置统一在下方的工程面板选择物理探测器或延时线配置；组合器件需展开后按其内部稳定器件 ID 绑定。");
+  container.append(h("div", { class: "component-actions" }, enterBtn, unwrapBtn), engineeringHint);
 }

@@ -1,0 +1,409 @@
+{
+  "schema": "optical_network_v1",
+  "design_id": "six",
+  "revision": 0,
+  "library_version": "1",
+  "network": {
+    "clock_period_s": 4e-08,
+    "bases": [
+      {
+        "name": "discrete_orthogonal",
+        "kind": "discrete",
+        "orthogonal": true,
+        "windows": [
+          [
+            0,
+            1
+          ]
+        ],
+        "period_s": null
+      }
+    ],
+    "instances": [
+      {
+        "id": "s0",
+        "kind": "coherent",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "alpha": [
+            0.31,
+            0.11
+          ]
+        }
+      },
+      {
+        "id": "s1",
+        "kind": "coherent",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "alpha": [
+            -0.27,
+            0.19
+          ]
+        }
+      },
+      {
+        "id": "s2",
+        "kind": "coherent",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "alpha": [
+            0.23,
+            -0.29
+          ]
+        }
+      },
+      {
+        "id": "s3",
+        "kind": "coherent",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "alpha": [
+            0.41,
+            0.07
+          ]
+        }
+      },
+      {
+        "id": "s4",
+        "kind": "coherent",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "alpha": [
+            -0.17,
+            -0.23
+          ]
+        }
+      },
+      {
+        "id": "s5",
+        "kind": "coherent",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "alpha": [
+            0.29,
+            -0.13
+          ]
+        }
+      },
+      {
+        "id": "bs01",
+        "kind": "beamsplitter",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "theta": -0.7853981633974483,
+          "phi": 0.0
+        }
+      },
+      {
+        "id": "bs23",
+        "kind": "beamsplitter",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "theta": -0.7853981633974483,
+          "phi": 0.0
+        }
+      },
+      {
+        "id": "bs45",
+        "kind": "beamsplitter",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "theta": -0.7853981633974483,
+          "phi": 0.0
+        }
+      },
+      {
+        "id": "mix",
+        "kind": "beamsplitter",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "theta": -0.7853981633974483,
+          "phi": 0.3
+        }
+      },
+      {
+        "id": "dly",
+        "kind": "delay",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "d": 2
+        }
+      },
+      {
+        "id": "ph",
+        "kind": "phase",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "theta": 0.37
+        }
+      },
+      {
+        "id": "hd_a",
+        "kind": "homodyne",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "phi": 0.2
+        }
+      },
+      {
+        "id": "hd_b",
+        "kind": "homodyne",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {
+          "phi": -0.15
+        }
+      },
+      {
+        "id": "dis_a",
+        "kind": "discard",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {}
+      },
+      {
+        "id": "dis_b",
+        "kind": "discard",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {}
+      },
+      {
+        "id": "keep_a",
+        "kind": "keep",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {}
+      },
+      {
+        "id": "keep_b",
+        "kind": "keep",
+        "version": 1,
+        "basis": "discrete_orthogonal",
+        "params": {}
+      }
+    ],
+    "connections": [
+      {
+        "id": "w0",
+        "source": [
+          "s0",
+          "out"
+        ],
+        "target": [
+          "bs01",
+          "in0"
+        ]
+      },
+      {
+        "id": "w1",
+        "source": [
+          "s1",
+          "out"
+        ],
+        "target": [
+          "bs01",
+          "in1"
+        ]
+      },
+      {
+        "id": "w2",
+        "source": [
+          "s2",
+          "out"
+        ],
+        "target": [
+          "bs23",
+          "in0"
+        ]
+      },
+      {
+        "id": "w3",
+        "source": [
+          "s3",
+          "out"
+        ],
+        "target": [
+          "bs23",
+          "in1"
+        ]
+      },
+      {
+        "id": "w4",
+        "source": [
+          "s4",
+          "out"
+        ],
+        "target": [
+          "bs45",
+          "in0"
+        ]
+      },
+      {
+        "id": "w5",
+        "source": [
+          "s5",
+          "out"
+        ],
+        "target": [
+          "bs45",
+          "in1"
+        ]
+      },
+      {
+        "id": "w6",
+        "source": [
+          "bs01",
+          "out0"
+        ],
+        "target": [
+          "mix",
+          "in0"
+        ]
+      },
+      {
+        "id": "w7",
+        "source": [
+          "bs23",
+          "out0"
+        ],
+        "target": [
+          "mix",
+          "in1"
+        ]
+      },
+      {
+        "id": "w8",
+        "source": [
+          "bs01",
+          "out1"
+        ],
+        "target": [
+          "hd_a",
+          "in"
+        ]
+      },
+      {
+        "id": "w9",
+        "source": [
+          "bs23",
+          "out1"
+        ],
+        "target": [
+          "dis_a",
+          "in"
+        ]
+      },
+      {
+        "id": "w10",
+        "source": [
+          "bs45",
+          "out0"
+        ],
+        "target": [
+          "dly",
+          "in"
+        ]
+      },
+      {
+        "id": "w11",
+        "source": [
+          "bs45",
+          "out1"
+        ],
+        "target": [
+          "ph",
+          "in"
+        ]
+      },
+      {
+        "id": "w12",
+        "source": [
+          "dly",
+          "out"
+        ],
+        "target": [
+          "hd_b",
+          "in"
+        ]
+      },
+      {
+        "id": "w13",
+        "source": [
+          "ph",
+          "out"
+        ],
+        "target": [
+          "keep_b",
+          "in"
+        ]
+      },
+      {
+        "id": "w14",
+        "source": [
+          "mix",
+          "out0"
+        ],
+        "target": [
+          "dis_b",
+          "in"
+        ]
+      },
+      {
+        "id": "w15",
+        "source": [
+          "mix",
+          "out1"
+        ],
+        "target": [
+          "keep_a",
+          "in"
+        ]
+      }
+    ],
+    "external_ports": []
+  },
+  "layout": {
+    "title": "",
+    "nodes": {},
+    "view": {
+      "x": 0,
+      "y": 0,
+      "zoom": 1
+    },
+    "wires": {}
+  },
+  "observations": {
+    "targets": [],
+    "start_slot": null,
+    "xingqi": null
+  },
+  "run_defaults": {
+    "mode": "sample",
+    "warmup_slots": 0,
+    "acquisition_slots": 8,
+    "history": "full",
+    "budget_bytes": 67108864,
+    "seed": 3,
+    "repeat": 0,
+    "gate_impl": "local",
+    "check_policy": "slot",
+    "quadratures": [
+      "x"
+    ]
+  }
+}

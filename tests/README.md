@@ -115,3 +115,27 @@ marker 只用于本地聚焦，别把它当成覆盖率/执行门。
 
 12 个 skip 是 thewalrus 造成的（numba 要求 numpy ≤ 2.4，项目 pin 2.5.1），
 不是失败。
+
+全量 `pytest` 请按文件分成约 6 批串行执行（每批约 400–430 条），避免单进程内存高水位；
+原因、分批命令与 2026-12-18 实测记录见
+[全量 pytest 分批运行说明](../docs/agents/batched-pytest.md)。
+
+## P5 内核与验收测试
+
+- `test_tdm_timebase.py`：物理时钟、半开窗口、40/39/40 点、抖动、加权 Gram 秩与网格加密。
+- `test_tdm_temporal_delay.py`：±0.1 ns 邻槽、真空补空间 `Y=(I−XXᵀ)/2`、CP 与边界拒绝。
+- `test_tdm_engineering.py`：`engineering_v1` 解析、物理叶绑定、指纹与兼容拒绝。
+- `test_tdm_receiver.py`：强本振功率/极性、失衡与效率待复核、只计一次损耗、未知 PD 电流。
+- `test_tdm_response.py`：FIR/单极点响应、跨槽真空协方差、正弦幅相、共享电子噪声。
+- `test_tdm_digitizer.py`：ADC 端点/饱和/缺样、抖动时间戳、重叠窗协方差、标定失效。
+- `test_tdm_visible.py`：三档效率条件均值/方差/全方差、信息截止、重复观测、非线性后验不可用。
+- `test_tdm_engineering_delay.py`：流式/分段/独立小窗参照对账、模式预算与不支持路径拒绝。
+- `test_tdm_engineering_runtime.py`：隐藏样本不驱动控制、直接通路环路检查、槽内脉冲、分块一致。
+- `test_tdm_engineering_checkpoint.py`：部分窗口恢复、交付前恢复、分支排队控制、旧快照拒绝。
+- `test_tdm_p5_budget.py`：历史与波形存储下界分离、临时 SQLite 基准计时。
+- `test_tdm_engineering_statistics.py`：预声明 N=1024 真空/压缩方差采样与独立复验。
+- `test_lab_engineering_acceptance.py`：星启版理想极限回归、独立线性参照（端口方差、零化子、127 槽偏移、tap 互换、±0.1 ns 邻槽交叉协方差、有限带宽单极点数字响应）、±0.1 ns/探测器/ADC 联合、重启后可见控制、六路保留态。
+- `test_lab_engineering_api.py`：工程验证/创建共享 `prepare_engineering_run` 与身份摘要、55:45 标定待复核 409、批量/临时入口拒绝、公开交付行与无隐藏行、结果过滤、显式波形归档、固定提交上界导出 checksum/CSV、链级输出单位（A/V）与不可达延时接收链。
+- `test_lab_engineering_store.py`：SQLite 工程检查点与波形/结果单事务提交、fault hook 回滚、重复命令幂等/冲突、重启恢复、暂停恢复、损坏数组检测、事件级推进跨槽样本携带、旧实验库兼容。
+- `engineering_state.test.mjs`、`engineering_waveform.test.mjs`：工程配置往返与单位换算、撤销重做、晚到结果与分支隔离、标定待复核门控、共享时间轴、缺样/饱和/窗口标记与后验依据（Node 9 项）。
+- `tests/lab_engineering_probe.mjs`：真实浏览器 CDP 探针（隔离服务、临时实验库与临时报告目录），覆盖从空白搭建两路、延时/接收链/共享本振/ADC 配置、JSON 保存重开、撤销重做、55:45 标定失效与纠正、创建/单槽/暂停/重启服务恢复/运行完成、波形与窗口、JSON/CSV 导出、分支切换、以及导入 `tests/fixtures/p5/xingqi_v1.json`（4 接收链 2 延时）与 `six_path_v1.json`（2 接收链 1 延时）验证动态器件绑定；结果报告写入 `docs/architecture/cvsim-p5-engineering-probe.json`，截图写入 `docs/architecture/cvsim-p5-engineering-panel.png`。

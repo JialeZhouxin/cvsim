@@ -9,6 +9,11 @@ from typing import Any
 from fastapi import APIRouter, Body, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 
+from cvsim.lab.engineering_run import (
+    PreparedEngineeringRun,
+    prepare_engineering_run,
+    summarize_engineering_run,
+)
 from cvsim.lab.experiment_branch import BranchError, fork_branch
 from cvsim.lab.experiment_commands import (
     TRANSPORT_KEYS,
@@ -21,7 +26,9 @@ from cvsim.lab.experiment_session import SessionError, open_session
 from cvsim.lab.experiment_store import ExperimentStore, StoreError
 from cvsim.lab.network_run import NetworkRunError
 from cvsim.lab.project_run import prepare_project_run
-from cvsim.tdm.errors import TdmError
+from cvsim.tdm.engineering import EngineeringError
+from cvsim.tdm.engineering_runtime import CausalityError, EngineeringRuntimeError
+from cvsim.tdm.errors import BudgetError, TdmError
 from cvsim.tdm.machine import (
     MachineError,
     machine_snapshot_from_dict,
@@ -32,6 +39,7 @@ from cvsim.tdm.network_io import diagnostic
 from cvsim.tdm.policy import PolicyError
 from cvsim.tdm.processes import ProcessError
 from cvsim.tdm.project_io import ProjectDesignError, ProjectFlattenError, parse_project
+from cvsim.tdm.receiver import ReceiverError
 
 router = APIRouter(prefix="/network", tags=["network-experiments"])
 _BODY = Body(...)
@@ -87,6 +95,7 @@ _CONFLICT_CODES = frozenset(
         "session_finished",
         "commit_not_on_branch",
         "corrupted_commit",
+        "calibration_review_required",
     }
 )
 
@@ -100,12 +109,14 @@ class _ApiError(TdmError):
         status: int = 422,
         details: Mapping[str, Any] | None = None,
         suggestion: str | None = None,
+        diagnostics: Any = (),
     ) -> None:
         self.code = code
         self.message = message
         self.status = status
         self.details = dict(details or {})
         self.suggestion = suggestion
+        self.diagnostics = [dict(item) for item in (diagnostics or ())]
         super().__init__(message)
 
 
@@ -150,7 +161,12 @@ def _status_for_code(code: str) -> int:
 def _raise_from(exc: BaseException) -> HTTPException:
     if isinstance(exc, _ApiError):
         return _http(
-            exc.status, exc.code, exc.message, details=exc.details, suggestion=exc.suggestion
+            exc.status,
+            exc.code,
+            exc.message,
+            diagnostics=exc.diagnostics,
+            details=exc.details,
+            suggestion=exc.suggestion,
         )
     if isinstance(exc, HTTPException):
         return exc
@@ -191,6 +207,11 @@ def _raise_from(exc: BaseException) -> HTTPException:
             PolicyError,
             ProcessError,
             ExportError,
+            EngineeringError,
+            ReceiverError,
+            EngineeringRuntimeError,
+            CausalityError,
+            BudgetError,
         ),
     ):
         code = getattr(exc, "code", "invalid_request")
@@ -200,6 +221,7 @@ def _raise_from(exc: BaseException) -> HTTPException:
             _status_for_code(code),
             code,
             message,
+            diagnostics=list(getattr(exc, "diagnostics", ()) or ()),
             details=details,
             suggestion=getattr(exc, "suggestion", None),
         )
@@ -438,13 +460,16 @@ def _branch_state(
     else:
         try:
             prepared = store.get_prepared(branch["experiment_id"])
+            engineering = store.get_engineering_prepared(branch["experiment_id"])
             meta = experiment.get("metadata", {})
             start = meta.get("start", {}) or {}
             # Stored prepared runs already carry machine-bound effective values
             # and parameter overrides, so do not replay the override payload.
             if "parameter_overrides" in start:
                 start = {k: v for k, v in start.items() if k != "parameter_overrides"}
-            session = open_session(prepared, None, start)
+            session = open_session(
+                engineering if engineering is not None else prepared, None, start
+            )
         except (StoreError, SessionError, TdmError) as exc:
             diagnostics.append(_diag(getattr(exc, "code", "session_error"), str(exc)))
     if session is None:
@@ -504,6 +529,31 @@ def _branch_state(
             "machine_identity": session.machine_identity,
             "diagnostics": diagnostics,
         }
+        if session.engineering_run is not None and session.engineering_state is not None:
+            eng_state = session.engineering_state
+            status["engineering"] = {
+                "engineering_slot": int(eng_state.state.slot),
+                "primary": session.engineering_run.primary,
+                "channels": {
+                    cid: {
+                        "slot": int(prog.slot),
+                        "pending": len(prog.pending),
+                        "archived_blocks": len(prog.archive_ids),
+                    }
+                    for cid, prog in sorted(eng_state.progress.items())
+                },
+                "pending_delivery": len(eng_state.state.pending_delivery),
+                "pending_controls": len(eng_state.state.pending_controls),
+                "visible": (
+                    {
+                        "status": eng_state.state.visible.status,
+                        "reason": eng_state.state.visible.reason,
+                        "last_available_s": eng_state.state.visible.last_available_s,
+                    }
+                    if eng_state.state.visible is not None
+                    else {"status": "not_configured"}
+                ),
+            }
     checkpoints: list[dict[str, Any]] = []
     try:
         commands = store.list_commands(branch["experiment_id"], branch["branch_id"])
@@ -559,6 +609,7 @@ def _experiment_detail(store: ExperimentStore, experiment_id: str) -> dict[str, 
         "identity": experiment["identity"],
         "prepared_fingerprint": experiment["prepared_fingerprint"],
         "metadata": experiment["metadata"],
+        "engineering": experiment["metadata"].get("engineering"),
         "created_at": experiment["created_at"],
         "branches": branches,
         "state": main["status"] if main else None,
@@ -566,7 +617,9 @@ def _experiment_detail(store: ExperimentStore, experiment_id: str) -> dict[str, 
     }
 
 
-def _prepared_provenance(prepared_project: Any) -> dict[str, Any]:
+def _prepared_provenance(
+    prepared_project: Any, engineering_run: PreparedEngineeringRun | None = None
+) -> dict[str, Any]:
     project = prepared_project.project
     flat = prepared_project.flat
     model_choices: dict[str, dict[str, Any]] = {}
@@ -585,7 +638,7 @@ def _prepared_provenance(prepared_project: Any) -> dict[str, Any]:
             )
             if name in decision
         }
-    return {
+    payload: dict[str, Any] = {
         "schema": project.schema,
         "design_id": project.design_id,
         "revision": project.revision,
@@ -601,6 +654,9 @@ def _prepared_provenance(prepared_project: Any) -> dict[str, Any]:
         "model_choices": model_choices,
         "project_identity": prepared_project.identity,
     }
+    if engineering_run is not None:
+        payload["engineering"] = _json_safe(summarize_engineering_run(engineering_run))
+    return payload
 
 
 def _create_one(
@@ -610,20 +666,82 @@ def _create_one(
 ) -> dict[str, Any]:
     merged = dict(shared)
     merged.update(task)
-    prepared_project = _prepare_from_body(merged)
-    machine = _resolve_machine(store, merged.get("machine"), prepared_project)
+    raw = merged.get("design", merged.get("project"))
+    if raw is None:
+        raise _ApiError("invalid_request", "请求体必须包含 design 或 project 字段")
+    settings = merged.get("settings")
+    if settings is not None and not isinstance(settings, Mapping):
+        raise _ApiError("invalid_settings", "settings 必须是对象")
+    overrides = merged.get("overrides", {})
+    if overrides is not None and not isinstance(overrides, Mapping):
+        raise _ApiError("invalid_override", "overrides 必须是对象")
+    model_choices = merged.get("model_choices", {})
+    if model_choices is not None and not isinstance(model_choices, Mapping):
+        raise _ApiError("invalid_model_choice", "model_choices 必须是对象")
     start = merged.get("start") or {}
     if not isinstance(start, Mapping):
         raise _ApiError("invalid_start", "start 必须是对象")
-    if start:
+    engineering_raw = merged.get("engineering")
+    if engineering_raw is not None and not isinstance(engineering_raw, Mapping):
+        raise _ApiError("invalid_engineering", "engineering 必须是对象")
+    if engineering_raw == {}:
+        engineering_raw = None
+    # The base project is prepared once to resolve/realize machines; the
+    # engineering path below reuses the same override payload exactly once
+    # inside prepare_engineering_run.
+    prepared_project = prepare_project_run(
+        parse_project(raw),
+        settings,
+        overrides=dict(overrides or {}),
+        model_choices=dict(model_choices or {}),
+    )
+    machine = _resolve_machine(store, merged.get("machine"), prepared_project)
+    engineering_run: PreparedEngineeringRun | None = None
+    if engineering_raw is not None:
+        engineering_run = prepare_engineering_run(
+            raw,
+            settings,
+            machine,
+            start,
+            engineering_raw,
+            overrides=dict(overrides or {}),
+            model_choices=dict(model_choices or {}),
+        )
+        if engineering_run.requires_review:
+            diags = [
+                _diag(
+                    "calibration_review_required",
+                    item.get("message", "标定待复核")
+                    if isinstance(item, Mapping)
+                    else str(item),
+                )
+                for item in engineering_run.diagnostics
+                if isinstance(item, Mapping)
+                and item.get("code") == "calibration_review_required"
+            ] or [_diag("calibration_review_required", "接收链标定待复核")]
+            raise _ApiError(
+                "calibration_review_required",
+                "接收链标定待复核，纠正后才能创建工程实验",
+                status=409,
+                diagnostics=diags,
+                details={"engineering": _json_safe(summarize_engineering_run(engineering_run))},
+            )
+        if start:
+            start_check = {
+                k: v for k, v in start.items() if k != "parameter_overrides"
+            }
+            open_session(engineering_run, None, start_check)
+    elif start:
         open_session(prepared_project, machine, start)
     metadata = merged.get("metadata") or {}
     if not isinstance(metadata, Mapping):
         raise _ApiError("invalid_metadata", "metadata 必须是对象")
     meta = dict(metadata)
-    meta["prepared_provenance"] = _prepared_provenance(prepared_project)
+    meta["prepared_provenance"] = _prepared_provenance(prepared_project, engineering_run)
     if start:
         meta["start"] = dict(start)
+    if engineering_run is not None:
+        meta["engineering"] = _json_safe(summarize_engineering_run(engineering_run))
     exp_id = merged.get("experiment_id")
     if exp_id is None:
         exp_id = f"exp-{uuid.uuid4().hex[:10]}"
@@ -631,10 +749,13 @@ def _create_one(
         raise _ApiError("invalid_request", "experiment_id 必须是非空且不含斜杠的字符串")
     store.create_experiment(
         exp_id,
-        prepared_project,
+        engineering_run if engineering_run is not None else prepared_project,
         machine=machine,
         metadata=meta,
-        parameter_overrides=start.get("parameter_overrides") if start else None,
+        parameter_overrides=None
+        if engineering_run is not None
+        else (start.get("parameter_overrides") if start else None),
+        engineering_run=engineering_run,
     )
     return _experiment_detail(store, exp_id)
 
@@ -655,6 +776,7 @@ def experiment_create(body: Any = _BODY) -> JSONResponse:
                 "start",
                 "metadata",
                 "tasks",
+                "engineering",
             },
         )
         store = _store()
@@ -664,6 +786,12 @@ def experiment_create(body: Any = _BODY) -> JSONResponse:
             return JSONResponse(status_code=201, content=_json_safe(created))
         if not isinstance(tasks, list) or not tasks:
             raise _ApiError("invalid_request", "tasks 必须是非空数组")
+        if "engineering" in payload:
+            raise _ApiError(
+                "engineering_batch_unsupported",
+                "批量创建 tasks 暂不支持 engineering 工程配置；请拆分单实验创建",
+                details={"field": "engineering"},
+            )
         task_allowed = {
             "experiment_id",
             "settings",
@@ -889,9 +1017,36 @@ def _augment_row(
         out["reason"] = payload.get("reason")
         out["target_names"] = list(payload.get("target_names", []))
         out["units"] = {name: units_map.get(name, "raw") for name in out["target_names"]}
+    elif row["kind"] == "window":
+        out["unit"] = payload.get("unit", "normalized_quadrature")
+        out["valid"] = bool(payload.get("valid", False))
+        out["reason"] = payload.get("reason")
+        out["dimension"] = "quadrature"
+        out["axis"] = "window"
+        out["quantized"] = bool(payload.get("quantized", False))
+        out["exact_analog"] = bool(payload.get("exact_analog", True))
+        out["triggers_control"] = bool(payload.get("triggers_control", False))
+        out["device"] = payload.get("detector")
+        out["window"] = [payload.get("start_s"), payload.get("stop_s")]
     else:
-        out["valid"] = True
-        out["reason"] = None
+        if payload.get("unit") is not None:
+            out["unit"] = payload.get("unit")
+            out["dimension"] = payload.get("dimension")
+            out["axis"] = payload.get("axis")
+            out["valid"] = bool(payload.get("valid", True))
+            out["reason"] = payload.get("reason")
+            out["quantized"] = bool(payload.get("quantized", False))
+            out["saturated"] = bool(payload.get("saturated", False))
+            out["measured_s"] = payload.get("measured_s")
+            out["available_s"] = payload.get("available_s")
+            out["delivered_s"] = payload.get("delivered_s")
+            out["model"] = payload.get("model")
+            out["calibration_status"] = payload.get("calibration_status")
+            out["config_fingerprint"] = payload.get("config_fingerprint")
+            out["device"] = payload.get("instance")
+        else:
+            out["valid"] = True
+            out["reason"] = None
     return out
 
 
@@ -906,6 +1061,12 @@ def results_query(
     end_slot: int | None = Query(default=None),
     limit: int = Query(default=100),
     cursor: str | None = Query(default=None),
+    kind: str | None = Query(default=None),
+    device: str | None = Query(default=None),
+    time_start_s: float | None = Query(default=None),
+    time_end_s: float | None = Query(default=None),
+    info_start_s: float | None = Query(default=None),
+    info_end_s: float | None = Query(default=None),
 ) -> JSONResponse:
     def execute() -> tuple[int, dict[str, Any]]:
         store = _store()
@@ -921,6 +1082,12 @@ def results_query(
             end_slot=end_slot,
             limit=limit,
             cursor=cursor,
+            kind=kind,
+            device=device,
+            time_start_s=time_start_s,
+            time_end_s=time_end_s,
+            info_start_s=info_start_s,
+            info_end_s=info_end_s,
         )
         page = dict(page)
         page["rows"] = [
@@ -943,7 +1110,47 @@ def results_query(
                     "channel": channel,
                     "start_slot": start_slot,
                     "end_slot": end_slot,
+                    "kind": kind,
+                    "device": device,
+                    "time_start_s": time_start_s,
+                    "time_end_s": time_end_s,
+                    "info_start_s": info_start_s,
+                    "info_end_s": info_end_s,
                 },
+            }
+        )
+        return 200, page
+
+    return _run_route(execute)
+
+
+@router.get("/experiments/{experiment_id}/branches/{branch}/waveforms")
+def waveforms_query(
+    experiment_id: str,
+    branch: str,
+    commit_id: str | None = Query(default=None),
+    device: str | None = Query(default=None),
+    slot_start: int | None = Query(default=None),
+    slot_stop: int | None = Query(default=None),
+    limit: int = Query(default=200),
+) -> JSONResponse:
+    def execute() -> tuple[int, dict[str, Any]]:
+        store = _store()
+        branch_row = store.get_branch(branch, experiment_id)
+        page = store.query_waveforms(
+            experiment_id,
+            branch_row["branch_id"],
+            commit_id=commit_id,
+            device=device,
+            slot_start=slot_start,
+            slot_stop=slot_stop,
+            limit=limit,
+        )
+        page.update(
+            {
+                "experiment_id": experiment_id,
+                "branch_id": branch_row["branch_id"],
+                "branch": branch_row["branch"],
             }
         )
         return 200, page
@@ -958,6 +1165,13 @@ def export_get(
     commit_id: str | None = Query(default=None),
     setting: str | None = Query(default=None),
     channel: str | None = Query(default=None),
+    kind: str | None = Query(default=None),
+    device: str | None = Query(default=None),
+    time_start_s: float | None = Query(default=None),
+    time_end_s: float | None = Query(default=None),
+    info_start_s: float | None = Query(default=None),
+    info_end_s: float | None = Query(default=None),
+    include_waveforms: bool = Query(default=True),
     format: str = Query(default="json"),
 ) -> Response:
     try:
@@ -970,6 +1184,13 @@ def export_get(
             commit_id=commit_id,
             setting=setting,
             channel=channel,
+            kind=kind,
+            device=device,
+            time_start_s=time_start_s,
+            time_end_s=time_end_s,
+            info_start_s=info_start_s,
+            info_end_s=info_end_s,
+            include_waveforms=include_waveforms,
         )
         if format == "csv":
             branch_name = str(branch_row["branch"])

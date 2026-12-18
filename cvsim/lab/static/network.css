@@ -300,3 +300,19 @@ h1, h2, h3, p { margin: 0; }
 .network-node[data-kind="component"] .node-body {
   stroke-dasharray: 5 2; fill: var(--color-accent-soft);
 }
+
+/* P5 C2 engineering readout panel */
+.engineering-panel { margin-top: 12px; }
+.engineering-body { display: grid; gap: 10px; }
+.engineering-body .exp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; }
+.eng-waveform { width: 100%; height: 180px; display: block; border: 1px solid var(--line, #d6d9e0); border-radius: 6px; background: #fbfcfe; }
+.eng-waveform-bg { fill: #fbfcfe; }
+.eng-gap { fill: rgba(200, 90, 40, 0.18); }
+.eng-saturated-marker { stroke: #c43e3e; stroke-width: 1; stroke-dasharray: 3 2; }
+.eng-window--valid { fill: rgba(47, 143, 90, 0.55); }
+.eng-window--invalid { fill: rgba(196, 62, 62, 0.55); }
+.engineering-body input[readonly] { background: var(--surface-2, #f3f4f7); }
+@media (max-width: 900px) {
+  .engineering-body .exp-row { flex-wrap: wrap; }
+  .eng-waveform { height: 140px; }
+}

@@ -83,6 +83,8 @@ class Session:
     last_retained: dict[str, Any] | None
     start: Mapping[str, Any]
     identity: str
+    engineering_run: Any = None
+    engineering_state: Any = None
 
     @property
     def prepared(self) -> PreparedRun:
@@ -122,7 +124,7 @@ class Session:
         }
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "identity": self.identity,
             "machine_id": self.machine.machine_id if self.machine else None,
             "machine_version": self.machine.version if self.machine else None,
@@ -145,6 +147,23 @@ class Session:
             "record_count": len(self.record_indices),
             "moment_count": len(self.moment_indices),
         }
+        if self.engineering_run is not None:
+            summary: dict[str, Any] = {
+                "identity": self.engineering_run.identity,
+                "plan_fingerprint": self.engineering_run.engineering_fingerprint,
+                "primary": self.engineering_run.primary,
+                "channels": sorted(self.engineering_run.channels),
+                "chunk_slots": self.engineering_run.chunk_slots,
+            }
+            if self.engineering_state is not None:
+                summary["engineering_slot"] = int(self.engineering_state.state.slot)
+                summary["visible_status"] = (
+                    self.engineering_state.state.visible.status
+                    if self.engineering_state.state.visible is not None
+                    else "not_configured"
+                )
+            payload["engineering"] = summary
+        return payload
 
 
 @dataclass(frozen=True)
@@ -163,9 +182,10 @@ class Transition:
     moment_results: tuple[dict[str, Any], ...]
     retained: dict[str, Any] | None
     finalized: bool
+    engineering: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out = {
             "kind": self.kind,
             "setting": self.setting,
             "slot": self.slot,
@@ -179,6 +199,9 @@ class Transition:
             "finalized": self.finalized,
             "session": self.session.to_dict(),
         }
+        if self.engineering is not None:
+            out["engineering"] = self.engineering
+        return out
 
 
 def _hash_payload(payload: Any) -> str:
@@ -327,6 +350,14 @@ def open_session(
 ) -> Session:
     """Open a cold session at setting 0 (or the requested setting)."""
 
+    engineering_run: Any | None = None
+    if (
+        hasattr(prepared, "engineering_plan")
+        and hasattr(prepared, "channels")
+        and hasattr(prepared, "prepared")
+    ):
+        engineering_run = prepared
+        prepared = prepared.prepared
     if hasattr(prepared, "prepared") and isinstance(prepared.prepared, PreparedRun):
         if machine is None and hasattr(prepared, "machine"):
             machine = prepared.machine
@@ -358,6 +389,16 @@ def open_session(
     setting = effective_prepared.setting_runs[index]
     run_state = _initial_state(setting)
     identity = _session_identity(effective_prepared, machine, index, raw_start)
+    engineering_state: Any | None = None
+    if engineering_run is not None:
+        if effective_prepared.fingerprint != engineering_run.prepared.fingerprint:
+            raise SessionError(
+                "engineering_prepared_mismatch",
+                "工程准备数据与光学准备运行指纹不一致",
+            )
+        from cvsim.lab.engineering_run import initialize_lab_engineering_state
+
+        engineering_state = initialize_lab_engineering_state(engineering_run)
     return Session(
         prepared_effective=effective_prepared,
         machine=machine,
@@ -379,6 +420,8 @@ def open_session(
         last_retained=None,
         start=dict(raw_start),
         identity=identity,
+        engineering_run=engineering_run,
+        engineering_state=engineering_state,
     )
 
 
@@ -416,6 +459,7 @@ def _transition(
     records: tuple[dict[str, Any], ...] = (),
     moment_results: tuple[dict[str, Any], ...] = (),
     retained: dict[str, Any] | None = None,
+    engineering: dict[str, Any] | None = None,
 ) -> Transition:
     st = session.run_state
     return Transition(
@@ -431,6 +475,7 @@ def _transition(
         moment_results=moment_results,
         retained=retained,
         finalized=session.finalized,
+        engineering=engineering,
     )
 
 
@@ -498,6 +543,11 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
         next_index = session.setting_index + 1
         setting = session.prepared_effective.setting_runs[next_index]
         state = _initial_state(setting)
+        next_eng_state = session.engineering_state
+        if session.engineering_run is not None:
+            from cvsim.lab.engineering_run import initialize_lab_engineering_state
+
+            next_eng_state = initialize_lab_engineering_state(session.engineering_run)
         session = _new_session(
             session,
             setting_index=next_index,
@@ -512,6 +562,7 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
             cancel_reason=None,
             drain_cutoff=None,
             last_retained=None,
+            engineering_state=next_eng_state,
         )
     if session.phase == "not_started":
         phase = "warmup" if session.warmup_slots > 0 else "acquisition"
@@ -529,6 +580,14 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
     plan = setting.plan
     state = session.run_state
     session = _new_session(session, phase=phase)
+    engine_run = session.engineering_run
+    engine_state = session.engineering_state
+    # Event-by-event advances span multiple calls; keep partial slot samples in
+    # the checkpointed engineering state instead of a per-call local dict.
+    slot_ideal: dict[tuple[int, str], float] = {}
+    if engine_state is not None:
+        engine_state = engine_state.copy()
+        slot_ideal = dict(engine_state.pending_ideal)
     total_records: list[dict[str, Any]] = []
     total_moments: list[dict[str, Any]] = []
     total_retained: dict[str, Any] | None = None
@@ -540,18 +599,82 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
     last_kind = "event" if unit == "event" else "slot"
     last_slot: int | None = None
     just_closed = False
+    eng_records_all: list[dict[str, Any]] = []
+    eng_windows_all: list[dict[str, Any]] = []
+    eng_waveforms_all: list[dict[str, Any]] = []
+    eng_controls_all: list[dict[str, Any]] = []
+    eng_events_all: list[dict[str, Any]] = []
+    eng_visible: dict[str, Any] | None = None
+    eng_seen = False
     for single in units:
         if settled:
             raise SessionError("session_settled", "当前设置已结算")
         was_open = state.slot_open
         step = step_event(plan, state) if single == "event" else step_slot(plan, state)
         state = step.state
+        if engine_run is not None and setting.mode == "sample":
+            for record in step.records:
+                if record.key.op == "homodyne":
+                    value = record.value
+                    if not isinstance(value, complex):
+                        slot_ideal[(int(record.key.slot), str(record.key.instance))] = float(value)
+            if slot_ideal:
+                if engine_state is None:
+                    from cvsim.lab.engineering_run import initialize_lab_engineering_state
+
+                    engine_state = initialize_lab_engineering_state(engine_run)
+                engine_state.pending_ideal = dict(slot_ideal)
         produced_records: list[dict[str, Any]] = []
         if setting.mode == "sample":
             for record in step.records:
                 payload = _serialize_record(record)
                 produced_records.append(payload)
         produced_moments = [serialize_moment_result(result) for result in step.moment_results]
+        # A slot closes when the cursor reaches the end and slot_open is false.
+        slot_closed = (not state.slot_open) and state.event_index == len(plan.events)
+        if slot_closed and engine_run is not None:
+            closed_slot = int(state.slot)
+            ideal_samples: dict[str, float] = {}
+            for cid in engine_run.channels:
+                key = (closed_slot, cid)
+                if key not in slot_ideal:
+                    raise SessionError(
+                        "missing_engineering_sample",
+                        f"槽 {closed_slot} 缺少接收链 {cid} 的理想零差读数",
+                        details={"slot": closed_slot, "receiver_id": cid},
+                    )
+                ideal_samples[cid] = float(slot_ideal[key])
+            for key in [item for item in slot_ideal if item[0] == closed_slot]:
+                slot_ideal.pop(key, None)
+            if engine_state is None:
+                from cvsim.lab.engineering_run import initialize_lab_engineering_state
+
+                engine_state = initialize_lab_engineering_state(engine_run)
+            from cvsim.lab.engineering_run import advance_lab_engineering
+
+            slot_end_s = (
+                (closed_slot + 1)
+                * engine_run.channels[engine_run.primary].run_plan.slot_period_s
+            )
+            eng_step = advance_lab_engineering(
+                engine_run,
+                engine_state,
+                closed_slot,
+                ideal_samples,
+                slot_end_s=slot_end_s,
+            )
+            engine_state = eng_step.state
+            engine_state.pending_ideal = dict(slot_ideal)
+            eng_seen = True
+            for eng_record in eng_step.records:
+                produced_records.append(eng_record)
+                eng_records_all.append(dict(eng_record))
+            eng_windows_all.extend(dict(item) for item in eng_step.windows)
+            eng_waveforms_all.extend(dict(item) for item in eng_step.waveforms)
+            eng_controls_all.extend(dict(item) for item in eng_step.controls)
+            eng_events_all.extend(dict(item) for item in eng_step.events)
+            if eng_step.visible is not None:
+                eng_visible = dict(eng_step.visible)
         if setting.mode == "sample":
             for payload in produced_records:
                 records_indices.append(_record_index(session, payload))
@@ -559,8 +682,6 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
             moment_indices.append(_moment_index(session, payload))
         total_records.extend(produced_records)
         total_moments.extend(produced_moments)
-        # A slot closes when the cursor reaches the end and slot_open is false.
-        slot_closed = (not state.slot_open) and state.event_index == len(plan.events)
         if slot_closed:
             # The slot that just closed is the current run_state.slot. Guard
             # against counting the same closed cursor twice across units.
@@ -586,6 +707,7 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
                 completed_slots=completed,
                 acquired_slots=acquired,
                 last_retained=total_retained,
+                engineering_state=engine_state,
             )
             settled_session, produced = _settle(
                 base_session, state, produced_moments, produced_records
@@ -607,15 +729,35 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
             record_indices=tuple(records_indices),
             moment_indices=tuple(moment_indices),
             last_retained=total_retained,
+            engineering_state=engine_state,
         )
         session = current_session
         last_kind = "event" if single == "event" else "slot"
+    engineering_payload = None
+    if eng_seen:
+        engineering_payload = {
+            "records": eng_records_all,
+            "windows": eng_windows_all,
+            "waveforms": eng_waveforms_all,
+            "controls": eng_controls_all,
+            "events": eng_events_all,
+            "visible": eng_visible,
+            "summary": {
+                "slot": int(session.run_state.slot),
+                "records": len(eng_records_all),
+                "windows": len(eng_windows_all),
+                "waveforms": len(eng_waveforms_all),
+                "controls": len(eng_controls_all),
+                "visible": eng_visible,
+            },
+        }
     return _transition(
         session,
         kind=last_kind,
         records=tuple(total_records),
         moment_results=tuple(total_moments),
         retained=total_retained if setting.history == "full" else None,
+        engineering=engineering_payload,
     )
 
 

@@ -1,0 +1,167 @@
+{
+  "browser": "Edg/159.0.4402.55",
+  "viewport": {
+    "width": 1440,
+    "height": 1000
+  },
+  "preview": {
+    "status": "校验通过：可创建/运行工程实验 · 模型 homodyne: strong_lo_linear_v1 · normalized_quadrature · valid · 指纹 7f95c992bf69b4db8d5c5cfe5bf4b52b985beecfd77ebc718dd8912a80010960",
+    "capabilities": "sampled：可用（采样路径始终可用（工程配置只声明读出链））predictable_moments：可用（固定线性设置下可预测矩）posterior：可用（线性高斯可见后验可用）feedforward：可用（因果前馈使用已交付公开记录）internal_photocurrent：可用（具备单管绝对响应度）"
+  },
+  "export": {
+    "schema": "cvsim_export_v1",
+    "bound_commit_id": "8bd3a1457c6741e2887b3dd6b0adcb39",
+    "row_count": 11,
+    "waveform_count": 3,
+    "invalid_values": 0,
+    "checksum": "835bb167486de2b4"
+  },
+  "xingqi": {
+    "options": [
+      "DELAY_short · 延时线",
+      "DELAY_long · 延时线",
+      "HD_A · 零差接收链",
+      "HD_B · 零差接收链",
+      "HD_C · 零差接收链",
+      "HD_D · 零差接收链"
+    ],
+    "model": "HD_A: strong_lo_linear_v1 · normalized_quadrature · valid | HD_B: strong_lo_linear_v1 · normalized_quadrature · valid | HD_C: strong_lo_linear_v1 · normalized_quadrature · valid | HD_D: strong_lo_linear_v1 · normalized_quadrature · valid"
+  },
+  "six": {
+    "options": [
+      "dly · 延时线",
+      "hd_a · 零差接收链",
+      "hd_b · 零差接收链"
+    ]
+  },
+  "screenshot": "cvsim-p5-engineering-panel.png",
+  "console": {
+    "errors": [],
+    "console": [],
+    "external": []
+  },
+  "checks": [
+    {
+      "name": "boot: 工程面板加载",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "build: 从空白搭建两路并出现探测器与延时线",
+      "ok": true,
+      "detail": "{\"src\":\"coherent\",\"bs\":\"beamsplitter\",\"dly\":\"delay\",\"hd\":\"homodyne\"}"
+    },
+    {
+      "name": "delay: 显示名义槽数、带符号偏差与总时延",
+      "ok": true,
+      "detail": "{\"nominal\":\"1\",\"total0\":40,\"total1\":40.1,\"dev1\":0.1}"
+    },
+    {
+      "name": "undo/redo: 工程配置撤销重做",
+      "ok": true,
+      "detail": "{\"afterUndo\":0,\"afterRedo\":0.1}"
+    },
+    {
+      "name": "receiver: 展开本振、混频、PD、跨阻、带宽与 ADC，共享本振只定义一次",
+      "ok": true,
+      "detail": "{\"loPower\":\"1\",\"bw\":\"100\",\"sharedLoCount\":1}"
+    },
+    {
+      "name": "preview: 显示实际模型、参数来源、适用域与能力表",
+      "ok": true,
+      "detail": "{\"modelText\":\"homodyne: strong_lo_linear_v1 · normalized_quadrature · valid\",\"cap\":\"sampled：可用（采样路径始终可用（工程配置只声明读出链））predictable_moments：可用（固定线性设置下可预测矩）posterior：可用（线性高斯可见后验可用）feedforward：可用（因果前馈使用已交付公开记录）internal_photocurrent：可用（具备单管绝对响应度）\"}"
+    },
+    {
+      "name": "save: 工程 JSON 含 engineering_project_v1、项目与工程配置",
+      "ok": true,
+      "detail": "{\"schema\":\"engineering_project_v1\",\"receivers\":[\"homodyne\"]}"
+    },
+    {
+      "name": "reopen: 工程文件重开后画布与接收链设置恢复",
+      "ok": true,
+      "detail": "校验通过：可创建/运行工程实验 · 模型 homodyne: strong_lo_linear_v1 · normalized_quadrature · valid · 指纹 7f95c992bf69b4db8d5c5cfe5bf4b52b985beecfd77ebc718dd8912a80010960"
+    },
+    {
+      "name": "calibration: 55:45 触发标定失效、显示待复核并禁用运行",
+      "ok": true,
+      "detail": "{\"reviewText\":\"待复核原因：接收链标定待复核\",\"createDisabled\":true,\"runDisabled\":true}"
+    },
+    {
+      "name": "calibration: 纠正为 50:50 后恢复可运行",
+      "ok": true,
+      "detail": "校验通过：可创建/运行工程实验 · 模型 homodyne: strong_lo_linear_v1 · normalized_quadrature · valid · 指纹 7f95c992bf69b4db8d5c5cfe5bf4b52b985beecfd77ebc718dd8912a80010960"
+    },
+    {
+      "name": "create: 创建工程实验并复用持久实验面板",
+      "ok": true,
+      "detail": "{\"engNotice\":\"已创建工程实验 eng-probe\",\"expNotice\":\"已创建实验 eng-probe（工程配置）\"}"
+    },
+    {
+      "name": "waveform: 提交两槽后显示共享时间轴波形、窗口与对比",
+      "ok": true,
+      "detail": "{\"compareText\":\"实验 eng-probe · 分支 main · 阶段 acquisition\\n理想读数 2 条 · 工程读数 1 条 · 窗口 2 条 · 波形块 1\\n最近工程记录：slot 0 normalized_quadrature=-0.7820269533317027 delivered=4.3e-8\\n并列展示后端已提交结果，前端不重算物理量。\",\"waveSummary\":\"探测器 1 · 采样点 40 · 缺样段 0 · 饱和点 0 · 窗口 2\",\"winText\":\"homodyne slot [0..40ns] = -0.7648844541704929 valid=true unit=normalized_quadrature\\nhomodyne slot [40..80ns] = -0.37512973412772516 valid=true unit=normalized_quadrature\"}"
+    },
+    {
+      "name": "pause: 暂停停在最后完整提交",
+      "ok": true,
+      "detail": "paused"
+    },
+    {
+      "name": "restart: 重启服务并刷新后恢复已暂停工程实验",
+      "ok": true,
+      "detail": "实验 eng-probe · 分支 main · 版本 v3\n提交 db47efbe5a1d4432a684efaf4297d8d1\n阶段 已暂停（paused）· 已提交 finalized=false · 可恢复=true\n设置 default · 已完成槽 2 · 最后完成槽 1\n下一事件 slot 1 · 在途 0 · 记录 3 · 矩 0\n检查点 0 个\n阶段显示 已暂停"
+    },
+    {
+      "name": "resume: 恢复并运行至完成，提交头包含工程状态",
+      "ok": true,
+      "detail": "{\"phase\":\"completed\",\"eng\":{\"engineering_slot\":4,\"primary\":\"homodyne\",\"channels\":{\"homodyne\":{\"slot\":3,\"pending\":1,\"archived_blocks\":3}},\"pending_delivery\":1,\"pending_controls\":0,\"visible\":{\"status\":\"not_configured\"}}}"
+    },
+    {
+      "name": "export: JSON 固定提交上界、checksum、波形块与公开读数",
+      "ok": true,
+      "detail": "{\"rows\":{\"schema\":\"cvsim_export_v1\",\"bound_commit_id\":\"8bd3a1457c6741e2887b3dd6b0adcb39\",\"row_count\":11,\"waveform_count\":3,\"invalid_values\":0,\"checksum\":\"835bb167486de2b4\"}}"
+    },
+    {
+      "name": "export: CSV 下载含工程行与波形行",
+      "ok": true,
+      "detail": "eng-probe-engineering.csv"
+    },
+    {
+      "name": "branch: 工程实验可创建并切换分支，工程对比随分支更新",
+      "ok": true,
+      "detail": "{\"forkOk\":true,\"childValue\":\"eng-probe/child\",\"compare\":\"实验 eng-probe · 分支 child · 阶段 completed\\n理想读数 4 条 · 工程读数 3 条 · 窗口 4 条 · 波形块 3\\n最近工程记录：slot 1 normalized_quadrature=-0.36601\"}"
+    },
+    {
+      "name": "xingqi: 导入星启版显示 4 接收链 2 延时并校验通过",
+      "ok": true,
+      "detail": "{\"xgDelays\":2,\"xgReceivers\":4,\"xgModel\":\"HD_A: strong_lo_linear_v1 · normalized_quadrature · valid | HD_B: strong_lo_linear_v1 · normalized_quadrature · valid | HD_C: strong_lo_linear_v1 · normalized_quadrature · valid | HD_D: strong_lo_line\"}"
+    },
+    {
+      "name": "six-path: 导入六路网络按实际器件数显示并校验通过",
+      "ok": true,
+      "detail": "{\"sixDelays\":1,\"sixReceivers\":2,\"status\":\"校验通过：可创建/运行工程实验 · 模型 hd_a: strong_lo_linear_v1 · normalized_quadrature · valid | hd_b: strong_lo_linear_v1 · normalized_quadrature · valid · 指纹 cf8838e42ec1f53ebcabfcc862fee7bcbdb3050b72d5d11ed8387b0e66e5a823\"}"
+    },
+    {
+      "name": "select: 原生键盘选择无回退",
+      "ok": true,
+      "detail": "{\"selectFallbacks\":0}"
+    },
+    {
+      "name": "layout: 窄窗口无页面横向溢出",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "page: 无脚本异常、无控制台错误、无外部请求",
+      "ok": true,
+      "detail": "{\"errors\":[],\"console\":[],\"external\":[]}"
+    },
+    {
+      "name": "checks complete",
+      "ok": true,
+      "detail": "{\"total\":23}"
+    }
+  ],
+  "status": "passed",
+  "generated_at": "2026-12-18T03:56:23.880Z"
+}

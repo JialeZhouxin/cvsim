@@ -143,7 +143,9 @@ ADR-0004 共享 DSL 核心、ADR-0008 LabResult、ADR-0009 前端 leaf 测试、
 # Node —— 前端叶子测试（§3.1 后：editor 65 → 66；§3.4 再 +3 → 159 总；
 #          §3.3 新增三个 leaf 测试文件 +30 → 189 总，12 个文件；
 #          P3 再新增 network_graph / network_params / network_results 三个 leaf
-#          → 15 个文件，总测试数随 P3 增长，以实际 node --test 输出为准）
+#          → 15 个文件；P4 新增 hierarchy / experiment_state，P5 新增
+#          engineering_state / engineering_waveform → 19 个文件，
+#          总测试数随版本增长，以实际 node --test 输出为准）
 node --test tests/*.test.mjs
 
 # 浏览器行为探针（本地，需 Edge + 真实 uvicorn；§3.4 新增）

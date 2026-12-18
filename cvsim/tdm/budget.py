@@ -262,6 +262,125 @@ def _config_input_bytes(config: RunConfig) -> dict[str, int]:
     }
 
 
+def estimate_engineering_components(
+    *,
+    slots: int,
+    channels: int = 1,
+    points_per_slot: int = 1,
+    retain_waveforms: bool = False,
+    filter_tail_samples: int = 0,
+    filter_delay_samples: int = 0,
+    chunk_slots: int = 1,
+    sqlite_log_bytes_per_slot: int = 192,
+    mode_bytes: int = 0,
+    cross_moment_bytes: int = 0,
+    container_bytes: int = 0,
+) -> dict[str, Any]:
+    """Separate engineering-mode working bytes into explicit components.
+
+    The columns follow the T0 lower-bound convention: retained waveforms keep
+    one float64 voltage column, one float64 timestamp column, int16 codes and a
+    missing flag per point, plus per-block metadata.  Working ADC windows are
+    bounded by ``chunk_slots``; archives and SQLite logs grow with committed
+    slots regardless of chunking.  All values are estimates, not allocations.
+    """
+    if not is_int(slots) or slots < 0:
+        raise RunError("slots must be a non-negative integer")
+    if not is_int(channels) or channels < 1:
+        raise RunError("channels must be a positive integer")
+    if not is_int(points_per_slot) or points_per_slot < 1:
+        raise RunError("points_per_slot must be a positive integer")
+    if not is_int(chunk_slots) or chunk_slots < 1:
+        raise RunError("chunk_slots must be a positive integer")
+    if filter_tail_samples < 0 or filter_delay_samples < 0:
+        raise RunError("filter history lengths must be non-negative")
+    points = int(slots) * int(channels) * int(points_per_slot)
+    sample_float_bytes = points * 8
+    timestamp_bytes = points * 8
+    code_bytes = points * 2
+    missing_bytes = points
+    block_count = int(slots) * int(channels)
+    block_meta_bytes = block_count * 40
+    waveform_columns_bytes = (
+        sample_float_bytes + timestamp_bytes + code_bytes + missing_bytes
+    )
+    archive_bytes = (
+        waveform_columns_bytes + block_meta_bytes if retain_waveforms else 0
+    )
+    # Working ADC block is bounded by one chunk (default one slot).
+    working_chunk = min(int(chunk_slots), max(1, int(slots)))
+    working_points = working_chunk * int(channels) * int(points_per_slot)
+    # float64 analog/observation/actual/nominal/delivery columns + code/flags
+    adc_block_bytes = working_points * (5 * 8 + 2 + 1) + working_chunk * int(channels) * 64
+    filter_history_bytes = int(channels) * (
+        (int(filter_tail_samples) + int(filter_delay_samples) + 1) * 8 + 32
+    )
+    temporary_bytes = 2 * (2 * int(channels) * int(points_per_slot)) * 8 + 4096
+    sqlite_log_bytes = int(slots) * int(sqlite_log_bytes_per_slot)
+    # Archive bytes in SQLite + journal duplication (WAL frame copies).
+    archive_store_bytes = archive_bytes + (archive_bytes if retain_waveforms else 0)
+    total = (
+        int(mode_bytes)
+        + int(cross_moment_bytes)
+        + int(container_bytes)
+        + filter_history_bytes
+        + adc_block_bytes
+        + temporary_bytes
+        + archive_bytes
+        + sqlite_log_bytes
+    )
+    commit_envelope = (
+        int(mode_bytes)
+        + int(cross_moment_bytes)
+        + int(container_bytes)
+        + filter_history_bytes
+        + adc_block_bytes
+        + temporary_bytes
+        + archive_store_bytes
+        + sqlite_log_bytes
+    )
+    return {
+        "slots": int(slots),
+        "channels": int(channels),
+        "points_per_slot": int(points_per_slot),
+        "points": points,
+        "single_column_float64_bytes": sample_float_bytes,
+        "timestamps_bytes": timestamp_bytes,
+        "codes_bytes": code_bytes,
+        "missing_bytes": missing_bytes,
+        "block_metadata_bytes": block_meta_bytes,
+        "mode_bytes": int(mode_bytes),
+        "cross_moment_bytes": int(cross_moment_bytes),
+        "container_bytes": int(container_bytes),
+        "filter_history_bytes": filter_history_bytes,
+        "adc_block_bytes": adc_block_bytes,
+        "temporary_bytes": temporary_bytes,
+        "archive_bytes": archive_bytes,
+        "archive_store_bytes": archive_store_bytes,
+        "sqlite_log_bytes": sqlite_log_bytes,
+        "chunk_slots": working_chunk,
+        "working_points": working_points,
+        "total_bytes": int(total),
+        "storage_envelope_bytes": int(commit_envelope),
+    }
+
+
+def enforce_engineering_budget(
+    estimate: Mapping[str, Any], budget_bytes: int | None
+) -> dict[str, Any]:
+    """Check an engineering budget; chunked working sets are already priced."""
+    if budget_bytes is None:
+        return {"within_budget": True, "chunk_slots": int(estimate.get("chunk_slots", 1))}
+    total = int(estimate.get("total_bytes", 0))
+    if total > int(budget_bytes):
+        raise BudgetError(
+            f"engineering stream estimate {total} bytes > budget {int(budget_bytes)} bytes "
+            f"(archive={estimate.get('archive_bytes')} bytes, "
+            f"chunk_slots={estimate.get('chunk_slots')})"
+        )
+    return {"within_budget": True, "chunk_slots": int(estimate.get("chunk_slots", 1))}
+
+
 def estimate_stream_memory(
     plan: Plan,
     config: RunConfig,
@@ -271,6 +390,7 @@ def estimate_stream_memory(
     batch_size: int | None = None,
     repeats: int = 1,
     sampled_event_count: int | None = None,
+    engineering: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Estimate streaming-path live/temporary bytes before allocation.
 
@@ -372,6 +492,29 @@ def estimate_stream_memory(
     inputs = _config_input_bytes(config)
     batch_bytes = 0
     batch_parts: dict[str, int] = {}
+    engineering_extra_bytes = 0
+    engineering_breakdown: dict[str, Any] = {}
+    if engineering is not None:
+        # Engineering readout chains add filter/ADC/archive bytes on top of the
+        # P4 stream estimate; they are reported separately so the existing
+        # ``estimated_peak_bytes == sum(breakdown_bytes.values())`` invariant
+        # stays intact when no engineering configuration is supplied.
+        eng_cfg = dict(engineering)
+        resolved_slots = int(slots) if slots is not None else 1
+        engineering_breakdown = estimate_engineering_components(
+            slots=resolved_slots,
+            channels=int(eng_cfg.get("channels", 1)),
+            points_per_slot=int(eng_cfg.get("points_per_slot", 1)),
+            retain_waveforms=bool(eng_cfg.get("retain_waveforms", False)),
+            filter_tail_samples=int(eng_cfg.get("filter_tail_samples", 0)),
+            filter_delay_samples=int(eng_cfg.get("filter_delay_samples", 0)),
+            chunk_slots=int(eng_cfg.get("chunk_slots", 1)),
+            sqlite_log_bytes_per_slot=int(eng_cfg.get("sqlite_log_bytes_per_slot", 192)),
+            mode_bytes=0,
+            cross_moment_bytes=0,
+            container_bytes=0,
+        )
+        engineering_extra_bytes = int(engineering_breakdown["total_bytes"])
     if batch_size is not None:
         chunk = min(int(batch_size), int(repeats))
         chunk_mean_bytes = 8 * (2 * mode_peak) * chunk
@@ -435,7 +578,7 @@ def estimate_stream_memory(
         "queue_bytes": queue_bytes,
         "per_slot_counts": per_slot,
         "growth_reason": growth_reason,
-        "estimated_peak_bytes": int(estimated_peak),
+        "estimated_peak_bytes": int(estimated_peak + engineering_extra_bytes),
         "budget_bytes": config.budget_bytes,
         "breakdown_bytes": {
             "state": state_bytes,
@@ -452,6 +595,14 @@ def estimate_stream_memory(
             "batch_outputs": batch_bytes,
             "queues": queue_bytes,
         },
+        **(
+            {
+                "engineering_bytes": int(engineering_extra_bytes),
+                "engineering_breakdown": engineering_breakdown,
+            }
+            if engineering is not None
+            else {}
+        ),
     }
 
 
@@ -529,11 +680,13 @@ def estimate_state_footprint(state: RunState) -> dict[str, int]:
     }
 
 
-def estimate_snapshot_memory(state: RunState) -> dict[str, int]:
+def estimate_snapshot_memory(
+    state: RunState, *, extra_state_bytes: int = 0
+) -> dict[str, int]:
     """Estimate the peak bytes for holding the state and its snapshot copy."""
 
     current = estimate_state_footprint(state)
-    state_bytes = int(current["state_bytes"])
+    state_bytes = int(current["state_bytes"]) + max(0, int(extra_state_bytes))
     return {
         "current_state_bytes": state_bytes,
         "snapshot_copy_bytes": state_bytes,

@@ -43,7 +43,10 @@ function errorText(result) {
 export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) {
   if (!root || !panel) return null;
   const seq = { fork: 0, notice: "" };
-  const ledger = createCommandLedger("exp-cmd");
+  // Server deduplicates command ids per experiment; a per-page nonce keeps a
+  // reloaded browser from replaying an id whose body belonged to an old tab.
+  const pageNonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const ledger = createCommandLedger(`exp-cmd-${pageNonce}`);
   let view = applyExperimentDetail(null, null);
   let machines = [];
   let experiments = [];
@@ -422,12 +425,13 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
     }
   }
 
-  async function onExperimentCreate() {
+  async function createExperimentWith(extraBody = {}) {
     try {
       const experimentId = el("experiment-id-input").value.trim();
       const body = {
         design: getDesign(),
         settings: getSettings(),
+        ...extraBody,
       };
       if (experimentId) body.experiment_id = experimentId;
       const machine = currentMachine();
@@ -436,16 +440,23 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
       const result = await api("POST", "/network/experiments", body);
       if (!result.ok) {
         notice(`创建实验失败：${errorText(result)}`, "error");
-        return;
+        return result;
       }
       selectedExperimentId = result.body.experiment_id;
       view = applyExperimentDetail(null, null);
       await refreshAll(false);
       await loadSelectedExperiment();
-      notice(`已创建实验 ${selectedExperimentId}`, "ok");
+      notice(`已创建实验 ${selectedExperimentId}${extraBody.engineering ? "（工程配置）" : ""}`, "ok");
+      return result;
     } catch (err) {
-      notice(String(err.message || err), "error");
+      const message = String(err.message || err);
+      notice(message, "error");
+      return { ok: false, status: 0, body: { detail: { code: "client_error", message } } };
     }
+  }
+
+  async function onExperimentCreate() {
+    return createExperimentWith({});
   }
 
   function stopPolling() {
@@ -566,7 +577,7 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
         payload.command_id = pendingFork.commandId;
       } else {
         seq.fork += 1;
-        pendingFork = { commandId: `ui-fork-${seq.fork}`, payload: { ...payload } };
+        pendingFork = { commandId: `ui-fork-${pageNonce}-${seq.fork}`, payload: { ...payload } };
         payload.command_id = pendingFork.commandId;
       }
       notice(`创建分支 ${payload.command_id}…`);
@@ -645,5 +656,18 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
     getLedger: () => ledger,
     pollOnce: loadSelectedExperiment,
     _api: api,
+    createExperimentWith,
+    runCommand: submitOp,
+    selectExperiment: async (experimentId) => {
+      selectedExperimentId = experimentId;
+      view = applyExperimentDetail(null, null);
+      await loadSelectedExperiment();
+    },
+    selectBranch: (branchId) => {
+      view = selectBranch(view, branchId);
+      renderStatus();
+      return loadResults();
+    },
+    exportCurrent: downloadExport,
   };
 }

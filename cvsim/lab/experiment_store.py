@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import sqlite3
 import threading
 import time
@@ -21,6 +22,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
+from cvsim.lab.engineering_checkpoint import (
+    decode_engineering_session_checkpoint,
+    encode_engineering_session_checkpoint,
+)
+from cvsim.lab.engineering_run import (
+    PreparedEngineeringRun,
+    rebuild_engineering_run,
+    summarize_engineering_run,
+)
 from cvsim.lab.experiment_session import (
     Session,
     Transition,
@@ -29,6 +39,7 @@ from cvsim.lab.experiment_session import (
 from cvsim.lab.network_run import PreparedRun, prepare_run
 from cvsim.tdm.checkpoint import (
     CHECKPOINT_SCHEMA,
+    ENGINEERING_CHECKPOINT_SCHEMA,
     CheckpointBundle,
     CheckpointError,
     _hash_json,
@@ -228,6 +239,15 @@ class ExperimentStore:
                     " status TEXT NOT NULL, record_json TEXT NOT NULL,"
                     " created_at REAL NOT NULL, updated_at REAL NOT NULL,"
                     " PRIMARY KEY (branch_key, command_id))",
+                    "CREATE TABLE IF NOT EXISTS waveform_blocks ("
+                    " commit_id TEXT NOT NULL, block_id TEXT NOT NULL,"
+                    " experiment_id TEXT NOT NULL, branch_key TEXT NOT NULL,"
+                    " setting TEXT NOT NULL, detector TEXT NOT NULL,"
+                    " slot INTEGER NOT NULL, payload_json TEXT NOT NULL,"
+                    " created_at REAL NOT NULL,"
+                    " PRIMARY KEY (commit_id, block_id))",
+                    "CREATE INDEX IF NOT EXISTS idx_waveform_branch"
+                    " ON waveform_blocks (branch_key, slot)",
                     "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
                 ]
                 for sql in statements:
@@ -333,27 +353,52 @@ class ExperimentStore:
         metadata: Mapping[str, Any] | None = None,
         main_branch: str = "main",
         parameter_overrides: Mapping[str, Any] | None = None,
+        engineering_run: PreparedEngineeringRun | None = None,
     ) -> dict[str, Any]:
         if not isinstance(experiment_id, str) or not experiment_id or "/" in experiment_id:
             raise StoreError("invalid_argument", "experiment_id 必须是非空且不含斜杠")
-        effective = bind_machine_to_prepared(
-            prepared, machine, parameter_overrides=parameter_overrides
-        )
+        if engineering_run is None and isinstance(prepared, PreparedEngineeringRun):
+            engineering_run = prepared
+        if engineering_run is not None:
+            if not isinstance(engineering_run, PreparedEngineeringRun):
+                raise StoreError("invalid_prepared", "engineering_run 类型无效")
+            if isinstance(prepared, PreparedEngineeringRun):
+                effective = prepared.prepared
+            else:
+                effective = bind_machine_to_prepared(
+                    prepared, machine, parameter_overrides=parameter_overrides
+                )
+            if effective.fingerprint != engineering_run.prepared.fingerprint:
+                raise StoreError(
+                    "invalid_prepared",
+                    "工程准备数据与光学准备运行指纹不一致",
+                )
+        else:
+            effective = bind_machine_to_prepared(
+                prepared, machine, parameter_overrides=parameter_overrides
+            )
         if not isinstance(effective, PreparedRun):
             raise StoreError("invalid_prepared", "需要 PreparedRun 或 PreparedProject")
-        prepared_payload = {
+        prepared_payload: dict[str, Any] = {
             "design": dump_design(effective.design),
             "settings": effective.settings,
             "fingerprint": effective.fingerprint,
         }
+        identity_payload: dict[str, Any] = {
+            "prepared_fingerprint": effective.fingerprint,
+            "machine_identity": machine.identity if machine else None,
+            "metadata": dict(metadata or {}),
+        }
+        if engineering_run is not None:
+            prepared_payload["engineering"] = _json_safe(dict(engineering_run.stored_config))
+            prepared_payload["engineering_fingerprint"] = engineering_run.engineering_fingerprint
+            prepared_payload["engineering_identity"] = engineering_run.identity
+            prepared_payload["engineering_summary"] = _json_safe(
+                summarize_engineering_run(engineering_run)
+            )
+            identity_payload["engineering_identity"] = engineering_run.identity
         identity = hashlib.sha256(
-            _dumps(
-                {
-                    "prepared_fingerprint": effective.fingerprint,
-                    "machine_identity": machine.identity if machine else None,
-                    "metadata": dict(metadata or {}),
-                }
-            ).encode("utf-8")
+            _dumps(identity_payload).encode("utf-8")
         ).hexdigest()
         meta = {
             "machine_id": machine.machine_id if machine else None,
@@ -362,6 +407,8 @@ class ExperimentStore:
             "design_id": effective.design_id,
             "revision": effective.revision,
         }
+        if engineering_run is not None:
+            meta["engineering"] = _json_safe(summarize_engineering_run(engineering_run))
         meta.update(dict(metadata or {}))
         created_at = time.time()
         key = branch_key(experiment_id, main_branch)
@@ -450,6 +497,49 @@ class ExperimentStore:
             if row is None:
                 raise StoreError("unknown_experiment", f"未知实验 {experiment_id!r}")
             return self._prepared_from_conn(row)
+
+    def _engineering_from_row(
+        self, conn_row: sqlite3.Row, prepared: PreparedRun
+    ) -> PreparedEngineeringRun | None:
+        try:
+            payload = json.loads(conn_row["prepared_json"])
+        except Exception as exc:  # noqa: BLE001
+            raise StoreError("corrupted_experiment", f"实验准备数据损坏：{exc}") from exc
+        stored = payload.get("engineering")
+        if stored is None:
+            return None
+        try:
+            run = rebuild_engineering_run(prepared, stored)
+        except TdmError as exc:
+            raise StoreError(
+                "corrupted_experiment",
+                f"工程配置重建失败：{exc}",
+                details={"reason": getattr(exc, "code", "invalid")},
+            ) from exc
+        expected_identity = payload.get("engineering_identity")
+        if expected_identity is not None and run.identity != expected_identity:
+            raise StoreError(
+                "corrupted_experiment",
+                "工程配置身份摘要与记录不一致",
+                details={
+                    "expected": expected_identity,
+                    "actual": run.identity,
+                },
+            )
+        return run
+
+    def get_engineering_prepared(
+        self, experiment_id: str
+    ) -> PreparedEngineeringRun | None:
+        with self._lock:
+            self._require_open()
+            row = self._execute(
+                "SELECT * FROM experiments WHERE experiment_id=?", (experiment_id,)
+            ).fetchone()
+            if row is None:
+                raise StoreError("unknown_experiment", f"未知实验 {experiment_id!r}")
+            prepared = self._prepared_from_conn(row)
+            return self._engineering_from_row(row, prepared)
 
     def get_commit_version(self, commit_id: str) -> int | None:
         """Return the branch version recorded for one commit, if present."""
@@ -642,7 +732,7 @@ class ExperimentStore:
                 "提交检查点元数据不是有效 JSON",
                 details={"commit_id": commit_row["commit_id"]},
             ) from exc
-        if meta.get("schema") != CHECKPOINT_SCHEMA:
+        if meta.get("schema") not in {CHECKPOINT_SCHEMA, ENGINEERING_CHECKPOINT_SCHEMA}:
             raise StoreError(
                 "corrupted_commit",
                 "提交检查点版本不受支持",
@@ -715,6 +805,19 @@ class ExperimentStore:
             digest=commit_row["checkpoint_digest"],
         )
         try:
+            if meta.get("schema") == ENGINEERING_CHECKPOINT_SCHEMA:
+                engineering_run = self._engineering_from_row(exp_row, prepared)
+                if engineering_run is None:
+                    raise CheckpointError(
+                        "incompatible_checkpoint",
+                        "工程检查点缺少对应的工程实验配置",
+                    )
+                return cast(
+                    Session,
+                    decode_engineering_session_checkpoint(
+                        bundle, prepared, engineering_run
+                    ),
+                )
             return cast(Session, decode_checkpoint(bundle, prepared))
         except CheckpointError as exc:
             raise StoreError(
@@ -767,11 +870,13 @@ class ExperimentStore:
     ) -> CommitReceipt:
         """Atomically commit one session transition and expected branch head."""
 
+        eng_block: dict[str, Any] = {}
         if isinstance(transition, Transition):
             session = transition.session
             records = transition.records
             moments = transition.moment_results
             kind = transition.kind
+            eng_block = dict(transition.engineering or {})
         elif isinstance(transition, Session):
             session = transition
             records = ()
@@ -807,7 +912,10 @@ class ExperimentStore:
                 raise StoreError("invalid_command", "commit_id 不能为空")
         else:
             commit_id = uuid.uuid4().hex
-        bundle = encode_checkpoint(session)
+        if getattr(session, "engineering_run", None) is not None:
+            bundle = encode_engineering_session_checkpoint(session)
+        else:
+            bundle = encode_checkpoint(session)
         meta_json = _dumps(bundle.meta)
         array_specs = bundle.meta.get("array_specs", {})
         rows_to_insert: list[tuple[Any, ...]] = []
@@ -844,6 +952,35 @@ class ExperimentStore:
                 )
             )
             row_index += 1
+        for window in eng_block.get("windows", []) or []:
+            payload = _json_safe(dict(window))
+            detector = str(payload.get("detector", ""))
+            rows_to_insert.append(
+                (
+                    commit_id,
+                    row_index,
+                    session.setting_name,
+                    "window",
+                    f"{detector}.window",
+                    payload.get("slot"),
+                    None,
+                    None,
+                    _dumps(payload),
+                )
+            )
+            row_index += 1
+        waveform_rows: list[tuple[Any, ...]] = []
+        for block in eng_block.get("waveforms", []) or []:
+            payload = _json_safe(dict(block))
+            waveform_rows.append(
+                (
+                    commit_id,
+                    str(payload.get("block_id", "")),
+                    str(payload.get("detector", "")),
+                    int(payload.get("slot", 0)),
+                    _dumps(payload),
+                )
+            )
         created_at = time.time()
         stage = "begin"
         with self._lock:
@@ -991,6 +1128,25 @@ class ExperimentStore:
                         ),
                     )
                 self._fault_hook("after_results", {"commit_id": commit_id})
+                stage = "waveforms"
+                for block_row in waveform_rows:
+                    self._execute(
+                        "INSERT INTO waveform_blocks (commit_id, block_id,"
+                        " experiment_id, branch_key, setting, detector, slot,"
+                        " payload_json, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (
+                            block_row[0],
+                            block_row[1],
+                            experiment_id,
+                            branch_row["branch_key"],
+                            session.setting_name,
+                            block_row[2],
+                            block_row[3],
+                            block_row[4],
+                            created_at,
+                        ),
+                    )
+                self._fault_hook("after_waveforms", {"commit_id": commit_id})
                 stage = "head"
                 self._fault_hook("before_head_update", {"commit_id": commit_id})
                 summary = session.to_dict()
@@ -1288,6 +1444,12 @@ class ExperimentStore:
         end_slot: int | None = None,
         limit: int = 100,
         cursor: str | None = None,
+        kind: str | None = None,
+        device: str | None = None,
+        time_start_s: float | None = None,
+        time_end_s: float | None = None,
+        info_start_s: float | None = None,
+        info_end_s: float | None = None,
     ) -> dict[str, Any]:
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
             raise StoreError("invalid_limit", "limit 必须在 1 到 1000 之间")
@@ -1298,6 +1460,29 @@ class ExperimentStore:
                 raise StoreError("invalid_range", f"{name} 必须是非负整数")
         if start_slot is not None and end_slot is not None and end_slot < start_slot:
             raise StoreError("invalid_range", "end_slot 不能小于 start_slot")
+        for name, bound in (
+            ("time_start_s", time_start_s),
+            ("time_end_s", time_end_s),
+            ("info_start_s", info_start_s),
+            ("info_end_s", info_end_s),
+        ):
+            if bound is not None:
+                if isinstance(bound, bool) or not isinstance(bound, (int, float)):
+                    raise StoreError("invalid_range", f"{name} 必须是实数")
+                if not math.isfinite(float(bound)):
+                    raise StoreError("invalid_range", f"{name} 必须是有限实数")
+        if (
+            time_start_s is not None
+            and time_end_s is not None
+            and float(time_end_s) < float(time_start_s)
+        ):
+            raise StoreError("invalid_range", "time_end_s 不能小于 time_start_s")
+        if (
+            info_start_s is not None
+            and info_end_s is not None
+            and float(info_end_s) < float(info_start_s)
+        ):
+            raise StoreError("invalid_range", "info_end_s 不能小于 info_start_s")
         with self._lock:
             self._require_open()
             branch_row = self._resolve_branch_conn(branch_id, experiment_id)
@@ -1332,6 +1517,12 @@ class ExperimentStore:
                 "channel": channel,
                 "start_slot": start_slot,
                 "end_slot": end_slot,
+                "kind": kind,
+                "device": device,
+                "time_start_s": time_start_s,
+                "time_end_s": time_end_s,
+                "info_start_s": info_start_s,
+                "info_end_s": info_end_s,
             }
             after_order = -1
             after_row = -1
@@ -1363,13 +1554,16 @@ class ExperimentStore:
             if channel is not None:
                 sql += " AND channel=?"
                 params.append(channel)
+            if kind is not None:
+                sql += " AND kind=?"
+                params.append(kind)
             sql += " AND (order_index > ? OR (order_index = ? AND row_index > ?))"
             params.extend([after_order, after_order, after_row])
             sql += " ORDER BY order_index, row_index"
             raw_rows = self._execute(sql, tuple(params)).fetchall()
             filtered: list[dict[str, Any]] = []
             for row in raw_rows:
-                if row["kind"] == "record":
+                if row["kind"] in ("record", "window"):
                     eff_start = int(row["slot"]) if row["slot"] is not None else 0
                     eff_end = eff_start + 1
                 else:
@@ -1379,7 +1573,53 @@ class ExperimentStore:
                     continue
                 if end_slot is not None and eff_start >= end_slot:
                     continue
+                if device is not None:
+                    row_channel = str(row["channel"] or "")
+                    if not (
+                        row_channel == device
+                        or row_channel.startswith(f"{device}.")
+                        or row_channel.startswith(f"{device}@")
+                    ):
+                        continue
                 payload = json.loads(row["payload_json"])
+                if isinstance(payload, Mapping):
+                    if time_start_s is not None or time_end_s is not None:
+                        stamp = payload.get("delivered_s")
+                        if stamp is None:
+                            stamp = payload.get("available_s")
+                        if stamp is None:
+                            stamp = payload.get("measured_s")
+                        if stamp is None:
+                            continue
+                        stamp_value = float(stamp)
+                        if time_start_s is not None and stamp_value < float(time_start_s):
+                            continue
+                        if time_end_s is not None and stamp_value > float(time_end_s):
+                            continue
+                    if info_start_s is not None or info_end_s is not None:
+                        window = payload.get("window")
+                        start_value: float | None = None
+                        end_value: float | None = None
+                        if isinstance(window, (list, tuple)) and len(window) == 2:
+                            start_value, end_value = float(window[0]), float(window[1])
+                        elif (
+                            payload.get("start_s") is not None
+                            and payload.get("stop_s") is not None
+                        ):
+                            start_value = float(payload["start_s"])
+                            end_value = float(payload["stop_s"])
+                        elif (
+                            payload.get("start_slot") is not None
+                            and payload.get("end_slot") is not None
+                        ):
+                            start_value = float(payload["start_slot"])
+                            end_value = float(payload["end_slot"])
+                        if start_value is None or end_value is None:
+                            continue
+                        if info_start_s is not None and end_value < float(info_start_s):
+                            continue
+                        if info_end_s is not None and start_value > float(info_end_s):
+                            continue
                 filtered.append(
                     {
                         "commit_id": row["commit_id"],
@@ -1414,6 +1654,80 @@ class ExperimentStore:
                 "has_more": has_more,
             }
 
+    def query_waveforms(
+        self,
+        experiment_id: str,
+        branch_id: str,
+        *,
+        commit_id: str | None = None,
+        device: str | None = None,
+        slot_start: int | None = None,
+        slot_stop: int | None = None,
+        limit: int = 200,
+    ) -> dict[str, Any]:
+        """Return committed waveform blocks on the lineage up to a commit bound."""
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
+            raise StoreError("invalid_limit", "limit 必须在 1 到 1000 之间")
+        with self._lock:
+            self._require_open()
+            branch_row = self._resolve_branch_conn(branch_id, experiment_id)
+            bound_row = self._resolve_commit_ref(branch_row, commit_id)
+            if bound_row["experiment_id"] != experiment_id:
+                raise StoreError("unknown_commit", "提交不属于当前实验")
+            lineage = self._lineage(bound_row)
+            commit_ids = [row["commit_id"] for row in lineage]
+            if not commit_ids:
+                return {
+                    "blocks": [],
+                    "bound_commit_id": bound_row["commit_id"],
+                    "count": 0,
+                    "truncated": False,
+                }
+            placeholders = ",".join("?" for _ in commit_ids)
+            sql = (
+                "SELECT * FROM waveform_blocks WHERE commit_id IN ("
+                + placeholders
+                + ")"
+            )
+            params: list[Any] = list(commit_ids)
+            if device is not None:
+                sql += " AND detector=?"
+                params.append(device)
+            if slot_start is not None:
+                sql += " AND slot>=?"
+                params.append(int(slot_start))
+            if slot_stop is not None:
+                sql += " AND slot<?"
+                params.append(int(slot_stop))
+            sql += " ORDER BY slot, detector, block_id"
+            rows = self._execute(sql, tuple(params)).fetchall()
+            blocks: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            for row in rows:
+                block_id = str(row["block_id"])
+                if block_id in seen_ids:
+                    continue
+                seen_ids.add(block_id)
+                payload = json.loads(row["payload_json"])
+                blocks.append(
+                    {
+                        "commit_id": row["commit_id"],
+                        "block_id": block_id,
+                        "setting": row["setting"],
+                        "detector": row["detector"],
+                        "slot": int(row["slot"]),
+                        "payload": payload,
+                    }
+                )
+            truncated = len(blocks) > limit
+            return {
+                "blocks": blocks[:limit],
+                "bound_commit_id": bound_row["commit_id"],
+                "count": min(len(blocks), limit),
+                "total": len(blocks),
+                "truncated": truncated,
+            }
+
     # -- diagnostics ------------------------------------------------------
     def stats(self) -> dict[str, Any]:
         with self._lock:
@@ -1434,4 +1748,5 @@ class ExperimentStore:
                 "results": count("results"),
                 "commands": count("commands"),
                 "machines": count("machines"),
+                "waveform_blocks": count("waveform_blocks"),
             }

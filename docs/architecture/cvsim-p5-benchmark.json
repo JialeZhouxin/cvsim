@@ -1,0 +1,266 @@
+{
+  "format": "cvsim_p5_t0_benchmark_v1",
+  "note": "\u5408\u6210\u53c2\u6570\uff0c\u4ec5\u7528\u4e8e\u8f6f\u4ef6\u9a8c\u8bc1",
+  "storage_model": {
+    "slots": 257,
+    "channels": 4,
+    "samples_per_slot": 40,
+    "axes": 1,
+    "points": 41120,
+    "state_bytes": 566048,
+    "sample_float_bytes": 328960,
+    "sample_meta_bytes": 493440,
+    "waveform_bytes": 822400,
+    "history_bytes": 32896,
+    "total_bytes": 1421344
+  },
+  "storage_history_only": {
+    "slots": 257,
+    "channels": 4,
+    "samples_per_slot": 40,
+    "axes": 1,
+    "points": 41120,
+    "state_bytes": 566048,
+    "sample_float_bytes": 0,
+    "sample_meta_bytes": 0,
+    "waveform_bytes": 0,
+    "history_bytes": 32896,
+    "total_bytes": 598944
+  },
+  "cases": [
+    {
+      "case": "two_path",
+      "persist": false,
+      "capture": "history",
+      "slots": 16,
+      "restored_slot": 16,
+      "threads": {
+        "OMP_NUM_THREADS": "unset",
+        "OPENBLAS_NUM_THREADS": "unset"
+      },
+      "device": "nqctek20250625DH",
+      "platform": "Windows-10-10.0.19045-SP0",
+      "python": "3.13.5",
+      "repeats": 3,
+      "advance_s": {
+        "median": 0.00020710000535473228,
+        "p95": 0.0002688000677153468,
+        "stdev": 5.930758452453477e-05
+      },
+      "encode_s": {
+        "median": 0.0008146999753080308,
+        "p95": 0.001526299980469048,
+        "stdev": 0.0004395575626017837
+      },
+      "commit_s": {
+        "median": 0.0,
+        "p95": 0.0,
+        "stdev": 0.0
+      },
+      "restore_s": {
+        "median": 0.0017148000188171864,
+        "p95": 0.0018069000216200948,
+        "stdev": 4.3871053248401484e-05
+      },
+      "storage_lower_bound_bytes": 0,
+      "db_bytes": 0,
+      "log_bytes": 240,
+      "capture_note": "\u5408\u6210\u53c2\u6570\uff0c\u4ec5\u7528\u4e8e\u8f6f\u4ef6\u9a8c\u8bc1\uff1b\u65f6\u95f4\u4f9d\u8d56\u4e3b\u673a\u8d1f\u8f7d\uff0c\u4e0d\u4f5c\u4e3a\u786c\u95e8\u69db"
+    },
+    {
+      "case": "two_path",
+      "persist": false,
+      "capture": "window",
+      "slots": 16,
+      "restored_slot": 16,
+      "threads": {
+        "OMP_NUM_THREADS": "unset",
+        "OPENBLAS_NUM_THREADS": "unset"
+      },
+      "device": "nqctek20250625DH",
+      "platform": "Windows-10-10.0.19045-SP0",
+      "python": "3.13.5",
+      "repeats": 3,
+      "advance_s": {
+        "median": 0.00018794997595250607,
+        "p95": 0.00026830006390810013,
+        "stdev": 4.1015589884119266e-05
+      },
+      "encode_s": {
+        "median": 0.0007880000048317015,
+        "p95": 0.0014739000471308827,
+        "stdev": 0.0004474494217167444
+      },
+      "commit_s": {
+        "median": 0.0,
+        "p95": 0.0,
+        "stdev": 0.0
+      },
+      "restore_s": {
+        "median": 0.001846899976953864,
+        "p95": 0.0019943000515922904,
+        "stdev": 9.011647186765574e-05
+      },
+      "storage_lower_bound_bytes": 512,
+      "db_bytes": 0,
+      "log_bytes": 240,
+      "capture_note": "\u5408\u6210\u53c2\u6570\uff0c\u4ec5\u7528\u4e8e\u8f6f\u4ef6\u9a8c\u8bc1\uff1b\u65f6\u95f4\u4f9d\u8d56\u4e3b\u673a\u8d1f\u8f7d\uff0c\u4e0d\u4f5c\u4e3a\u786c\u95e8\u69db"
+    },
+    {
+      "case": "two_path",
+      "persist": false,
+      "capture": "waveform",
+      "slots": 16,
+      "restored_slot": 16,
+      "threads": {
+        "OMP_NUM_THREADS": "unset",
+        "OPENBLAS_NUM_THREADS": "unset"
+      },
+      "device": "nqctek20250625DH",
+      "platform": "Windows-10-10.0.19045-SP0",
+      "python": "3.13.5",
+      "repeats": 3,
+      "advance_s": {
+        "median": 0.00017409998690709472,
+        "p95": 0.0003266000421717763,
+        "stdev": 0.00021627536667847552
+      },
+      "encode_s": {
+        "median": 0.0008016999927349389,
+        "p95": 0.0014669999945908785,
+        "stdev": 0.0005477546178567663
+      },
+      "commit_s": {
+        "median": 0.0,
+        "p95": 0.0,
+        "stdev": 0.0
+      },
+      "restore_s": {
+        "median": 0.0017256999853998423,
+        "p95": 0.0022392000537365675,
+        "stdev": 0.0002614014857859634
+      },
+      "storage_lower_bound_bytes": 12800,
+      "db_bytes": 0,
+      "log_bytes": 240,
+      "capture_note": "\u5408\u6210\u53c2\u6570\uff0c\u4ec5\u7528\u4e8e\u8f6f\u4ef6\u9a8c\u8bc1\uff1b\u65f6\u95f4\u4f9d\u8d56\u4e3b\u673a\u8d1f\u8f7d\uff0c\u4e0d\u4f5c\u4e3a\u786c\u95e8\u69db"
+    },
+    {
+      "case": "two_path",
+      "persist": true,
+      "capture": "history",
+      "slots": 16,
+      "restored_slot": 16,
+      "threads": {
+        "OMP_NUM_THREADS": "unset",
+        "OPENBLAS_NUM_THREADS": "unset"
+      },
+      "device": "nqctek20250625DH",
+      "platform": "Windows-10-10.0.19045-SP0",
+      "python": "3.13.5",
+      "repeats": 3,
+      "advance_s": {
+        "median": 0.0002699000178836286,
+        "p95": 0.0003530000103637576,
+        "stdev": 0.00018867117902397466
+      },
+      "encode_s": {
+        "median": 0.0008005499839782715,
+        "p95": 0.0013519000494852662,
+        "stdev": 0.0003616781758892007
+      },
+      "commit_s": {
+        "median": 0.004094999982044101,
+        "p95": 0.004717699950560927,
+        "stdev": 0.0002816859981226451
+      },
+      "restore_s": {
+        "median": 0.001991200027987361,
+        "p95": 0.002202600007876754,
+        "stdev": 0.00019194625158910854
+      },
+      "storage_lower_bound_bytes": 0,
+      "db_bytes": 180224,
+      "log_bytes": 240,
+      "capture_note": "\u5408\u6210\u53c2\u6570\uff0c\u4ec5\u7528\u4e8e\u8f6f\u4ef6\u9a8c\u8bc1\uff1b\u65f6\u95f4\u4f9d\u8d56\u4e3b\u673a\u8d1f\u8f7d\uff0c\u4e0d\u4f5c\u4e3a\u786c\u95e8\u69db"
+    },
+    {
+      "case": "two_path",
+      "persist": true,
+      "capture": "window",
+      "slots": 16,
+      "restored_slot": 16,
+      "threads": {
+        "OMP_NUM_THREADS": "unset",
+        "OPENBLAS_NUM_THREADS": "unset"
+      },
+      "device": "nqctek20250625DH",
+      "platform": "Windows-10-10.0.19045-SP0",
+      "python": "3.13.5",
+      "repeats": 3,
+      "advance_s": {
+        "median": 0.0002714499714784324,
+        "p95": 0.00036340008955448866,
+        "stdev": 0.00017242630229880206
+      },
+      "encode_s": {
+        "median": 0.0008583000162616372,
+        "p95": 0.001436099992133677,
+        "stdev": 0.00039447335484033263
+      },
+      "commit_s": {
+        "median": 0.004065050045028329,
+        "p95": 0.004351199953816831,
+        "stdev": 0.00019380253654078866
+      },
+      "restore_s": {
+        "median": 0.001699600019492209,
+        "p95": 0.0017239999724552035,
+        "stdev": 1.3845816587601605e-05
+      },
+      "storage_lower_bound_bytes": 512,
+      "db_bytes": 180224,
+      "log_bytes": 240,
+      "capture_note": "\u5408\u6210\u53c2\u6570\uff0c\u4ec5\u7528\u4e8e\u8f6f\u4ef6\u9a8c\u8bc1\uff1b\u65f6\u95f4\u4f9d\u8d56\u4e3b\u673a\u8d1f\u8f7d\uff0c\u4e0d\u4f5c\u4e3a\u786c\u95e8\u69db"
+    },
+    {
+      "case": "two_path",
+      "persist": true,
+      "capture": "waveform",
+      "slots": 16,
+      "restored_slot": 16,
+      "threads": {
+        "OMP_NUM_THREADS": "unset",
+        "OPENBLAS_NUM_THREADS": "unset"
+      },
+      "device": "nqctek20250625DH",
+      "platform": "Windows-10-10.0.19045-SP0",
+      "python": "3.13.5",
+      "repeats": 3,
+      "advance_s": {
+        "median": 0.0002649499801918864,
+        "p95": 0.00036049995105713606,
+        "stdev": 7.480504247925956e-05
+      },
+      "encode_s": {
+        "median": 0.0008187999483197927,
+        "p95": 0.0014528000028803945,
+        "stdev": 0.0003963844478390478
+      },
+      "commit_s": {
+        "median": 0.004067350004334003,
+        "p95": 0.004571800003759563,
+        "stdev": 0.00030980081905180776
+      },
+      "restore_s": {
+        "median": 0.0017235999694094062,
+        "p95": 0.0018276999471709132,
+        "stdev": 5.221434917206625e-05
+      },
+      "storage_lower_bound_bytes": 12800,
+      "db_bytes": 180224,
+      "log_bytes": 240,
+      "capture_note": "\u5408\u6210\u53c2\u6570\uff0c\u4ec5\u7528\u4e8e\u8f6f\u4ef6\u9a8c\u8bc1\uff1b\u65f6\u95f4\u4f9d\u8d56\u4e3b\u673a\u8d1f\u8f7d\uff0c\u4e0d\u4f5c\u4e3a\u786c\u95e8\u69db"
+    }
+  ]
+}

@@ -14,6 +14,10 @@ from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import JSONResponse
 
 from cvsim.lab import network_jobs
+from cvsim.lab.engineering_run import (
+    prepare_engineering_run,
+    summarize_engineering_run,
+)
 from cvsim.lab.network_jobs import JobBusyError, JobLookupError
 from cvsim.lab.network_run import NetworkRunError
 from cvsim.lab.project_run import (
@@ -21,7 +25,7 @@ from cvsim.lab.project_run import (
     prepare_project_run,
     summarize_prepared_project,
 )
-from cvsim.tdm.errors import TdmError
+from cvsim.tdm.errors import BudgetError, TdmError
 from cvsim.tdm.network_io import diagnostic
 from cvsim.tdm.project_io import (
     ProjectDesignError,
@@ -79,9 +83,33 @@ def _json_safe(value: Any) -> Any:
 
 def _request_parts(
     body: Any,
-) -> tuple[Any, Mapping[str, Any] | None, Mapping[str, Any], Mapping[str, Any]]:
+) -> tuple[
+    Any,
+    Mapping[str, Any] | None,
+    Mapping[str, Any],
+    Mapping[str, Any],
+    Mapping[str, Any] | None,
+]:
     if not isinstance(body, Mapping):
         diag = _diag("invalid_request", "请求体必须是 JSON 对象", path="body")
+        raise _http_error(
+            422, _error_detail("invalid_request", diag["message"], diagnostics=(diag,))
+        )
+    allowed_body = {
+        "project",
+        "design",
+        "settings",
+        "overrides",
+        "model_choices",
+        "engineering",
+    }
+    unknown_body = sorted(set(map(str, body)) - allowed_body)
+    if unknown_body:
+        diag = _diag(
+            "invalid_request",
+            f"请求包含未知字段 {unknown_body[0]!r}",
+            path=f"body.{unknown_body[0]}",
+        )
         raise _http_error(
             422, _error_detail("invalid_request", diag["message"], diagnostics=(diag,))
         )
@@ -114,7 +142,15 @@ def _request_parts(
             422,
             _error_detail("invalid_model_choice", diag["message"], diagnostics=(diag,)),
         )
-    return raw, settings, overrides, model_choices
+    engineering = body.get("engineering")
+    if engineering is not None and not isinstance(engineering, Mapping):
+        diag = _diag("invalid_engineering", "engineering 必须是对象", path="engineering")
+        raise _http_error(
+            422, _error_detail("invalid_engineering", diag["message"], diagnostics=(diag,))
+        )
+    if isinstance(engineering, Mapping) and len(engineering) == 0:
+        engineering = None
+    return raw, settings, overrides, model_choices, engineering
 
 
 def _design_hint(raw: Any) -> tuple[str | None, int | None]:
@@ -148,10 +184,15 @@ def _exception_payload(
     if isinstance(exc, NetworkRunError):
         diags = list(exc.diagnostics) if exc.diagnostics else [_diag(exc.code, exc.message)]
         return exc.code, exc.message, diags, dict(exc.details), exc.suggestion
+    if isinstance(exc, BudgetError):
+        return "budget_exceeded", str(exc), [_diag("budget_exceeded", str(exc))], {}, None
     if isinstance(exc, TdmError):
         code = getattr(exc, "code", "invalid_project")
         message = getattr(exc, "message", str(exc))
-        return code, message, [_diag(code, message)], {}, None
+        location = getattr(exc, "location", "") or None
+        return code, message, [_diag(code, message, path=location)], dict(
+            getattr(exc, "details", {}) or {}
+        ), None
     return "invalid_project", str(exc), [_diag("invalid_project", str(exc))], {}, None
 
 
@@ -241,7 +282,10 @@ def _grouped_execution_order(prepared: PreparedProject) -> list[dict[str, Any]]:
     return grouped
 
 
-def _validate_success(prepared: PreparedProject) -> dict[str, Any]:
+def _validate_success(
+    prepared: PreparedProject,
+    engineering_run: Any | None = None,
+) -> dict[str, Any]:
     summary = summarize_prepared_project(prepared)
     summary.update(
         {
@@ -251,13 +295,38 @@ def _validate_success(prepared: PreparedProject) -> dict[str, Any]:
             "project": _project_metadata(prepared),
         }
     )
+    if engineering_run is not None:
+        eng_summary = _json_safe(summarize_engineering_run(engineering_run))
+        summary["engineering"] = eng_summary
+        summary["can_run"] = not engineering_run.requires_review
+        if engineering_run.requires_review:
+            diags = [
+                _diag(
+                    "calibration_review_required",
+                    item.get("message", "标定待复核")
+                    if isinstance(item, Mapping)
+                    else str(item),
+                )
+                for item in engineering_run.diagnostics
+                if isinstance(item, Mapping)
+                and item.get("code") == "calibration_review_required"
+            ] or [_diag("calibration_review_required", "接收链标定待复核")]
+            summary["diagnostics"] = list(summary.get("diagnostics", [])) + diags
+            summary["suggestion"] = "纠正 55:45 或不等响应标定后重新校验；待复核期间禁止运行。"
+            summary["error"] = _error_detail(
+                "calibration_review_required",
+                "接收链标定待复核，纠正后才能运行",
+                diagnostics=diags,
+                suggestion=summary["suggestion"],
+                details={"engineering": eng_summary},
+            )
     return summary
 
 
 @router.post("/validate")
 def project_validate(body: Any = _BODY) -> dict[str, Any]:
     try:
-        raw, settings, overrides, model_choices = _request_parts(body)
+        raw, settings, overrides, model_choices, engineering = _request_parts(body)
     except HTTPException as exc:
         detail = exc.detail if isinstance(exc.detail, Mapping) else {}
         return {
@@ -267,6 +336,19 @@ def project_validate(body: Any = _BODY) -> dict[str, Any]:
         }
     design_id, revision = _design_hint(raw)
     try:
+        if engineering is not None:
+            eng_run = prepare_engineering_run(
+                raw,
+                settings,
+                None,
+                None,
+                engineering,
+                overrides=overrides,
+                model_choices=model_choices,
+            )
+            if eng_run.project is None:
+                raise RuntimeError("工程准备缺少项目包装")
+            return _validate_success(eng_run.project, eng_run)
         prepared = prepare_project_run(
             parse_project(raw),
             settings,
@@ -296,7 +378,23 @@ def project_validate(body: Any = _BODY) -> dict[str, Any]:
 
 @router.post("/runs")
 def project_submit(body: Any = _BODY) -> JSONResponse:
-    raw, settings, overrides, model_choices = _request_parts(body)
+    raw, settings, overrides, model_choices, engineering = _request_parts(body)
+    if engineering is not None:
+        raise _http_error(
+            422,
+            _error_detail(
+                "engineering_run_unsupported",
+                "临时项目运行入口暂不支持工程配置；请使用持久实验创建工程运行",
+                diagnostics=(
+                    _diag(
+                        "engineering_run_unsupported",
+                        "临时项目运行入口暂不支持 engineering",
+                        path="body.engineering",
+                    ),
+                ),
+                details={"field": "engineering"},
+            ),
+        )
     try:
         prepared = prepare_project_run(
             parse_project(raw),

@@ -9,6 +9,7 @@
 ## 按需查阅
 
 - 启动和验证见 [README](README.md)、[测试与浏览器探针](tests/README.md) 和 [CI 配置](.github/workflows/ci.yml)。
+- 测试运行与内存：全量 Python 回归按 [分批运行 pytest](docs/agents/batched-pytest.md) 串行分批执行，避免单进程内存高水位；不要一次跑完整个 `tests/`。
 - 修改模块先读对应设计文档，[Gaussian](docs/vision-gaussian-simulator.md)、[Fock](docs/vision-fock-simulator.md)、[Bosonic](docs/vision-bosonic-simulator.md)、[MBQC](docs/vision-mbqc-simulator.md)、[Lab](docs/vision-gaussian-lab-ui.md)。
 - 设计约定见 [领域文档指引](docs/agents/domain.md)、[架构决策](docs/adr/) 和 [API 稳定性](docs/api-stability.md)。评审时读 [代码评审指南](CODE_REVIEW_GUIDE.md)。
 - 用 `gh` 管理 [GitHub Issues](docs/agents/issue-tracker.md) 和 [分类标签](docs/agents/triage-labels.md)。部署前读 [服务器说明](docs/agents/server.md)。

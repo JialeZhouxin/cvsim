@@ -76,7 +76,7 @@ uv run --frozen --extra lab python -m cvsim.lab   # 启动 http://127.0.0.1:8000
 
 自由光路工作台入口：`http://127.0.0.1:8000/static/network.html`（旧五线谱仍在 `/static/index.html`）。新工作台使用 `optical_network_v1` 文件与 `/network/*` 接口，复用 TDM 内核，支持两路循环、四源星启版与六路网络的自由搭建、保存重开和理论/单轮采样运行；验收与限制见 [`docs/architecture/cvsim-p3-baseline.md`](./docs/architecture/cvsim-p3-baseline.md)。
 
-P4 在同一工作台下方新增持久实验面板：支持 `optical_network_v2` 组合器件（封装、展开、逐件与严格等效 MZI 两种模型）、虚拟机器参数偏差与标定、重复实验批次、逐事件/逐槽推进、暂停恢复、检查点、SQLite 实验库、未来控制分支与只读导出，路由位于 `/network/machines` 与 `/network/experiments` 下。旧 `circuit_v1`、`optical_network_v1`、五线谱和 P3 临时运行保持可用；验收证据与限制见 [`docs/architecture/cvsim-p4-baseline.md`](./docs/architecture/cvsim-p4-baseline.md)。P5 的有限带宽、本振功率、光电流、ADC 与分数延时模型未包含。
+P4 在同一工作台下方新增持久实验面板：支持 `optical_network_v2` 组合器件（封装、展开、逐件与严格等效 MZI 两种模型）、虚拟机器参数偏差与标定、重复实验批次、逐事件/逐槽推进、暂停恢复、检查点、SQLite 实验库、未来控制分支与只读导出，路由位于 `/network/machines` 与 `/network/experiments` 下。旧 `circuit_v1`、`optical_network_v1`、五线谱和 P3 临时运行保持可用；验收证据与限制见 [`docs/architecture/cvsim-p4-baseline.md`](./docs/architecture/cvsim-p4-baseline.md)。P5 进一步加入有限带宽、本振功率、光电流、ADC 与分数延时工程面板，入口与证据见下文“P5 工程联合仿真入口”。
 
 ## 教程
 
@@ -131,3 +131,29 @@ uv run pre-commit install            # 一次性，之后每次 git commit 自�
 ## 许可证
 
 MIT
+
+## P5 工程联合仿真入口
+
+P5 新增的时间模、亚槽延时、强本振接收链、模拟响应、ADC、可见后验与因果前馈模块位于
+`cvsim/tdm/`（`timebase.py`、`temporal_modes.py`、`temporal_delay.py`、`receiver.py`、
+`response.py`、`digitizer.py`、`visible.py`、`engineering.py`、`engineering_runtime.py`）；
+Lab 持久工程运行位于 `cvsim/lab/engineering_run.py`，通过 `experiment_session.py`、
+`experiment_store.py`、`experiment_commands.py`、`experiment_api.py`、`project_api.py`、
+`experiment_export.py` 和 `budget.py` 接入验证、创建、槽级推进、暂停恢复、波形归档、
+过滤查询与固定提交上界导出。工作台下方新增工程面板（`engineering_panel.js`、
+`engineering_state.js`、`engineering_waveform.js`），支持延时线与接收链配置、共享本振、
+后端校验、55:45 标定待复核门控、单槽/运行/暂停/恢复、分支对比、共享时间轴波形、
+显式保留波形和 JSON/CSV 导出；导入星启版或六路网络时按实际探测器与延时线动态绑定。
+示例与验收证据见 `examples/tdm_temporal_delay.py`、`examples/tdm_engineering.py`、
+`docs/architecture/cvsim-p5-baseline.md` 和 `docs/architecture/cvsim-p5-engineering-probe.json`。
+
+```bash
+uv run --no-sync python -m examples.tdm_temporal_delay
+uv run --no-sync python -m examples.tdm_engineering
+uv run --no-sync python -m benchmarks.benchmark_tdm_p5 --baseline
+uv run --no-sync python -m pytest tests/test_tdm_engineering.py tests/test_tdm_visible.py tests/test_tdm_engineering_runtime.py tests/test_tdm_engineering_checkpoint.py tests/test_lab_engineering_acceptance.py tests/test_lab_engineering_api.py tests/test_lab_engineering_store.py -q
+node --test tests/engineering_state.test.mjs tests/engineering_waveform.test.mjs
+node tests/lab_engineering_probe.mjs
+```
+
+P5 仅覆盖 Gaussian 内核、合成参数软件验证和合成参数下的浏览器工程面板；所有无实测数据的功率、响应度、噪声、带宽、ADC 位数与抖动参数均为合成参数，不能据此得出真机达标结论。详见基线文档第 5 节。

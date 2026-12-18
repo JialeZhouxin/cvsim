@@ -315,6 +315,7 @@ class CommandService:
         if branch.get("commit_id") is None:
             try:
                 prepared = self.store.get_prepared(experiment_id)
+                engineering = self.store.get_engineering_prepared(experiment_id)
                 exp = self.store.get_experiment(experiment_id)
             except StoreError as exc:
                 raise CommandError(exc.code, exc.message, details=exc.details) from exc
@@ -323,7 +324,9 @@ class CommandService:
             # their design, so replaying the start payload must not reapply them.
             start.pop("parameter_overrides", None)
             try:
-                session = open_session(prepared, None, start)
+                session = open_session(
+                    engineering if engineering is not None else prepared, None, start
+                )
             except SessionError as exc:
                 raise CommandError(exc.code, exc.message, details=exc.details) from exc
             return session, {"commit_id": None, "version": 0}
@@ -715,6 +718,12 @@ class CommandService:
                     break
                 acc_records: list[dict[str, Any]] = []
                 acc_moments: list[dict[str, Any]] = []
+                eng_records: list[dict[str, Any]] = []
+                eng_windows: list[dict[str, Any]] = []
+                eng_waveforms: list[dict[str, Any]] = []
+                eng_controls: list[dict[str, Any]] = []
+                eng_events: list[dict[str, Any]] = []
+                eng_visible: dict[str, Any] | None = None
                 retained: dict[str, Any] | None = None
                 progressed = False
                 # Execute one complete slot (or stop at pause/cancel event boundary).
@@ -725,12 +734,25 @@ class CommandService:
                         break
                     try:
                         transition = advance(session, unit="event")
-                    except SessionError:
-                        # Settled at last setting: finish below.
-                        break
+                    except SessionError as exc:
+                        # Settled at last setting: finish below.  Any other
+                        # session error must surface as a failed command instead
+                        # of retrying the same cursor forever.
+                        if exc.code == "session_settled":
+                            break
+                        raise
                     progressed = True
                     acc_records.extend(transition.records)
                     acc_moments.extend(transition.moment_results)
+                    if transition.engineering is not None:
+                        eng = transition.engineering
+                        eng_records.extend(eng.get("records", []))
+                        eng_windows.extend(eng.get("windows", []))
+                        eng_waveforms.extend(eng.get("waveforms", []))
+                        eng_controls.extend(eng.get("controls", []))
+                        eng_events.extend(eng.get("events", []))
+                        if eng.get("visible") is not None:
+                            eng_visible = dict(eng["visible"])
                     if transition.retained is not None:
                         retained = transition.retained
                     session = transition.session
@@ -767,6 +789,22 @@ class CommandService:
                         moment_results=tuple(acc_moments),
                         retained=retained,
                         finalized=session.finalized,
+                        engineering=None
+                        if not (
+                            eng_records
+                            or eng_windows
+                            or eng_waveforms
+                            or eng_controls
+                            or eng_events
+                        )
+                        else {
+                            "records": eng_records,
+                            "windows": eng_windows,
+                            "waveforms": eng_waveforms,
+                            "controls": eng_controls,
+                            "events": eng_events,
+                            "visible": eng_visible,
+                        },
                     )
                     try:
                         commit = self.store.commit(

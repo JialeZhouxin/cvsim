@@ -1100,3 +1100,301 @@ def decode_checkpoint(bundle: CheckpointBundle, prepared: Any) -> Any:
     except (KeyError, TypeError, ValueError) as exc:
         raise CheckpointError("invalid_checkpoint", f"会话字段无效：{exc}") from exc
     return session
+
+
+# ---------------------------------------------------------------------------
+# Engineering (P5) checkpoint extension — independent version
+# ---------------------------------------------------------------------------
+
+ENGINEERING_CHECKPOINT_SCHEMA = "cvsim_engineering_checkpoint_v1"
+ENGINEERING_CHECKPOINT_VERSION = 2
+
+
+def _enc_state_array(arrays: dict[str, bytes], specs: dict[str, Any], name: str, arr: Any) -> None:
+    _add_array(arrays, specs, name, np.asarray(arr))
+
+
+def encode_engineering_checkpoint(
+    state: Any,
+    *,
+    config_fingerprint: str = "",
+    plan_version: str = "engineering_v1",
+    design_id: str = "",
+    grid_dt: float | None = None,
+    extra_meta: Mapping[str, Any] | None = None,
+) -> CheckpointBundle:
+    """Encode an engineering run state into an independent-version bundle.
+
+    Old v1 decoders reject this bundle because ``meta.schema`` is
+    :data:`ENGINEERING_CHECKPOINT_SCHEMA` (not ``CHECKPOINT_SCHEMA``).
+    The bundle reuses the same JSON metadata, array descriptions, canonical
+    hash and digest envelope as the v1 kernel checkpoints.
+    """
+    from cvsim.tdm.engineering_runtime import EngineeringRunState
+
+    if not isinstance(state, EngineeringRunState):
+        raise CheckpointError("invalid_checkpoint", "需要 EngineeringRunState 编码工程检查点")
+    arrays: dict[str, bytes] = {}
+    specs: dict[str, Any] = {}
+
+    # Delay stream inputs and outputs as registered arrays.
+    def enc_gaussian(prefix: str, g: Any) -> None:
+        if g is None:
+            return
+        _enc_state_array(arrays, specs, f"{prefix}.V", g.V)
+        _enc_state_array(arrays, specs, f"{prefix}.rbar", g.rbar)
+
+    delay = state.delay_state
+    input_meta = []
+    for slot, g in sorted(delay.input_history.items()):
+        if not isinstance(slot, int) or slot < 0:
+            raise CheckpointError("invalid_checkpoint", "输入历史槽号必须为非负整数")
+        key = f"input.{slot}"
+        enc_gaussian(key, g)
+        input_meta.append({"slot": int(slot), "nmode": int(g.nmode)})
+    output_meta = []
+    for (did, slot), g in sorted(delay.outputs.items()):
+        key = f"output.{did}.{slot}"
+        enc_gaussian(key, g)
+        output_meta.append({"delay_id": str(did), "slot": int(slot), "nmode": int(g.nmode)})
+    delay_output_meta = {
+        f"{did}\x1f{slot}": dict(meta)
+        for (did, slot), meta in sorted(delay.output_meta.items())
+    }
+
+    visible_meta = None
+    if state.visible is not None:
+        vis = state.visible
+        _enc_state_array(arrays, specs, "visible.mean", vis.mean)
+        _enc_state_array(arrays, specs, "visible.cov", vis.cov)
+        transform = dict(vis.transform)
+        transform.pop("H", None)
+        transform.pop("R", None)
+        transform.pop("zero_info", None)
+        visible_meta = {
+            "nmode": int(vis.nmode),
+            "output_ids": list(vis.output_ids),
+            "output_available_s": list(vis.output_available_s),
+            "transform": _thaw_mapping(transform),
+            "delivered": [dict(d) for d in vis.delivered],
+            "status": vis.status,
+            "reason": vis.reason,
+            "last_available_s": vis.last_available_s,
+            "version": vis.version,
+        }
+        visible_has_transform = True
+    else:
+        visible_has_transform = False
+
+    # Pending delivery / control queues are JSON-safe scalars only.
+    meta_state = {
+        "slot": int(state.slot),
+        "time_s": float(state.time_s),
+        "rng_cursor": int(state.rng_cursor),
+        "last_random_key": str(state.last_random_key),
+        "cancelled": bool(state.cancelled),
+        "delay_slot": int(delay.slot),
+        "delay_drained": bool(delay.drained),
+        "delay_max_slot": delay.max_slot,
+        "input_history": input_meta,
+        "outputs": output_meta,
+        "delay_output_meta": delay_output_meta,
+        "internal_samples": [dict(x) for x in state.internal_samples],
+        "pending_delivery": [
+            {k: (list(v) if isinstance(v, tuple) else v) for k, v in r.items()}
+            for r in state.pending_delivery
+        ],
+        "public_records": {
+            k: {kk: (list(vv) if isinstance(vv, tuple) else vv) for kk, vv in v.items()}
+            for k, v in state.public_records.items()
+        },
+        "delivered_order": list(state.delivered_order),
+        "delivered_ids": sorted(state.delivered_ids),
+        "pending_controls": [dict(c) for c in state.pending_controls],
+        "effective_controls": [dict(c) for c in state.effective_controls],
+        "visible": visible_meta,
+        "visible_has_transform": visible_has_transform,
+        "waveform_blocks": [dict(b) for b in state.waveform_blocks],
+        "events": [dict(e) for e in state.events],
+    }
+    meta: dict[str, Any] = {
+        "schema": ENGINEERING_CHECKPOINT_SCHEMA,
+        "format_version": ENGINEERING_CHECKPOINT_VERSION,
+        "kind": "engineering_session",
+        "config_fingerprint": str(config_fingerprint),
+        "plan_version": str(plan_version),
+        "design_id": str(design_id),
+        "grid_dt": grid_dt,
+        "array_specs": specs,
+        "state": meta_state,
+    }
+    if extra_meta:
+        meta["extra"] = _thaw_mapping(dict(extra_meta))
+    digest = _hash_json(meta)
+    return CheckpointBundle(meta=meta, arrays=arrays, digest=digest)
+
+
+def decode_engineering_checkpoint(
+    bundle: CheckpointBundle,
+    *,
+    expected_config_fingerprint: str | None = None,
+    expected_design_id: str | None = None,
+    expected_plan_version: str | None = None,
+) -> dict[str, Any]:
+    """Decode and validate an engineering checkpoint bundle.
+
+    Returns:
+        Mapping with ``state`` (:class:`EngineeringRunState`), ``config_fingerprint``,
+        ``plan_version``, ``design_id``, ``grid_dt`` and ``extra``.
+
+    Raises:
+        CheckpointError: on wrong schema/version, bad digest, corrupted arrays,
+            time reversal, dimension mismatch or incompatible configuration.
+    """
+    if not isinstance(bundle, CheckpointBundle):
+        raise CheckpointError("invalid_checkpoint", "需要 CheckpointBundle 解码工程检查点")
+    meta_raw = bundle.meta
+    if not isinstance(meta_raw, Mapping):
+        raise CheckpointError("invalid_checkpoint", "检查点 meta 必须是对象")
+    meta_json = _canonical_json(_thaw_mapping(meta_raw))
+    if len(meta_json.encode("utf-8")) > MAX_META_BYTES:
+        raise CheckpointError("checkpoint_too_large", "检查点 meta 超过上限")
+    meta = json.loads(meta_json)
+    if meta.get("schema") != ENGINEERING_CHECKPOINT_SCHEMA:
+        raise CheckpointError(
+            "unsupported_checkpoint_schema",
+            f"需要工程检查点 {ENGINEERING_CHECKPOINT_SCHEMA!r}，收到 {meta.get('schema')!r}",
+        )
+    if meta.get("format_version") != ENGINEERING_CHECKPOINT_VERSION:
+        raise CheckpointError("unsupported_checkpoint_version", "工程检查点版本不受支持")
+    if meta.get("kind") != "engineering_session":
+        raise CheckpointError("invalid_checkpoint", "需要 engineering_session 类型检查点")
+    if _hash_json(meta) != bundle.digest:
+        raise CheckpointError("checkpoint_bad_digest", "检查点摘要校验失败")
+    if (
+        expected_config_fingerprint is not None
+        and meta.get("config_fingerprint") != expected_config_fingerprint
+    ):
+        raise CheckpointError("incompatible_checkpoint", "工程检查点配置指纹不匹配")
+    if expected_design_id is not None and meta.get("design_id") != expected_design_id:
+        raise CheckpointError("incompatible_checkpoint", "工程检查点设计标识不匹配")
+    if expected_plan_version is not None and meta.get("plan_version") != expected_plan_version:
+        raise CheckpointError("incompatible_checkpoint", "工程检查点模型版本不匹配")
+    state_meta = meta.get("state")
+    if not isinstance(state_meta, dict):
+        raise CheckpointError("invalid_checkpoint", "检查点缺少 state")
+    loaded = _load_arrays(meta, bundle.arrays)
+
+    from cvsim.gaussian.state import GaussianState
+    from cvsim.tdm.engineering_runtime import DelayStreamState, EngineeringRunState
+
+    def dec_gaussian(prefix: str, nmode: int) -> GaussianState:
+        V = loaded[f"{prefix}.V"]
+        rbar = loaded[f"{prefix}.rbar"]
+        if V.shape != (2 * nmode, 2 * nmode) or rbar.shape != (2 * nmode,):
+            raise CheckpointError("invalid_checkpoint", f"{prefix} 数组维数不匹配")
+        if not (np.all(np.isfinite(V)) and np.all(np.isfinite(rbar))):
+            raise CheckpointError("invalid_checkpoint", f"{prefix} 含非有限值")
+        if not np.allclose(V, V.T, atol=1e-12, rtol=0.0):
+            raise CheckpointError("invalid_checkpoint", f"{prefix} 协方差不对称")
+        return GaussianState(V=V, rbar=rbar)
+
+    delay = DelayStreamState()
+    for entry in state_meta.get("input_history", []):
+        slot = int(entry["slot"])
+        nmode = int(entry["nmode"])
+        if nmode < 1 or nmode > 4096:
+            raise CheckpointError("invalid_checkpoint", "输入模式数越界")
+        delay.input_history[slot] = dec_gaussian(f"input.{slot}", nmode)
+    for entry in state_meta.get("outputs", []):
+        did = str(entry["delay_id"])
+        slot = int(entry["slot"])
+        nmode = int(entry["nmode"])
+        if nmode < 1 or nmode > 4096:
+            raise CheckpointError("invalid_checkpoint", "输出模式数越界")
+        delay.outputs[(did, slot)] = dec_gaussian(f"output.{did}.{slot}", nmode)
+    for key, value in state_meta.get("delay_output_meta", {}).items():
+        did, slot_text = key.split("\x1f")
+        delay.output_meta[(did, int(slot_text))] = dict(value)
+    delay.slot = int(state_meta.get("delay_slot", 0))
+    delay.drained = bool(state_meta.get("delay_drained", False))
+    max_slot = state_meta.get("delay_max_slot")
+    delay.max_slot = None if max_slot is None else int(max_slot)
+
+    slot = int(state_meta["slot"])
+    time_s = float(state_meta["time_s"])
+    if slot < 0 or time_s < 0.0:
+        raise CheckpointError("invalid_checkpoint", "检查点时间/槽游标不能为负")
+    # Time reversal check: committed time must be consistent with slot cursor.
+    if state_meta.get("grid_dt") is not None and float(meta["grid_dt"]) <= 0:
+        raise CheckpointError("invalid_checkpoint", "grid_dt 必须为正")
+    if slot > 0 and time_s <= 0.0:
+        raise CheckpointError("invalid_checkpoint", "时间游标倒退（slot>0 但 time_s<=0）")
+
+    visible = None
+    if state_meta.get("visible") is not None:
+        vmeta = state_meta["visible"]
+        mean = loaded["visible.mean"]
+        cov = loaded["visible.cov"]
+        nmode = int(vmeta["nmode"])
+        if mean.shape != (2 * nmode + len(vmeta["output_ids"]),) or cov.shape != (
+            mean.shape[0],
+            mean.shape[0],
+        ):
+            raise CheckpointError("invalid_checkpoint", "可见后验数组维数不匹配")
+        from cvsim.tdm.visible import VisibleState
+
+        transform = dict(vmeta.get("transform", {}))
+        # The numerical H/R are not needed for continuation of delivered-only
+        # updates when outputs already exist; mark them absent explicitly.
+        transform.pop("H", None)
+        transform.pop("R", None)
+        transform.setdefault("zero_info", [False] * len(vmeta["output_ids"]))
+        visible = VisibleState(
+            nmode=nmode,
+            mean=mean,
+            cov=cov,
+            output_ids=tuple(vmeta["output_ids"]),
+            output_available_s=tuple(float(x) for x in vmeta["output_available_s"]),
+            transform=transform,
+            delivered=[dict(d) for d in vmeta.get("delivered", [])],
+            status=str(vmeta.get("status", "available")),
+            reason=str(vmeta.get("reason", "")),
+            last_available_s=vmeta.get("last_available_s"),
+            version=str(vmeta.get("version", "visible_v1")),
+        )
+
+    def listify(record: dict[str, Any]) -> dict[str, Any]:
+        out = dict(record)
+        if "window" in out and isinstance(out["window"], list):
+            out["window"] = tuple(out["window"])
+        return out
+
+    state = EngineeringRunState(
+        slot=slot,
+        time_s=time_s,
+        delay_state=delay,
+        internal_samples=[dict(x) for x in state_meta.get("internal_samples", [])],
+        pending_delivery=[listify(r) for r in state_meta.get("pending_delivery", [])],
+        public_records={
+            k: listify(v) for k, v in state_meta.get("public_records", {}).items()
+        },
+        delivered_order=list(state_meta.get("delivered_order", [])),
+        delivered_ids=set(state_meta.get("delivered_ids", [])),
+        pending_controls=[dict(c) for c in state_meta.get("pending_controls", [])],
+        effective_controls=[dict(c) for c in state_meta.get("effective_controls", [])],
+        visible=visible,
+        rng_cursor=int(state_meta.get("rng_cursor", 0)),
+        last_random_key=str(state_meta.get("last_random_key", "")),
+        events=[dict(e) for e in state_meta.get("events", [])],
+        cancelled=bool(state_meta.get("cancelled", False)),
+        waveform_blocks=[dict(b) for b in state_meta.get("waveform_blocks", [])],
+    )
+    return {
+        "state": state,
+        "config_fingerprint": meta.get("config_fingerprint", ""),
+        "plan_version": meta.get("plan_version", ""),
+        "design_id": meta.get("design_id", ""),
+        "grid_dt": meta.get("grid_dt"),
+        "extra": meta.get("extra", {}),
+    }

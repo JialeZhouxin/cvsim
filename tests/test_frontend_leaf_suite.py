@@ -135,10 +135,11 @@ def test_leaf_test_count_matches_documented_baseline() -> None:
     added (good — update the docs' count) or one was dropped (check why).
     """
     n = len(_discover_leaf_tests())
-    assert n == 17, (
-        f"expected 17 leaf tests (9 per review §4.2/§4.3 + the 3 leaves extracted "
+    assert n == 19, (
+        f"expected 19 leaf tests (9 per review §4.2/§4.3 + the 3 leaves extracted "
         f"in §3.3: backend_panels/scan_panel/chart_frame + the 3 P3 network leaves: "
         f"network_graph/network_params/network_results + P4 hierarchy and "
-        f"experiment_state leaves), found {n}. If you added or removed one, update the count in "
+        f"experiment_state leaves + P5 engineering_state and engineering_waveform "
+        f"leaves), found {n}. If you added or removed one, update the count in "
         f"docs/review-09-18-module-boundaries.md (§4.2/§3.3) and here."
     )

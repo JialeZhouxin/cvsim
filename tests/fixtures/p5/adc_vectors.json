@@ -1,0 +1,8 @@
+{
+  "schema": "adc_vectors_v1",
+  "note": "合成参数，仅用于软件验证",
+  "adc": {"bits": 2, "vmin": -1.0, "vmax": 1.0, "encoding": "synthetic_equal_width"},
+  "voltages": [-1.0, -0.5, 0.0, 0.5, 1.0],
+  "expected_codes": [0, 1, 2, 3, 3],
+  "expected_saturated": [false, false, false, false, true]
+}

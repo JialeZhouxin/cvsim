@@ -235,7 +235,7 @@ def sample_batches(
         from cvsim.tdm.budget import enforce_stream_budget, estimate_stream_memory
 
         budget = config.budget_bytes
-        budget_kwargs = {
+        budget_kwargs: dict[str, Any] = {
             "slots": slots,
             "repeats": len(ids),
             "sampled_event_count": len(sampled_keys),
