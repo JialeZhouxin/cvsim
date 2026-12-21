@@ -89,6 +89,7 @@ def _request_parts(
     Mapping[str, Any],
     Mapping[str, Any],
     Mapping[str, Any] | None,
+    Mapping[str, Any] | None,
 ]:
     if not isinstance(body, Mapping):
         diag = _diag("invalid_request", "请求体必须是 JSON 对象", path="body")
@@ -102,6 +103,7 @@ def _request_parts(
         "overrides",
         "model_choices",
         "engineering",
+        "signal_graph",
     }
     unknown_body = sorted(set(map(str, body)) - allowed_body)
     if unknown_body:
@@ -150,7 +152,16 @@ def _request_parts(
         )
     if isinstance(engineering, Mapping) and len(engineering) == 0:
         engineering = None
-    return raw, settings, overrides, model_choices, engineering
+    signal_graph = body.get("signal_graph")
+    if signal_graph is not None and not isinstance(signal_graph, Mapping):
+        diag = _diag("invalid_signal_graph", "signal_graph 必须是对象", path="signal_graph")
+        raise _http_error(
+            422,
+            _error_detail("invalid_signal_graph", diag["message"], diagnostics=(diag,)),
+        )
+    if isinstance(signal_graph, Mapping) and len(signal_graph) == 0:
+        signal_graph = None
+    return raw, settings, overrides, model_choices, engineering, signal_graph
 
 
 def _design_hint(raw: Any) -> tuple[str | None, int | None]:
@@ -190,9 +201,40 @@ def _exception_payload(
         code = getattr(exc, "code", "invalid_project")
         message = getattr(exc, "message", str(exc))
         location = getattr(exc, "location", "") or None
-        return code, message, [_diag(code, message, path=location)], dict(
-            getattr(exc, "details", {}) or {}
-        ), None
+        to_diag = getattr(exc, "to_diagnostic", None)
+        if callable(to_diag):
+            try:
+                diag = dict(to_diag())
+            except Exception:  # noqa: BLE001 - fall back to plain diagnostic
+                diag = None
+            if diag is not None:
+                diag.setdefault("code", code)
+                diag["message"] = str(exc)
+                if not diag.get("path") and location:
+                    diag["path"] = location
+                return code, message, [_json_safe(diag)], _json_safe(
+                    dict(getattr(exc, "details", {}) or {})
+                ), None
+        diag = _diag(code, message, path=location)
+        for key in (
+            "source_instance",
+            "source_port",
+            "target_instance",
+            "target_port",
+            "instance",
+            "port",
+        ):
+            value = getattr(exc, key, None)
+            if value is not None:
+                diag[key] = value
+        details = dict(getattr(exc, "details", {}) or {})
+        for key in ("port", "missing", "missing_conditions", "mismatch_model"):
+            value = details.get(key)
+            if value is not None and diag.get(key) is None:
+                diag[key] = _json_safe(value)
+        if details:
+            diag["details"] = _json_safe(details)
+        return code, message, [_json_safe(diag)], _json_safe(details), None
     return "invalid_project", str(exc), [_diag("invalid_project", str(exc))], {}, None
 
 
@@ -299,6 +341,39 @@ def _validate_success(
         eng_summary = _json_safe(summarize_engineering_run(engineering_run))
         summary["engineering"] = eng_summary
         summary["can_run"] = not engineering_run.requires_review
+        signal_plan = getattr(engineering_run, "signal_plan", None)
+        if signal_plan is not None:
+            signal_caps = _json_safe(dict(signal_plan.capabilities))
+            summary["signal_capabilities"] = signal_caps
+            summary["signal_plan"] = _json_safe(signal_plan.to_dict())
+            eng_summary["signal_capabilities"] = signal_caps
+            eng_summary["signal_plan"] = summary["signal_plan"]
+            control_cap = signal_caps.get("engineering_window_control", {})
+            if signal_plan.control_targets and not control_cap.get("available", False):
+                reason = str(
+                    control_cap.get("reason")
+                    or "工程窗口控制尚未接入执行调度（not wired）"
+                )
+                summary["can_run"] = False
+                diags = list(summary.get("diagnostics", [])) + [
+                    _diag("engineering_window_control_unavailable", reason)
+                ]
+                summary["diagnostics"] = diags
+                summary["suggestion"] = (
+                    "信号图已通过结构与因果校验，但窗口控制尚未接入执行调度；"
+                    "当前可保存项目或仅做只读预览，不能宣称可运行。"
+                )
+                summary["error"] = _error_detail(
+                    "engineering_window_control_unavailable",
+                    reason,
+                    diagnostics=diags,
+                    suggestion=summary["suggestion"],
+                    details={
+                        "capabilities": signal_caps,
+                        "alternatives": control_cap.get("alternatives", []),
+                        "signal_plan": summary["signal_plan"],
+                    },
+                )
         if engineering_run.requires_review:
             diags = [
                 _diag(
@@ -326,7 +401,7 @@ def _validate_success(
 @router.post("/validate")
 def project_validate(body: Any = _BODY) -> dict[str, Any]:
     try:
-        raw, settings, overrides, model_choices, engineering = _request_parts(body)
+        raw, settings, overrides, model_choices, engineering, signal_graph = _request_parts(body)
     except HTTPException as exc:
         detail = exc.detail if isinstance(exc.detail, Mapping) else {}
         return {
@@ -336,6 +411,27 @@ def project_validate(body: Any = _BODY) -> dict[str, Any]:
         }
     design_id, revision = _design_hint(raw)
     try:
+        if isinstance(raw, Mapping) and raw.get("schema") == "engineering_project_v2":
+            from cvsim.tdm.engineering import EngineeringError, unpack_signal_project
+
+            if engineering is not None or signal_graph is not None:
+                raise EngineeringError(
+                    "engineering_project_v2 已内含 engineering 与 signal_graph，不能同时重复提供",
+                    code="duplicate_definition",
+                    location="body",
+                )
+            project_raw, embedded_engineering, embedded_graph = unpack_signal_project(raw)
+            raw = project_raw
+            engineering = embedded_engineering
+            signal_graph = embedded_graph
+        if signal_graph is not None and engineering is None:
+            from cvsim.tdm.engineering import EngineeringError
+
+            raise EngineeringError(
+                "提供 signal_graph 时必须同时提供 engineering 配置",
+                code="missing_field",
+                location="engineering",
+            )
         if engineering is not None:
             eng_run = prepare_engineering_run(
                 raw,
@@ -345,6 +441,7 @@ def project_validate(body: Any = _BODY) -> dict[str, Any]:
                 engineering,
                 overrides=overrides,
                 model_choices=model_choices,
+                signal_graph=signal_graph,
             )
             if eng_run.project is None:
                 raise RuntimeError("工程准备缺少项目包装")
@@ -378,8 +475,8 @@ def project_validate(body: Any = _BODY) -> dict[str, Any]:
 
 @router.post("/runs")
 def project_submit(body: Any = _BODY) -> JSONResponse:
-    raw, settings, overrides, model_choices, engineering = _request_parts(body)
-    if engineering is not None:
+    raw, settings, overrides, model_choices, engineering, signal_graph = _request_parts(body)
+    if engineering is not None or signal_graph is not None:
         raise _http_error(
             422,
             _error_detail(

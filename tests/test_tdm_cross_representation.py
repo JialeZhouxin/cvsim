@@ -1057,3 +1057,181 @@ def test_bosonic_mode_order_permutation_and_multicomponent_moments() -> None:
     projected = bosonic_to_gaussian(mixture, allow_moment_projection=True)
     assert np.allclose(projected.state.rbar, m.rbar, atol=1e-12)
     assert np.allclose(projected.state.V, m.covariance, atol=1e-12)
+
+
+def test_v15_support_matrix_coherent_squeezed_swap_and_negatives() -> None:
+    # Supported combinations: Gaussian <-> single-component Bosonic exact;
+    # Gaussian/Bosonic -> Fock truncated with convergence report; Fock ->
+    # Gaussian explicit moment projection.
+    inputs = {
+        "coherent": GaussianState.coherent(0.45 - 0.2j),
+        "squeezed": GaussianState.displaced_squeezed(0.2 + 0.1j, 0.25, 0.3),
+    }
+    for g_state in inputs.values():
+        b_res = gaussian_to_bosonic(g_state)
+        assert b_res.report.evidence == EVIDENCE_EXACT
+        b_state = b_res.state
+        m_g = comparable_moments(g_state, "gaussian")
+        m_b = comparable_moments(b_state, "bosonic")
+        assert np.allclose(m_b.covariance, m_g.covariance, atol=1e-12)
+
+        # Independent direct conversion versus program dispatch must agree.
+        direct = gaussian_to_fock(
+            g_state,
+            cutoff=24,
+            policy=TruncationPolicy(warn_tail=1e-12, fail_tail=1e-6),
+        )
+        dispatched = run_cross_representation_program(
+            g_state,
+            source_rep="gaussian",
+            target_rep="fock",
+            cutoff=24,
+            policy=TruncationPolicy(warn_tail=1e-12, fail_tail=1e-6),
+            run_mode="state",
+        )
+        assert dispatched.report is not None
+        assert dispatched.report.evidence == EVIDENCE_TRUNCATED
+        assert np.allclose(dispatched.state.rho, direct.state.rho, atol=1e-12)
+        m_f = comparable_moments(direct.state, "fock")
+        assert np.allclose(m_f.rbar, m_g.rbar, atol=1e-6)
+        assert np.allclose(m_f.covariance, m_g.covariance, atol=1e-6)
+
+        # Bosonic source produces the same truncated Fock density.
+        via_bosonic = run_cross_representation_program(
+            b_state,
+            source_rep="bosonic",
+            target_rep="fock",
+            cutoff=24,
+            policy=TruncationPolicy(warn_tail=1e-12, fail_tail=1e-6),
+            run_mode="state",
+        )
+        assert np.allclose(via_bosonic.state.rho, direct.state.rho, atol=1e-10)
+        # Back conversion is explicit moment projection.
+        back = convert_state(
+            direct.state,
+            "fock",
+            "gaussian",
+            allow_lossy=True,
+        )
+        assert back.report.evidence == EVIDENCE_MOMENT_PROJECTION
+        assert np.allclose(
+            comparable_moments(back.state, "gaussian").covariance,
+            m_g.covariance,
+            atol=1e-6,
+        )
+        # Moments and measurement distributions agree across all three reps.
+        pnr_g = measurement_distribution(
+            g_state, "gaussian", kind="pnr", mode=0, cutoff=24
+        )
+        pnr_b = measurement_distribution(
+            b_state, "bosonic", kind="pnr", mode=0, cutoff=24
+        )
+        pnr_f = measurement_distribution(
+            direct.state, "fock", kind="pnr", mode=0, cutoff=24
+        )
+        assert np.allclose(pnr_g.probabilities, pnr_b.probabilities, atol=1e-8)
+        assert np.allclose(pnr_g.probabilities, pnr_f.probabilities, atol=1e-8)
+        for phi in (0.0, 0.4):
+            h_g = measurement_distribution(
+                g_state, "gaussian", kind="homodyne", mode=0, phi=phi
+            )
+            h_b = measurement_distribution(
+                b_state, "bosonic", kind="homodyne", mode=0, phi=phi
+            )
+            h_f = measurement_distribution(
+                direct.state, "fock", kind="homodyne", mode=0, phi=phi
+            )
+            assert h_b.mean == pytest.approx(h_g.mean, abs=1e-10)
+            assert h_b.variance == pytest.approx(h_g.variance, abs=1e-10)
+            assert h_f.mean == pytest.approx(h_g.mean, abs=1e-5)
+            assert h_f.variance == pytest.approx(h_g.variance, abs=1e-5)
+
+    # Truncation convergence for squeezed input (slower tail than coherent).
+    squeezed = GaussianState.squeezed(0.3, 0.2)
+    tails = []
+    for cutoff in (10, 16, 24):
+        conv = gaussian_to_fock(
+            squeezed,
+            cutoff=cutoff,
+            policy=TruncationPolicy(warn_tail=1e-16, fail_tail=1.0),
+        )
+        tails.append(conv.report.truncation_tail)
+        assert conv.report.cutoff == cutoff
+        assert conv.report.evidence == EVIDENCE_TRUNCATED
+    assert tails[0] > tails[1] > tails[2]
+    assert tails[2] < 1e-6
+
+    # Two-mode swap/mode order across representations.
+    a0, a1 = 0.35 - 0.1j, -0.2 + 0.25j
+    g2 = GaussianState.coherent(a0, nmode=2, mode=0)
+    g2 = bosonic_gaussian_displace(g2, a1, mode=1)
+    swapped_g = gaussian_to_bosonic(g2, mode_order=(1, 0))
+    mg_swap = comparable_moments(swapped_g.state, "bosonic")
+    mg_orig = comparable_moments(g2, "gaussian")
+    perm = [1, 0, 3, 2]
+    assert np.allclose(mg_swap.covariance, mg_orig.covariance[np.ix_(perm, perm)], atol=1e-12)
+    f2 = _fock_coherent_2mode(a0, a1, 16)
+    f2_swapped = run_cross_representation_program(
+        f2,
+        source_rep="fock",
+        target_rep="fock",
+        mode_order=(1, 0),
+        run_mode="state",
+    )
+    assert f2_swapped.report is not None
+    assert f2_swapped.report.mode_order == (1, 0)
+    p_orig = np.abs(f2.amps) ** 2
+    p_orig = p_orig.reshape(16, 16)
+    p_swap = np.abs(f2_swapped.state.amps) ** 2
+    p_swap = p_swap.reshape(16, 16)
+    assert np.allclose(p_swap, p_orig.T, atol=1e-12)
+
+    # Fock squeeze phase adaptation: gate phi follows Gaussian covariance
+    # convention, while FockState.squeezed takes amplitude phase 2*phi.
+    gate = GateOp("squeeze", {"r": 0.2, "phi": 0.3})
+    f_sq = apply_cross_rep_gate(FockState.vacuum(30), "fock", gate)
+    g_sq = apply_cross_rep_gate(GaussianState.vacuum(), "gaussian", gate)
+    mf_sq = comparable_moments(f_sq, "fock")
+    mg_sq = comparable_moments(g_sq, "gaussian")
+    assert np.allclose(mf_sq.covariance, mg_sq.covariance, atol=1e-6)
+    direct_f_sq = FockState.squeezed(30, 0.2, 0.6)
+    direct_conv = fock_to_gaussian(direct_f_sq, allow_lossy=True)
+    assert np.allclose(direct_conv.state.V, g_sq.V, atol=1e-6)
+    wrong_phase = FockState.squeezed(30, 0.2, 0.3)
+    wrong_conv = fock_to_gaussian(wrong_phase, allow_lossy=True)
+    assert not np.allclose(wrong_conv.state.V, g_sq.V, atol=1e-3)
+
+    # Negative cases: Fock->Bosonic unsupported, multi-mode Fock homodyne
+    # rejected, mixed/non-native gate dispatch rejected, 3-mode Fock refused.
+    _expect_error(
+        "unsupported_conversion",
+        convert_state,
+        FockState.vacuum(8),
+        "fock",
+        "bosonic",
+    )
+    _expect_error(
+        "unsupported_measurement",
+        run_cross_representation_program,
+        _fock_coherent_2mode(0.2, 0.1, 8),
+        source_rep="fock",
+        run_mode="measure",
+    )
+    _expect_error(
+        "unsupported_gate",
+        run_cross_representation_program,
+        GaussianState.vacuum(),
+        source_rep="gaussian",
+        target_rep="bosonic",
+        gates=[GateOp("kerr", {"chi": 0.1})],
+        run_mode="state",
+    )
+    _expect_error(
+        "unsupported_mode_count",
+        run_cross_representation_program,
+        FockState.vacuum(4, nmode=3),
+        source_rep="fock",
+        target_rep="gaussian",
+        allow_lossy_conversion=True,
+        run_mode="state",
+    )

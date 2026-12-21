@@ -1,0 +1,1976 @@
+{
+  "format": "cvsim_p7_benchmark_v1",
+  "note": "合成参数，仅用于软件验证；时间依赖主机负载，不作为硬门槛",
+  "slots_requested": [
+    257,
+    514,
+    1028
+  ],
+  "repeats": 3,
+  "warmup": 1,
+  "timing_clock": "time.perf_counter",
+  "environment": {
+    "platform": "Windows-10-10.0.19045-SP0",
+    "python": "3.13.5",
+    "numpy": "2.5.1",
+    "host": "nqctek20250625DH",
+    "cpu_count": 4,
+    "thread_env": {
+      "OMP_NUM_THREADS": null,
+      "OPENBLAS_NUM_THREADS": null,
+      "MKL_NUM_THREADS": null,
+      "NUMEXPR_NUM_THREADS": null,
+      "VECLIB_MAXIMUM_THREADS": null
+    },
+    "thread_env_note": "未设置的环境变量记为 null，表示使用库默认线程数；结果受 BLAS/OpenMP 线程数影响"
+  },
+  "cases": [
+    {
+      "case": "incremental_resource_accounting",
+      "slots": 48,
+      "change_slot": 24,
+      "repeats": 3,
+      "warmup": 1,
+      "runner_setup": {
+        "count": 3,
+        "median_s": 0.09219459991436452,
+        "p95_s": 0.1126646000193432,
+        "max_s": 0.1126646000193432,
+        "min_s": 0.09097970009315759,
+        "mean_s": 0.09861296667562176,
+        "total_s": 0.2958389000268653
+      },
+      "apply_cold": {
+        "count": 3,
+        "median_s": 0.043596699950285256,
+        "p95_s": 0.07060120010282844,
+        "max_s": 0.07060120010282844,
+        "min_s": 0.037704700022004545,
+        "mean_s": 0.05063420002503941,
+        "total_s": 0.15190260007511824
+      },
+      "apply_plan_cache_hit": {
+        "count": 3,
+        "median_s": 0.04526169993914664,
+        "p95_s": 0.05373309995047748,
+        "max_s": 0.05373309995047748,
+        "min_s": 0.04424100008327514,
+        "mean_s": 0.04774526665763309,
+        "total_s": 0.14323579997289926
+      },
+      "apply_disabled_full_fallback": {
+        "count": 3,
+        "median_s": 0.10276400006841868,
+        "p95_s": 0.10652739997021854,
+        "max_s": 0.10652739997021854,
+        "min_s": 0.08207339991349727,
+        "mean_s": 0.09712159998404483,
+        "total_s": 0.2913647999521345
+      },
+      "full_reference": {
+        "count": 3,
+        "median_s": 0.08299669995903969,
+        "p95_s": 0.11725410004146397,
+        "max_s": 0.11725410004146397,
+        "min_s": 0.07969969999976456,
+        "mean_s": 0.09331683333342274,
+        "total_s": 0.2799505000002682
+      },
+      "end_to_end_first_change": {
+        "count": 3,
+        "median_s": 0.15626129996962845,
+        "p95_s": 0.16158090019598603,
+        "max_s": 0.16158090019598603,
+        "min_s": 0.12989929993636906,
+        "mean_s": 0.14924716670066118,
+        "total_s": 0.44774150010198355
+      },
+      "speedup_apply_cold_vs_full": 1.9037381281996928,
+      "speedup_disabled_vs_full": 0.8076437264390426,
+      "verification_matches_full": true,
+      "verification_max_abs_difference": 0.0,
+      "mode": "incremental",
+      "checkpoint_used": 24,
+      "recomputed_from_slot": 24,
+      "reused_slots": 24,
+      "replayed_slots": 0,
+      "recomputed_slots": 24,
+      "budget_estimate": {
+        "slots": 48,
+        "mode_peak": 3,
+        "stream_peak_bytes": 163048,
+        "timeline_bytes": 106944,
+        "aggregate_tuples_bytes": 106944,
+        "moment_result_bytes": 0,
+        "result_records_bytes": 8640,
+        "result_events_bytes": 98304,
+        "snapshot_state_bytes": 45392,
+        "snapshot_retention": {
+          "requested_slots": [
+            0,
+            12,
+            24
+          ],
+          "retained_slots": [
+            0,
+            12,
+            24
+          ],
+          "evicted_slots": [],
+          "retained_bytes": 136176,
+          "requested_bytes": 136176,
+          "snapshot_budget_bytes": null,
+          "policy": "latest"
+        },
+        "snapshots_retained_bytes": 136176,
+        "estimated_peak_bytes": 620056,
+        "budget_bytes": null,
+        "breakdown_bytes": {
+          "stream": 163048,
+          "timeline": 106944,
+          "aggregate_tuples": 106944,
+          "moment_results": 0,
+          "result_records": 8640,
+          "result_events": 98304,
+          "snapshots_retained": 136176
+        }
+      },
+      "tiny_budget_rejected_before_allocation": true,
+      "snapshot_report": {
+        "requested_slots": [
+          0,
+          12,
+          24
+        ],
+        "retained_slots": [
+          24
+        ],
+        "evicted_slots": [
+          0,
+          12
+        ],
+        "retained_bytes": 81448,
+        "snapshot_budget_bytes": 81448,
+        "snapshot_policy": "latest",
+        "budget_preflight": {
+          "slots": 48,
+          "mode_peak": 3,
+          "stream_peak_bytes": 163048,
+          "timeline_bytes": 106944,
+          "aggregate_tuples_bytes": 106944,
+          "moment_result_bytes": 0,
+          "result_records_bytes": 8640,
+          "result_events_bytes": 98304,
+          "snapshot_state_bytes": 45392,
+          "snapshot_retention": {
+            "requested_slots": [
+              0,
+              12,
+              24
+            ],
+            "retained_slots": [
+              24
+            ],
+            "evicted_slots": [
+              0,
+              12
+            ],
+            "retained_bytes": 45392,
+            "requested_bytes": 136176,
+            "snapshot_budget_bytes": 81448,
+            "policy": "latest"
+          },
+          "snapshots_retained_bytes": 45392,
+          "estimated_peak_bytes": 529272,
+          "budget_bytes": null,
+          "breakdown_bytes": {
+            "stream": 163048,
+            "timeline": 106944,
+            "aggregate_tuples": 106944,
+            "moment_results": 0,
+            "result_records": 8640,
+            "result_events": 98304,
+            "snapshots_retained": 45392
+          }
+        }
+      },
+      "notes": [
+        "warmup iterations are excluded from the timing statistics",
+        "disabled apply runs the strict full path and reports fallback_reason=incremental_disabled"
+      ]
+    },
+    {
+      "case": "incremental_stream_batched_snapshots",
+      "slots": 64,
+      "batch_size": 8,
+      "repeats": 3,
+      "warmup": 1,
+      "timing": {
+        "count": 3,
+        "median_s": 0.08914860000368208,
+        "p95_s": 0.10244460008107126,
+        "max_s": 0.10244460008107126,
+        "min_s": 0.08010049990843982,
+        "mean_s": 0.09056456666439772,
+        "total_s": 0.27169369999319315
+      },
+      "accounting": {
+        "slots": 64,
+        "batch_size": 8,
+        "batches": 8,
+        "records_delivered": 64,
+        "events_delivered": 512,
+        "moment_results_delivered": 0,
+        "records_retained": 0,
+        "events_retained": 0,
+        "moment_results_retained": 0
+      },
+      "batch_record_lengths_last_run": [
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8,
+        8
+      ],
+      "snapshots_unbounded": [
+        0,
+        16,
+        32,
+        48,
+        64
+      ],
+      "snapshot_budget_report": {
+        "requested_slots": [
+          0,
+          16,
+          32,
+          48,
+          64
+        ],
+        "retained_slots": [
+          64
+        ],
+        "evicted_slots": [
+          0,
+          16,
+          32,
+          48
+        ],
+        "retained_bytes": 904,
+        "snapshot_budget_bytes": 904,
+        "snapshot_policy": "latest"
+      },
+      "snapshot_budget_retained_slots": [
+        64
+      ],
+      "estimate_full_return": {
+        "slots": 64,
+        "mode_peak": 3,
+        "stream_peak_bytes": 5316,
+        "timeline_bytes": 142592,
+        "aggregate_tuples_bytes": 142592,
+        "moment_result_bytes": 0,
+        "result_records_bytes": 11520,
+        "result_events_bytes": 131072,
+        "snapshot_state_bytes": 336,
+        "snapshot_retention": {
+          "requested_slots": [
+            0,
+            16,
+            32,
+            48,
+            64
+          ],
+          "retained_slots": [
+            0,
+            16,
+            32,
+            48,
+            64
+          ],
+          "evicted_slots": [],
+          "retained_bytes": 1680,
+          "requested_bytes": 1680,
+          "snapshot_budget_bytes": null,
+          "policy": "latest"
+        },
+        "snapshots_retained_bytes": 1680,
+        "estimated_peak_bytes": 434772,
+        "budget_bytes": null,
+        "breakdown_bytes": {
+          "stream": 5316,
+          "timeline": 142592,
+          "aggregate_tuples": 142592,
+          "moment_results": 0,
+          "result_records": 11520,
+          "result_events": 131072,
+          "snapshots_retained": 1680
+        }
+      },
+      "estimate_stream": {
+        "slots": 64,
+        "mode_peak": 3,
+        "stream_peak_bytes": 5316,
+        "timeline_bytes": 0,
+        "aggregate_tuples_bytes": 0,
+        "moment_result_bytes": 0,
+        "result_records_bytes": 0,
+        "result_events_bytes": 0,
+        "snapshot_state_bytes": 336,
+        "snapshot_retention": {
+          "requested_slots": [
+            0,
+            16,
+            32,
+            48,
+            64
+          ],
+          "retained_slots": [
+            0,
+            16,
+            32,
+            48,
+            64
+          ],
+          "evicted_slots": [],
+          "retained_bytes": 1680,
+          "requested_bytes": 1680,
+          "snapshot_budget_bytes": null,
+          "policy": "latest"
+        },
+        "snapshots_retained_bytes": 0,
+        "estimated_peak_bytes": 5316,
+        "budget_bytes": null,
+        "breakdown_bytes": {
+          "stream": 5316,
+          "timeline": 0,
+          "aggregate_tuples": 0,
+          "moment_results": 0,
+          "result_records": 0,
+          "result_events": 0,
+          "snapshots_retained": 0
+        }
+      },
+      "tiny_budget_rejected_before_allocation": true
+    },
+    {
+      "case": "grouping_resource_accounting",
+      "repeats": 3,
+      "warmup": 1,
+      "independent_four_channel": {
+        "slots": 6,
+        "dense": {
+          "count": 3,
+          "median_s": 0.01673620007932186,
+          "p95_s": 0.019389200024306774,
+          "max_s": 0.019389200024306774,
+          "min_s": 0.014929400058463216,
+          "mean_s": 0.017018266720697284,
+          "total_s": 0.05105480016209185
+        },
+        "grouped": {
+          "count": 3,
+          "median_s": 0.023464599973522127,
+          "p95_s": 0.026254299911670387,
+          "max_s": 0.026254299911670387,
+          "min_s": 0.022470699972473085,
+          "mean_s": 0.0240631999525552,
+          "total_s": 0.0721895998576656
+        },
+        "speedup_grouped_vs_dense": 0.7132531600030381,
+        "same_final_modes": true,
+        "final_V_max_abs_diff": 0.0,
+        "final_rbar_max_abs_diff": 0.0,
+        "final_modes": 24,
+        "group_count": 24,
+        "peak_grouped_covariance_bytes": 768,
+        "peak_single_covariance_bytes": 18432,
+        "peak_covariance_byte_ratio": 24.0
+      },
+      "merge_split": {
+        "slots": 3,
+        "dense": {
+          "count": 3,
+          "median_s": 0.011664299992844462,
+          "p95_s": 0.011666500009596348,
+          "max_s": 0.011666500009596348,
+          "min_s": 0.010140199912711978,
+          "mean_s": 0.011156999971717596,
+          "total_s": 0.03347099991515279
+        },
+        "grouped": {
+          "count": 3,
+          "median_s": 0.009139300091192126,
+          "p95_s": 0.010367800015956163,
+          "max_s": 0.010367800015956163,
+          "min_s": 0.008809200022369623,
+          "mean_s": 0.009438766709839305,
+          "total_s": 0.028316300129517913
+        },
+        "same_final_modes": true,
+        "final_V_max_abs_diff": 0.0,
+        "merge_count": 6,
+        "split_count": 6,
+        "same_group_merge_count": 0,
+        "merge_copy_bytes": 1152,
+        "split_copy_bytes": 768,
+        "split_scan_entries": 48,
+        "merge_events_retained": 6,
+        "split_attempts_retained": 6,
+        "merge_events_limit": 256,
+        "split_attempts_limit": 256
+      },
+      "stream_two_path_64": {
+        "slots": 64,
+        "timing": {
+          "count": 3,
+          "median_s": 0.0674591000424698,
+          "p95_s": 0.06933450000360608,
+          "max_s": 0.06933450000360608,
+          "min_s": 0.06410259997937828,
+          "mean_s": 0.06696540000848472,
+          "total_s": 0.20089620002545416
+        },
+        "accounting": {
+          "legacy_full_return": false,
+          "records_delivered": 64,
+          "records_retained": 0,
+          "record_batches": 10,
+          "events_delivered": 320,
+          "events_retained": 0,
+          "event_batches": 16,
+          "snapshots_requested": [
+            0,
+            32,
+            64
+          ],
+          "snapshots_retained": [
+            0,
+            32,
+            64
+          ],
+          "snapshots_evicted": [],
+          "snapshots_bytes": 31296,
+          "snapshot_policy": "latest",
+          "budget_preflight": {
+            "slots": 64,
+            "mode_peak": 3,
+            "stream_peak_bytes": 216744,
+            "records_retained_bytes": 0,
+            "events_retained_bytes": 0,
+            "diagnostics_bytes": 147456,
+            "merge_copy_bytes": 672,
+            "split_copy_bytes": 672,
+            "snapshot_state_bytes": 336,
+            "snapshot_retention": {
+              "requested_slots": [
+                0,
+                32,
+                64
+              ],
+              "retained_slots": [
+                0,
+                32,
+                64
+              ],
+              "evicted_slots": [],
+              "retained_bytes": 1008,
+              "requested_bytes": 1008,
+              "snapshot_budget_bytes": null,
+              "policy": "latest"
+            },
+            "snapshots_retained_bytes": 1008,
+            "estimated_peak_bytes": 366552,
+            "budget_bytes": null,
+            "breakdown_bytes": {
+              "stream": 216744,
+              "records_retained": 0,
+              "events_retained": 0,
+              "diagnostics": 147456,
+              "merge_copy": 672,
+              "split_copy": 672,
+              "snapshots_retained": 1008
+            }
+          }
+        },
+        "records_last_run": 64,
+        "events_last_run": 320,
+        "final_active_modes": 2,
+        "legacy_estimate": {
+          "slots": 64,
+          "mode_peak": 3,
+          "stream_peak_bytes": 216744,
+          "records_retained_bytes": 11520,
+          "events_retained_bytes": 131072,
+          "diagnostics_bytes": 147456,
+          "merge_copy_bytes": 672,
+          "split_copy_bytes": 672,
+          "snapshot_state_bytes": 336,
+          "snapshot_retention": {
+            "requested_slots": [
+              0,
+              32,
+              64
+            ],
+            "retained_slots": [
+              0,
+              32,
+              64
+            ],
+            "evicted_slots": [],
+            "retained_bytes": 1008,
+            "requested_bytes": 1008,
+            "snapshot_budget_bytes": null,
+            "policy": "latest"
+          },
+          "snapshots_retained_bytes": 1008,
+          "estimated_peak_bytes": 509144,
+          "budget_bytes": null,
+          "breakdown_bytes": {
+            "stream": 216744,
+            "records_retained": 11520,
+            "events_retained": 131072,
+            "diagnostics": 147456,
+            "merge_copy": 672,
+            "split_copy": 672,
+            "snapshots_retained": 1008
+          }
+        },
+        "stream_estimate": {
+          "slots": 64,
+          "mode_peak": 3,
+          "stream_peak_bytes": 216744,
+          "records_retained_bytes": 0,
+          "events_retained_bytes": 0,
+          "diagnostics_bytes": 147456,
+          "merge_copy_bytes": 672,
+          "split_copy_bytes": 672,
+          "snapshot_state_bytes": 336,
+          "snapshot_retention": {
+            "requested_slots": [
+              0,
+              32,
+              64
+            ],
+            "retained_slots": [
+              0,
+              32,
+              64
+            ],
+            "evicted_slots": [],
+            "retained_bytes": 1008,
+            "requested_bytes": 1008,
+            "snapshot_budget_bytes": null,
+            "policy": "latest"
+          },
+          "snapshots_retained_bytes": 1008,
+          "estimated_peak_bytes": 366552,
+          "budget_bytes": null,
+          "breakdown_bytes": {
+            "stream": 216744,
+            "records_retained": 0,
+            "events_retained": 0,
+            "diagnostics": 147456,
+            "merge_copy": 672,
+            "split_copy": 672,
+            "snapshots_retained": 1008
+          }
+        },
+        "tiny_budget_rejected_before_allocation": true
+      },
+      "weak_1e_300_counterexample_kept_unsplit": true
+    },
+    {
+      "case": "local_refinement_resource_accounting",
+      "slots": 6,
+      "start_slot": 2,
+      "repeats": 3,
+      "warmup": 1,
+      "local": {
+        "count": 3,
+        "median_s": 0.006024800008162856,
+        "p95_s": 0.006085600005462766,
+        "max_s": 0.006085600005462766,
+        "min_s": 0.005847399937920272,
+        "mean_s": 0.005985933317181964,
+        "total_s": 0.017957799951545894
+      },
+      "full": {
+        "count": 3,
+        "median_s": 0.00825829990208149,
+        "p95_s": 0.009535799967125058,
+        "max_s": 0.009535799967125058,
+        "min_s": 0.007560599944554269,
+        "mean_s": 0.008451566604586938,
+        "total_s": 0.025354699813760817
+      },
+      "speedup_local_vs_full": 1.370717682062893,
+      "matches_full_same_model_grid_delivery": true,
+      "reused_prefix_slots": 2,
+      "recomputed_from_slot": 2,
+      "checkpoint_used": 2,
+      "checkpoint_budget_retention": {
+        "requested_slots": [
+          0,
+          2,
+          4
+        ],
+        "retained_slots": [
+          4
+        ],
+        "evicted_slots": [
+          0,
+          2
+        ],
+        "retained_bytes": 4143,
+        "sizes_bytes": {
+          "0": 1266,
+          "2": 4128,
+          "4": 4143
+        },
+        "budget_bytes": 4143,
+        "policy": "latest"
+      },
+      "bounded_checkpoint_used": null,
+      "bounded_records_match_full": true,
+      "bounded_waveforms_match_full": true,
+      "bounded_windows_match_full": true,
+      "tiny_checkpoint_budget_rejected": true
+    },
+    {
+      "case": "xingqi_lengths_and_toggles",
+      "slots_requested": [
+        257,
+        514,
+        1028
+      ],
+      "entries": [
+        {
+          "case": "xingqi_baseline_257",
+          "case_id": "baseline",
+          "slots": 257,
+          "repeats": 3,
+          "warmup": 1,
+          "config": {
+            "measurement_mode": "mean",
+            "gate_impl": "local",
+            "check_policy": "slot",
+            "history": "bounded",
+            "observe": [],
+            "query": "xingqi_x_nullifiers"
+          },
+          "timing": {
+            "count": 3,
+            "median_s": 9.221390099963173,
+            "p95_s": 9.231349500012584,
+            "max_s": 9.231349500012584,
+            "min_s": 9.208205400034785,
+            "mean_s": 9.220315000003515,
+            "total_s": 27.660945000010543
+          },
+          "state": {
+            "slot": 256,
+            "active_modes_end": 129,
+            "active_modes_peak": 133,
+            "queue_modes_in_flight_end": 129,
+            "delay_available_end": 0,
+            "pending_controls_end": 0,
+            "records_len_end": 129,
+            "record_status_counts_end": {
+              "in_flight": 129
+            },
+            "moment_pending_end": 0,
+            "moment_results_retained": 0,
+            "moment_pending_peak": 1,
+            "logs_end": 0,
+            "readouts_end": 0,
+            "container_peaks": {
+              "tdm_records": 161,
+              "named_outputs": 34,
+              "logs": 68,
+              "moment_windows": 1
+            },
+            "runtime_arrays_bytes": 534576,
+            "runtime_arrays_bytes_peak": 534576
+          },
+          "delivered": {
+            "events": 17476,
+            "records": 0,
+            "moment_results": 1
+          },
+          "moment_results_tail": [
+            {
+              "name": "xingqi_x_nullifiers",
+              "target_names": [
+                "delta_x_1",
+                "delta_x_2"
+              ],
+              "mean": [
+                0.0,
+                0.0
+              ],
+              "variance_diag": [
+                0.6516995872941383,
+                0.6516976245036816
+              ],
+              "mean_shape": [
+                2
+              ],
+              "covariance_shape": [
+                2,
+                2
+              ]
+            }
+          ],
+          "stream_estimate": {
+            "slots": 257,
+            "mode_initial": 129,
+            "mode_peak": 133,
+            "mode_end_simulated": 129,
+            "active_mode_peak": 133,
+            "queue_modes": 129,
+            "records_peak": 161,
+            "records_bytes": 28980,
+            "single_covariance_bytes": 566048,
+            "single_mean_bytes": 2128,
+            "state_bytes": 568176,
+            "state_copy_bytes": 568176,
+            "strict_local_copy_bytes": 0,
+            "local_workspace_bytes": 17312,
+            "dense_workspace_bytes": 0,
+            "moment_pending_peak_windows": 1,
+            "moment_window_bytes": 4304,
+            "moment_pending_bytes": 4816,
+            "moment_results_retained": 0,
+            "moment_results_bytes": 0,
+            "moment_queries": [
+              {
+                "query": "xingqi_x_nullifiers",
+                "targets": 2,
+                "max_offset": 128,
+                "pending_peak_windows": 1,
+                "window_formula_bytes": 4304,
+                "window_bookkeeping_bytes": 512,
+                "pending_bytes": 4816,
+                "results_retained": 0,
+                "results_bytes": 0
+              }
+            ],
+            "history_container_bytes": 22784,
+            "slice_bytes": 0,
+            "config_input_entries": 0,
+            "config_input_bytes": 0,
+            "config_readout_entries": 0,
+            "config_readout_bytes": 0,
+            "config_input_readout_bytes": 0,
+            "batch_working_bytes": 0,
+            "batch_parts": {},
+            "queue_bytes": 16512,
+            "per_slot_counts": {
+              "logs_per_slot": 68,
+              "named_outputs_per_slot": 34,
+              "measurements_per_slot": 4
+            },
+            "growth_reason": null,
+            "estimated_peak_bytes": 1226756,
+            "budget_bytes": null,
+            "breakdown_bytes": {
+              "state": 568176,
+              "state_copy": 568176,
+              "strict_local_copy": 0,
+              "local_workspace": 17312,
+              "dense_workspace": 0,
+              "moment_pending": 4816,
+              "moment_results": 0,
+              "history_containers": 22784,
+              "records": 28980,
+              "slices": 0,
+              "config_inputs_readouts": 0,
+              "batch_outputs": 0,
+              "queues": 16512
+            }
+          },
+          "sampling_conditional_control": {
+            "note": "同规模条件采样对照：measurement_mode=sample，仅用于对照开销，不代表无条件矩优化",
+            "repeats": 1,
+            "warmup": 0,
+            "timing": {
+              "count": 1,
+              "median_s": 9.210921199992299,
+              "p95_s": 9.210921199992299,
+              "max_s": 9.210921199992299,
+              "min_s": 9.210921199992299,
+              "mean_s": 9.210921199992299,
+              "total_s": 9.210921199992299
+            },
+            "state": {
+              "slot": 256,
+              "active_modes_end": 129,
+              "active_modes_peak": 133,
+              "queue_modes_in_flight_end": 129,
+              "delay_available_end": 0,
+              "pending_controls_end": 0,
+              "records_len_end": 129,
+              "record_status_counts_end": {
+                "in_flight": 129
+              },
+              "moment_pending_end": 0,
+              "moment_results_retained": 0,
+              "moment_pending_peak": 0,
+              "logs_end": 0,
+              "readouts_end": 0,
+              "container_peaks": {
+                "tdm_records": 161,
+                "named_outputs": 34,
+                "logs": 68,
+                "readouts": 4,
+                "consumed": 4
+              },
+              "runtime_arrays_bytes": 534576,
+              "runtime_arrays_bytes_peak": 534576
+            },
+            "delivered": {
+              "events": 17476,
+              "records": 1028,
+              "moment_results": 0
+            }
+          }
+        },
+        {
+          "case": "xingqi_baseline_514",
+          "case_id": "baseline",
+          "slots": 514,
+          "repeats": 3,
+          "warmup": 1,
+          "config": {
+            "measurement_mode": "mean",
+            "gate_impl": "local",
+            "check_policy": "slot",
+            "history": "bounded",
+            "observe": [],
+            "query": "xingqi_x_nullifiers"
+          },
+          "timing": {
+            "count": 3,
+            "median_s": 17.44465510000009,
+            "p95_s": 18.144821799942292,
+            "max_s": 18.144821799942292,
+            "min_s": 17.234052799991332,
+            "mean_s": 17.60784323331124,
+            "total_s": 52.823529699933715
+          },
+          "state": {
+            "slot": 513,
+            "active_modes_end": 129,
+            "active_modes_peak": 133,
+            "queue_modes_in_flight_end": 129,
+            "delay_available_end": 0,
+            "pending_controls_end": 0,
+            "records_len_end": 129,
+            "record_status_counts_end": {
+              "in_flight": 129
+            },
+            "moment_pending_end": 0,
+            "moment_results_retained": 0,
+            "moment_pending_peak": 1,
+            "logs_end": 0,
+            "readouts_end": 0,
+            "container_peaks": {
+              "tdm_records": 161,
+              "named_outputs": 34,
+              "logs": 68,
+              "moment_windows": 1
+            },
+            "runtime_arrays_bytes": 534576,
+            "runtime_arrays_bytes_peak": 534576
+          },
+          "delivered": {
+            "events": 34952,
+            "records": 0,
+            "moment_results": 1
+          },
+          "moment_results_tail": [
+            {
+              "name": "xingqi_x_nullifiers",
+              "target_names": [
+                "delta_x_1",
+                "delta_x_2"
+              ],
+              "mean": [
+                0.0,
+                0.0
+              ],
+              "variance_diag": [
+                0.6516995872941383,
+                0.6516976245036816
+              ],
+              "mean_shape": [
+                2
+              ],
+              "covariance_shape": [
+                2,
+                2
+              ]
+            }
+          ],
+          "stream_estimate": {
+            "slots": 514,
+            "mode_initial": 129,
+            "mode_peak": 133,
+            "mode_end_simulated": 129,
+            "active_mode_peak": 133,
+            "queue_modes": 129,
+            "records_peak": 161,
+            "records_bytes": 28980,
+            "single_covariance_bytes": 566048,
+            "single_mean_bytes": 2128,
+            "state_bytes": 568176,
+            "state_copy_bytes": 568176,
+            "strict_local_copy_bytes": 0,
+            "local_workspace_bytes": 17312,
+            "dense_workspace_bytes": 0,
+            "moment_pending_peak_windows": 1,
+            "moment_window_bytes": 4304,
+            "moment_pending_bytes": 4816,
+            "moment_results_retained": 0,
+            "moment_results_bytes": 0,
+            "moment_queries": [
+              {
+                "query": "xingqi_x_nullifiers",
+                "targets": 2,
+                "max_offset": 128,
+                "pending_peak_windows": 1,
+                "window_formula_bytes": 4304,
+                "window_bookkeeping_bytes": 512,
+                "pending_bytes": 4816,
+                "results_retained": 0,
+                "results_bytes": 0
+              }
+            ],
+            "history_container_bytes": 22784,
+            "slice_bytes": 0,
+            "config_input_entries": 0,
+            "config_input_bytes": 0,
+            "config_readout_entries": 0,
+            "config_readout_bytes": 0,
+            "config_input_readout_bytes": 0,
+            "batch_working_bytes": 0,
+            "batch_parts": {},
+            "queue_bytes": 16512,
+            "per_slot_counts": {
+              "logs_per_slot": 68,
+              "named_outputs_per_slot": 34,
+              "measurements_per_slot": 4
+            },
+            "growth_reason": null,
+            "estimated_peak_bytes": 1226756,
+            "budget_bytes": null,
+            "breakdown_bytes": {
+              "state": 568176,
+              "state_copy": 568176,
+              "strict_local_copy": 0,
+              "local_workspace": 17312,
+              "dense_workspace": 0,
+              "moment_pending": 4816,
+              "moment_results": 0,
+              "history_containers": 22784,
+              "records": 28980,
+              "slices": 0,
+              "config_inputs_readouts": 0,
+              "batch_outputs": 0,
+              "queues": 16512
+            }
+          },
+          "sampling_conditional_control": {
+            "note": "同规模条件采样对照：measurement_mode=sample，仅用于对照开销，不代表无条件矩优化",
+            "repeats": 1,
+            "warmup": 0,
+            "timing": {
+              "count": 1,
+              "median_s": 17.993665399961174,
+              "p95_s": 17.993665399961174,
+              "max_s": 17.993665399961174,
+              "min_s": 17.993665399961174,
+              "mean_s": 17.993665399961174,
+              "total_s": 17.993665399961174
+            },
+            "state": {
+              "slot": 513,
+              "active_modes_end": 129,
+              "active_modes_peak": 133,
+              "queue_modes_in_flight_end": 129,
+              "delay_available_end": 0,
+              "pending_controls_end": 0,
+              "records_len_end": 129,
+              "record_status_counts_end": {
+                "in_flight": 129
+              },
+              "moment_pending_end": 0,
+              "moment_results_retained": 0,
+              "moment_pending_peak": 0,
+              "logs_end": 0,
+              "readouts_end": 0,
+              "container_peaks": {
+                "tdm_records": 161,
+                "named_outputs": 34,
+                "logs": 68,
+                "readouts": 4,
+                "consumed": 4
+              },
+              "runtime_arrays_bytes": 534576,
+              "runtime_arrays_bytes_peak": 534576
+            },
+            "delivered": {
+              "events": 34952,
+              "records": 2056,
+              "moment_results": 0
+            }
+          }
+        },
+        {
+          "case": "xingqi_baseline_1028",
+          "case_id": "baseline",
+          "slots": 1028,
+          "repeats": 3,
+          "warmup": 1,
+          "config": {
+            "measurement_mode": "mean",
+            "gate_impl": "local",
+            "check_policy": "slot",
+            "history": "bounded",
+            "observe": [],
+            "query": "xingqi_x_nullifiers"
+          },
+          "timing": {
+            "count": 3,
+            "median_s": 35.19335560000036,
+            "p95_s": 36.34337040001992,
+            "max_s": 36.34337040001992,
+            "min_s": 33.720372000010684,
+            "mean_s": 35.085699333343655,
+            "total_s": 105.25709800003096
+          },
+          "state": {
+            "slot": 1027,
+            "active_modes_end": 129,
+            "active_modes_peak": 133,
+            "queue_modes_in_flight_end": 129,
+            "delay_available_end": 0,
+            "pending_controls_end": 0,
+            "records_len_end": 129,
+            "record_status_counts_end": {
+              "in_flight": 129
+            },
+            "moment_pending_end": 0,
+            "moment_results_retained": 0,
+            "moment_pending_peak": 1,
+            "logs_end": 0,
+            "readouts_end": 0,
+            "container_peaks": {
+              "tdm_records": 161,
+              "named_outputs": 34,
+              "logs": 68,
+              "moment_windows": 1
+            },
+            "runtime_arrays_bytes": 534576,
+            "runtime_arrays_bytes_peak": 534576
+          },
+          "delivered": {
+            "events": 69904,
+            "records": 0,
+            "moment_results": 1
+          },
+          "moment_results_tail": [
+            {
+              "name": "xingqi_x_nullifiers",
+              "target_names": [
+                "delta_x_1",
+                "delta_x_2"
+              ],
+              "mean": [
+                0.0,
+                0.0
+              ],
+              "variance_diag": [
+                0.6516995872941383,
+                0.6516976245036816
+              ],
+              "mean_shape": [
+                2
+              ],
+              "covariance_shape": [
+                2,
+                2
+              ]
+            }
+          ],
+          "stream_estimate": {
+            "slots": 1028,
+            "mode_initial": 129,
+            "mode_peak": 133,
+            "mode_end_simulated": 129,
+            "active_mode_peak": 133,
+            "queue_modes": 129,
+            "records_peak": 161,
+            "records_bytes": 28980,
+            "single_covariance_bytes": 566048,
+            "single_mean_bytes": 2128,
+            "state_bytes": 568176,
+            "state_copy_bytes": 568176,
+            "strict_local_copy_bytes": 0,
+            "local_workspace_bytes": 17312,
+            "dense_workspace_bytes": 0,
+            "moment_pending_peak_windows": 1,
+            "moment_window_bytes": 4304,
+            "moment_pending_bytes": 4816,
+            "moment_results_retained": 0,
+            "moment_results_bytes": 0,
+            "moment_queries": [
+              {
+                "query": "xingqi_x_nullifiers",
+                "targets": 2,
+                "max_offset": 128,
+                "pending_peak_windows": 1,
+                "window_formula_bytes": 4304,
+                "window_bookkeeping_bytes": 512,
+                "pending_bytes": 4816,
+                "results_retained": 0,
+                "results_bytes": 0
+              }
+            ],
+            "history_container_bytes": 22784,
+            "slice_bytes": 0,
+            "config_input_entries": 0,
+            "config_input_bytes": 0,
+            "config_readout_entries": 0,
+            "config_readout_bytes": 0,
+            "config_input_readout_bytes": 0,
+            "batch_working_bytes": 0,
+            "batch_parts": {},
+            "queue_bytes": 16512,
+            "per_slot_counts": {
+              "logs_per_slot": 68,
+              "named_outputs_per_slot": 34,
+              "measurements_per_slot": 4
+            },
+            "growth_reason": null,
+            "estimated_peak_bytes": 1226756,
+            "budget_bytes": null,
+            "breakdown_bytes": {
+              "state": 568176,
+              "state_copy": 568176,
+              "strict_local_copy": 0,
+              "local_workspace": 17312,
+              "dense_workspace": 0,
+              "moment_pending": 4816,
+              "moment_results": 0,
+              "history_containers": 22784,
+              "records": 28980,
+              "slices": 0,
+              "config_inputs_readouts": 0,
+              "batch_outputs": 0,
+              "queues": 16512
+            }
+          },
+          "sampling_conditional_control": {
+            "note": "同规模条件采样对照：measurement_mode=sample，仅用于对照开销，不代表无条件矩优化",
+            "repeats": 1,
+            "warmup": 0,
+            "timing": {
+              "count": 1,
+              "median_s": 34.70736909995321,
+              "p95_s": 34.70736909995321,
+              "max_s": 34.70736909995321,
+              "min_s": 34.70736909995321,
+              "mean_s": 34.70736909995321,
+              "total_s": 34.70736909995321
+            },
+            "state": {
+              "slot": 1027,
+              "active_modes_end": 129,
+              "active_modes_peak": 133,
+              "queue_modes_in_flight_end": 129,
+              "delay_available_end": 0,
+              "pending_controls_end": 0,
+              "records_len_end": 129,
+              "record_status_counts_end": {
+                "in_flight": 129
+              },
+              "moment_pending_end": 0,
+              "moment_results_retained": 0,
+              "moment_pending_peak": 0,
+              "logs_end": 0,
+              "readouts_end": 0,
+              "container_peaks": {
+                "tdm_records": 161,
+                "named_outputs": 34,
+                "logs": 68,
+                "readouts": 4,
+                "consumed": 4
+              },
+              "runtime_arrays_bytes": 534576,
+              "runtime_arrays_bytes_peak": 534576
+            },
+            "delivered": {
+              "events": 69904,
+              "records": 4112,
+              "moment_results": 0
+            }
+          }
+        }
+      ],
+      "port_fault_tap_a_to_b": {
+        "case": "xingqi_tap_a_to_b_257",
+        "slots": 257,
+        "timing": {
+          "count": 1,
+          "median_s": 10.640596300014295,
+          "p95_s": 10.640596300014295,
+          "max_s": 10.640596300014295,
+          "min_s": 10.640596300014295,
+          "mean_s": 10.640596300014295,
+          "total_s": 10.640596300014295
+        },
+        "state": {
+          "slot": 256,
+          "active_modes_end": 129,
+          "active_modes_peak": 133,
+          "queue_modes_in_flight_end": 129,
+          "delay_available_end": 0,
+          "pending_controls_end": 0,
+          "records_len_end": 129,
+          "record_status_counts_end": {
+            "in_flight": 129
+          },
+          "moment_pending_end": 0,
+          "moment_results_retained": 0,
+          "moment_pending_peak": 1,
+          "logs_end": 0,
+          "readouts_end": 0,
+          "container_peaks": {
+            "tdm_records": 161,
+            "named_outputs": 34,
+            "logs": 68,
+            "moment_windows": 1
+          },
+          "runtime_arrays_bytes": 534576,
+          "runtime_arrays_bytes_peak": 534576
+        },
+        "delivered": {
+          "events": 17476,
+          "records": 0,
+          "moment_results": 1
+        },
+        "note": "tap_a_to_b 交换 A/B 段损耗（端口故障预设），运行保持有限并完成"
+      },
+      "optimization_matrix_4_slots": [
+        {
+          "label": "dense_strict_full",
+          "slots": 4,
+          "config": {
+            "measurement_mode": "mean",
+            "observe": [],
+            "gate_impl": "dense",
+            "check_policy": "strict",
+            "history": "full"
+          },
+          "timing": {
+            "count": 3,
+            "median_s": 3.2528816999401897,
+            "p95_s": 3.3175992000615224,
+            "max_s": 3.3175992000615224,
+            "min_s": 2.801441799965687,
+            "mean_s": 3.1239742333224663,
+            "total_s": 9.3719226999674
+          },
+          "state": {
+            "slot": 3,
+            "active_modes_end": 129,
+            "active_modes_peak": 133,
+            "queue_modes_in_flight_end": 129,
+            "delay_available_end": 0,
+            "pending_controls_end": 0,
+            "records_len_end": 257,
+            "record_status_counts_end": {
+              "consumed": 128,
+              "in_flight": 129
+            },
+            "moment_pending_end": 0,
+            "moment_results_retained": 0,
+            "moment_pending_peak": 0,
+            "logs_end": 272,
+            "readouts_end": 16,
+            "container_peaks": {
+              "tdm_records": 257,
+              "named_outputs": 136,
+              "logs": 272,
+              "readouts": 16,
+              "consumed": 16
+            },
+            "runtime_arrays_bytes": 534576,
+            "runtime_arrays_bytes_peak": 534576
+          },
+          "delivered": {
+            "events": 272,
+            "records": 16,
+            "moment_results": 0
+          }
+        },
+        {
+          "label": "local_strict_full",
+          "slots": 4,
+          "config": {
+            "measurement_mode": "mean",
+            "observe": [],
+            "gate_impl": "local",
+            "check_policy": "strict",
+            "history": "full"
+          },
+          "timing": {
+            "count": 3,
+            "median_s": 2.547030600020662,
+            "p95_s": 2.596733500016853,
+            "max_s": 2.596733500016853,
+            "min_s": 2.427067199954763,
+            "mean_s": 2.5236104333307594,
+            "total_s": 7.570831299992278
+          },
+          "state": {
+            "slot": 3,
+            "active_modes_end": 129,
+            "active_modes_peak": 133,
+            "queue_modes_in_flight_end": 129,
+            "delay_available_end": 0,
+            "pending_controls_end": 0,
+            "records_len_end": 257,
+            "record_status_counts_end": {
+              "consumed": 128,
+              "in_flight": 129
+            },
+            "moment_pending_end": 0,
+            "moment_results_retained": 0,
+            "moment_pending_peak": 0,
+            "logs_end": 272,
+            "readouts_end": 16,
+            "container_peaks": {
+              "tdm_records": 257,
+              "named_outputs": 136,
+              "logs": 272,
+              "readouts": 16,
+              "consumed": 16
+            },
+            "runtime_arrays_bytes": 534576,
+            "runtime_arrays_bytes_peak": 534576
+          },
+          "delivered": {
+            "events": 272,
+            "records": 16,
+            "moment_results": 0
+          }
+        },
+        {
+          "label": "local_slot_full",
+          "slots": 4,
+          "config": {
+            "measurement_mode": "mean",
+            "observe": [],
+            "gate_impl": "local",
+            "check_policy": "slot",
+            "history": "full"
+          },
+          "timing": {
+            "count": 3,
+            "median_s": 0.14445620006881654,
+            "p95_s": 0.14449959993362427,
+            "max_s": 0.14449959993362427,
+            "min_s": 0.14386589999776334,
+            "mean_s": 0.14427390000006804,
+            "total_s": 0.43282170000020415
+          },
+          "state": {
+            "slot": 3,
+            "active_modes_end": 129,
+            "active_modes_peak": 133,
+            "queue_modes_in_flight_end": 129,
+            "delay_available_end": 0,
+            "pending_controls_end": 0,
+            "records_len_end": 257,
+            "record_status_counts_end": {
+              "consumed": 128,
+              "in_flight": 129
+            },
+            "moment_pending_end": 0,
+            "moment_results_retained": 0,
+            "moment_pending_peak": 0,
+            "logs_end": 272,
+            "readouts_end": 16,
+            "container_peaks": {
+              "tdm_records": 257,
+              "named_outputs": 136,
+              "logs": 272,
+              "readouts": 16,
+              "consumed": 16
+            },
+            "runtime_arrays_bytes": 534576,
+            "runtime_arrays_bytes_peak": 534576
+          },
+          "delivered": {
+            "events": 272,
+            "records": 16,
+            "moment_results": 0
+          }
+        },
+        {
+          "label": "local_slot_bounded",
+          "slots": 4,
+          "config": {
+            "measurement_mode": "mean",
+            "observe": [],
+            "gate_impl": "local",
+            "check_policy": "slot",
+            "history": "bounded"
+          },
+          "timing": {
+            "count": 3,
+            "median_s": 0.1528258000034839,
+            "p95_s": 0.1573542000260204,
+            "max_s": 0.1573542000260204,
+            "min_s": 0.14593670004978776,
+            "mean_s": 0.1520389000264307,
+            "total_s": 0.45611670007929206
+          },
+          "state": {
+            "slot": 3,
+            "active_modes_end": 129,
+            "active_modes_peak": 133,
+            "queue_modes_in_flight_end": 129,
+            "delay_available_end": 0,
+            "pending_controls_end": 0,
+            "records_len_end": 129,
+            "record_status_counts_end": {
+              "in_flight": 129
+            },
+            "moment_pending_end": 0,
+            "moment_results_retained": 0,
+            "moment_pending_peak": 0,
+            "logs_end": 0,
+            "readouts_end": 0,
+            "container_peaks": {
+              "tdm_records": 161,
+              "named_outputs": 34,
+              "logs": 68,
+              "readouts": 4,
+              "consumed": 4
+            },
+            "runtime_arrays_bytes": 534576,
+            "runtime_arrays_bytes_peak": 534576
+          },
+          "delivered": {
+            "events": 272,
+            "records": 16,
+            "moment_results": 0
+          }
+        }
+      ]
+    },
+    {
+      "case": "p5_four_receivers_257",
+      "channels": [
+        "HD_A",
+        "HD_B",
+        "HD_C",
+        "HD_D"
+      ],
+      "slots": 257,
+      "repeats": 3,
+      "warmup": 1,
+      "resumed_wall_timing": {
+        "count": 3,
+        "median_s": 1.3063361000968143,
+        "p95_s": 1.4915291001088917,
+        "max_s": 1.4915291001088917,
+        "min_s": 1.298625300056301,
+        "mean_s": 1.365496833420669,
+        "total_s": 4.096490500262007
+      },
+      "uninterrupted": {
+        "slot_timing": {
+          "count": 257,
+          "median_s": 0.004838300053961575,
+          "p95_s": 0.007208499941043556,
+          "max_s": 0.030708700069226325,
+          "min_s": 0.0025264000287279487,
+          "mean_s": 0.005104026073184053,
+          "total_s": 1.3117347008083016
+        },
+        "records": 1024,
+        "windows": 1028,
+        "waveforms": 1024,
+        "controls": 0,
+        "events": 1284,
+        "content_sha256": "b5bf0566531fd2e577d567889d26d677eef789faf83348584f3561e8c72986bb",
+        "restored_at": null,
+        "checkpoint_bundle_bytes": 0,
+        "checkpoint_encode_s": 0.0,
+        "checkpoint_decode_s": 0.0,
+        "final_slot": 257,
+        "primary_pending_delivery": 1,
+        "progress_pending": {
+          "HD_A": 1,
+          "HD_B": 1,
+          "HD_C": 1,
+          "HD_D": 1
+        },
+        "progress_pending_last_ids": {
+          "HD_A": [
+            "HD_A:window:256"
+          ],
+          "HD_B": [
+            "HD_B:window:256"
+          ],
+          "HD_C": [
+            "HD_C:window:256"
+          ],
+          "HD_D": [
+            "HD_D:window:256"
+          ]
+        },
+        "primary_pending_delivery_last_ids": [
+          "HD_A:window:256"
+        ],
+        "lab_state_estimate_bytes": 31448,
+        "visible_status": null
+      },
+      "resumed_at_129": {
+        "slot_timing": {
+          "count": 257,
+          "median_s": 0.004345400026068091,
+          "p95_s": 0.006158799980767071,
+          "max_s": 0.020559499971568584,
+          "min_s": 0.00253800000064075,
+          "mean_s": 0.004566109727919537,
+          "total_s": 1.173490200075321
+        },
+        "records": 1024,
+        "windows": 1028,
+        "waveforms": 1024,
+        "controls": 0,
+        "events": 1284,
+        "content_sha256": "b5bf0566531fd2e577d567889d26d677eef789faf83348584f3561e8c72986bb",
+        "restored_at": 129,
+        "checkpoint_bundle_bytes": 178760,
+        "checkpoint_encode_s": 0.006550899939611554,
+        "checkpoint_decode_s": 0.012939100037328899,
+        "final_slot": 257,
+        "primary_pending_delivery": 1,
+        "progress_pending": {
+          "HD_A": 1,
+          "HD_B": 1,
+          "HD_C": 1,
+          "HD_D": 1
+        },
+        "progress_pending_last_ids": {
+          "HD_A": [
+            "HD_A:window:256"
+          ],
+          "HD_B": [
+            "HD_B:window:256"
+          ],
+          "HD_C": [
+            "HD_C:window:256"
+          ],
+          "HD_D": [
+            "HD_D:window:256"
+          ]
+        },
+        "primary_pending_delivery_last_ids": [
+          "HD_A:window:256"
+        ],
+        "lab_state_estimate_bytes": 31448,
+        "visible_status": null
+      },
+      "content_matches_after_recovery": true,
+      "records_match": true,
+      "windows_match": true,
+      "note": "四接收链 257 槽持久采样；在槽 129 编码工程检查点并解码恢复后继续，与不中断运行逐记录/窗口比对；仅记录公共摘要"
+    }
+  ],
+  "isolated_process_peaks": {
+    "xingqi_257": {
+      "isolated_case": "xingqi_257",
+      "platform": "win32",
+      "tool": "ctypes psapi GetProcessMemoryInfo",
+      "peak_working_set_bytes": 68255744,
+      "baseline_working_set_before_case_bytes": 60801024,
+      "current_working_set_bytes": 62922752,
+      "peak_pagefile_bytes": 286662656,
+      "result": {
+        "case": "xingqi_257",
+        "slots": 257,
+        "state": {
+          "slot": 256,
+          "active_modes_end": 129,
+          "active_modes_peak": 133,
+          "queue_modes_in_flight_end": 129,
+          "delay_available_end": 0,
+          "pending_controls_end": 0,
+          "records_len_end": 129,
+          "record_status_counts_end": {
+            "in_flight": 129
+          },
+          "moment_pending_end": 0,
+          "moment_results_retained": 0,
+          "moment_pending_peak": 1,
+          "logs_end": 0,
+          "readouts_end": 0,
+          "container_peaks": {
+            "tdm_records": 161,
+            "named_outputs": 34,
+            "logs": 68,
+            "moment_windows": 1
+          },
+          "runtime_arrays_bytes": 534576,
+          "runtime_arrays_bytes_peak": 534576
+        },
+        "delivered": {
+          "events": 17476,
+          "records": 0,
+          "moment_results": 1
+        },
+        "timing": {
+          "count": 257,
+          "median_s": 0.03522800002247095,
+          "p95_s": 0.04297960002440959,
+          "max_s": 0.09165610000491142,
+          "min_s": 0.03003499994520098,
+          "mean_s": 0.0363147603153117,
+          "total_s": 9.332893401035108
+        }
+      }
+    },
+    "xingqi_514": {
+      "isolated_case": "xingqi_514",
+      "platform": "win32",
+      "tool": "ctypes psapi GetProcessMemoryInfo",
+      "peak_working_set_bytes": 69054464,
+      "baseline_working_set_before_case_bytes": 60682240,
+      "current_working_set_bytes": 62722048,
+      "peak_pagefile_bytes": 287825920,
+      "result": {
+        "case": "xingqi_514",
+        "slots": 514,
+        "state": {
+          "slot": 513,
+          "active_modes_end": 129,
+          "active_modes_peak": 133,
+          "queue_modes_in_flight_end": 129,
+          "delay_available_end": 0,
+          "pending_controls_end": 0,
+          "records_len_end": 129,
+          "record_status_counts_end": {
+            "in_flight": 129
+          },
+          "moment_pending_end": 0,
+          "moment_results_retained": 0,
+          "moment_pending_peak": 1,
+          "logs_end": 0,
+          "readouts_end": 0,
+          "container_peaks": {
+            "tdm_records": 161,
+            "named_outputs": 34,
+            "logs": 68,
+            "moment_windows": 1
+          },
+          "runtime_arrays_bytes": 534576,
+          "runtime_arrays_bytes_peak": 534576
+        },
+        "delivered": {
+          "events": 34952,
+          "records": 0,
+          "moment_results": 1
+        },
+        "timing": {
+          "count": 514,
+          "median_s": 0.03458014997886494,
+          "p95_s": 0.07581130007747561,
+          "max_s": 0.14199679996818304,
+          "min_s": 0.02873579994775355,
+          "mean_s": 0.04233315311316111,
+          "total_s": 21.75924070016481
+        }
+      }
+    },
+    "xingqi_1028": {
+      "isolated_case": "xingqi_1028",
+      "platform": "win32",
+      "tool": "ctypes psapi GetProcessMemoryInfo",
+      "peak_working_set_bytes": 68648960,
+      "baseline_working_set_before_case_bytes": 60379136,
+      "current_working_set_bytes": 62234624,
+      "peak_pagefile_bytes": 287195136,
+      "result": {
+        "case": "xingqi_1028",
+        "slots": 1028,
+        "state": {
+          "slot": 1027,
+          "active_modes_end": 129,
+          "active_modes_peak": 133,
+          "queue_modes_in_flight_end": 129,
+          "delay_available_end": 0,
+          "pending_controls_end": 0,
+          "records_len_end": 129,
+          "record_status_counts_end": {
+            "in_flight": 129
+          },
+          "moment_pending_end": 0,
+          "moment_results_retained": 0,
+          "moment_pending_peak": 1,
+          "logs_end": 0,
+          "readouts_end": 0,
+          "container_peaks": {
+            "tdm_records": 161,
+            "named_outputs": 34,
+            "logs": 68,
+            "moment_windows": 1
+          },
+          "runtime_arrays_bytes": 534576,
+          "runtime_arrays_bytes_peak": 534576
+        },
+        "delivered": {
+          "events": 69904,
+          "records": 0,
+          "moment_results": 1
+        },
+        "timing": {
+          "count": 1028,
+          "median_s": 0.03330884996103123,
+          "p95_s": 0.05187550000846386,
+          "max_s": 0.0864786000456661,
+          "min_s": 0.02952420001383871,
+          "mean_s": 0.035827893676016125,
+          "total_s": 36.831074698944576
+        }
+      }
+    },
+    "sampling_257": {
+      "isolated_case": "sampling_257",
+      "platform": "win32",
+      "tool": "ctypes psapi GetProcessMemoryInfo",
+      "peak_working_set_bytes": 68775936,
+      "baseline_working_set_before_case_bytes": 60608512,
+      "current_working_set_bytes": 62283776,
+      "peak_pagefile_bytes": 287297536,
+      "result": {
+        "case": "sampling_257",
+        "slots": 257,
+        "state": {
+          "slot": 256,
+          "active_modes_end": 129,
+          "active_modes_peak": 133,
+          "queue_modes_in_flight_end": 129,
+          "delay_available_end": 0,
+          "pending_controls_end": 0,
+          "records_len_end": 129,
+          "record_status_counts_end": {
+            "in_flight": 129
+          },
+          "moment_pending_end": 0,
+          "moment_results_retained": 0,
+          "moment_pending_peak": 0,
+          "logs_end": 0,
+          "readouts_end": 0,
+          "container_peaks": {
+            "tdm_records": 161,
+            "named_outputs": 34,
+            "logs": 68,
+            "readouts": 4,
+            "consumed": 4
+          },
+          "runtime_arrays_bytes": 534576,
+          "runtime_arrays_bytes_peak": 534576
+        },
+        "delivered": {
+          "events": 17476,
+          "records": 1028,
+          "moment_results": 0
+        },
+        "timing": {
+          "count": 257,
+          "median_s": 0.03454190003685653,
+          "p95_s": 0.045727399992756546,
+          "max_s": 0.06976739992387593,
+          "min_s": 0.03080379997845739,
+          "mean_s": 0.03594600428158511,
+          "total_s": 9.238123100367375
+        }
+      }
+    },
+    "sampling_514": {
+      "isolated_case": "sampling_514",
+      "platform": "win32",
+      "tool": "ctypes psapi GetProcessMemoryInfo",
+      "peak_working_set_bytes": 69140480,
+      "baseline_working_set_before_case_bytes": 60825600,
+      "current_working_set_bytes": 62787584,
+      "peak_pagefile_bytes": 287653888,
+      "result": {
+        "case": "sampling_514",
+        "slots": 514,
+        "state": {
+          "slot": 513,
+          "active_modes_end": 129,
+          "active_modes_peak": 133,
+          "queue_modes_in_flight_end": 129,
+          "delay_available_end": 0,
+          "pending_controls_end": 0,
+          "records_len_end": 129,
+          "record_status_counts_end": {
+            "in_flight": 129
+          },
+          "moment_pending_end": 0,
+          "moment_results_retained": 0,
+          "moment_pending_peak": 0,
+          "logs_end": 0,
+          "readouts_end": 0,
+          "container_peaks": {
+            "tdm_records": 161,
+            "named_outputs": 34,
+            "logs": 68,
+            "readouts": 4,
+            "consumed": 4
+          },
+          "runtime_arrays_bytes": 534576,
+          "runtime_arrays_bytes_peak": 534576
+        },
+        "delivered": {
+          "events": 34952,
+          "records": 2056,
+          "moment_results": 0
+        },
+        "timing": {
+          "count": 514,
+          "median_s": 0.03678155003581196,
+          "p95_s": 0.05409049999434501,
+          "max_s": 0.11119690001942217,
+          "min_s": 0.030975000001490116,
+          "mean_s": 0.03953514163357891,
+          "total_s": 20.321062799659558
+        }
+      }
+    },
+    "sampling_1028": {
+      "isolated_case": "sampling_1028",
+      "platform": "win32",
+      "tool": "ctypes psapi GetProcessMemoryInfo",
+      "peak_working_set_bytes": 69177344,
+      "baseline_working_set_before_case_bytes": 60440576,
+      "current_working_set_bytes": 62554112,
+      "peak_pagefile_bytes": 287948800,
+      "result": {
+        "case": "sampling_1028",
+        "slots": 1028,
+        "state": {
+          "slot": 1027,
+          "active_modes_end": 129,
+          "active_modes_peak": 133,
+          "queue_modes_in_flight_end": 129,
+          "delay_available_end": 0,
+          "pending_controls_end": 0,
+          "records_len_end": 129,
+          "record_status_counts_end": {
+            "in_flight": 129
+          },
+          "moment_pending_end": 0,
+          "moment_results_retained": 0,
+          "moment_pending_peak": 0,
+          "logs_end": 0,
+          "readouts_end": 0,
+          "container_peaks": {
+            "tdm_records": 161,
+            "named_outputs": 34,
+            "logs": 68,
+            "readouts": 4,
+            "consumed": 4
+          },
+          "runtime_arrays_bytes": 534576,
+          "runtime_arrays_bytes_peak": 534576
+        },
+        "delivered": {
+          "events": 69904,
+          "records": 4112,
+          "moment_results": 0
+        },
+        "timing": {
+          "count": 1028,
+          "median_s": 0.03405575000215322,
+          "p95_s": 0.04037489998154342,
+          "max_s": 0.07139359996654093,
+          "min_s": 0.030385799938812852,
+          "mean_s": 0.034854236090486025,
+          "total_s": 35.83015470101964
+        }
+      }
+    },
+    "p5_four_receivers_257": {
+      "isolated_case": "p5_four_receivers_257",
+      "platform": "win32",
+      "tool": "ctypes psapi GetProcessMemoryInfo",
+      "peak_working_set_bytes": 64450560,
+      "baseline_working_set_before_case_bytes": 60600320,
+      "current_working_set_bytes": 64446464,
+      "peak_pagefile_bytes": 250982400,
+      "result": {
+        "slot_timing": {
+          "count": 257,
+          "median_s": 0.004928700043819845,
+          "p95_s": 0.007882000063546002,
+          "max_s": 0.025322700035758317,
+          "min_s": 0.0028053000569343567,
+          "mean_s": 0.005342796885640386,
+          "total_s": 1.3730987996095791
+        },
+        "records": 1024,
+        "windows": 1028,
+        "waveforms": 1024,
+        "controls": 0,
+        "events": 1284,
+        "content_sha256": "b5bf0566531fd2e577d567889d26d677eef789faf83348584f3561e8c72986bb",
+        "restored_at": 129,
+        "checkpoint_bundle_bytes": 178760,
+        "checkpoint_encode_s": 0.00576339999679476,
+        "checkpoint_decode_s": 0.015788299962878227,
+        "final_slot": 257,
+        "primary_pending_delivery": 1,
+        "progress_pending": {
+          "HD_A": 1,
+          "HD_B": 1,
+          "HD_C": 1,
+          "HD_D": 1
+        },
+        "progress_pending_last_ids": {
+          "HD_A": [
+            "HD_A:window:256"
+          ],
+          "HD_B": [
+            "HD_B:window:256"
+          ],
+          "HD_C": [
+            "HD_C:window:256"
+          ],
+          "HD_D": [
+            "HD_D:window:256"
+          ]
+        },
+        "primary_pending_delivery_last_ids": [
+          "HD_A:window:256"
+        ],
+        "lab_state_estimate_bytes": 31448,
+        "visible_status": null
+      }
+    }
+  },
+  "wall_seconds": 511.58802430005744
+}

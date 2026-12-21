@@ -458,6 +458,19 @@ def _evaluate_decouple(
         raise ApproximationError("state must be a GaussianState")
     if not isinstance(policy, ApproximationPolicy):
         raise ApproximationError("policy must be an ApproximationPolicy")
+    ctx = dict(context or {})
+    unsupported = [
+        flag
+        for flag in ("conditional_update", "feedback_propagation")
+        if bool(ctx.get(flag))
+    ]
+    if unsupported:
+        raise ApproximationRefused(
+            "controlled approximation proof does not cover conditional updates "
+            "or feedback propagation; use the strict path",
+            code="conditional_feedback_unsupported",
+            details={"flags": unsupported, "context": ctx},
+        )
     V = _validated_covariance(state.V, name="state.V")
     nmode = V.shape[0] // 2
     w = _validate_weights(weights, nmode)

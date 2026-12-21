@@ -956,3 +956,124 @@ def test_export_units_and_machine_branch_provenance(env: dict[str, Any]) -> None
     results = client.get("/network/experiments/exp-p/branches/main/results")
     assert results.status_code == 200, results.text
     assert results.json()["unit_convention"]["target_units"] == {}
+
+
+def test_export_complex_native_csv_unification_port_key_and_attachment_header() -> None:
+    """P7 review: complex export, CSV headers, port key and safe filename."""
+    import re as _re
+
+    from cvsim.lab.experiment_api import _content_disposition
+    from cvsim.lab.experiment_export import (
+        ANALYSIS_EXPORT_CSV_HEADER,
+        _branch_rows_for_comparison,
+        analysis_report_to_csv,
+        export_to_csv,
+        format_export_rows,
+    )
+
+    row = {
+        "commit_id": "c1",
+        "row_index": 0,
+        "setting": "default",
+        "kind": "record",
+        "channel": "hd.out",
+        "slot": 1,
+        "payload": {
+            "instance": "hd",
+            "port": "out",
+            "slot": 1,
+            "op": "readout",
+            "value": complex(1.5, -0.5),
+        },
+    }
+    formatted = format_export_rows([row])
+    assert formatted[0]["value_type"] == "complex"
+    assert formatted[0]["value"] == {"re": 1.5, "im": -0.5}
+    assert formatted[0]["valid"] is True
+    csv_text = export_to_csv({"rows": formatted, "waveform_blocks": []})
+    data_line = csv_text.strip().splitlines()[1]
+    assert '"re"' in data_line and '"im"' in data_line and "-0.5" in data_line
+
+    # All analysis CSV producers expose the same header and column count,
+    # including difference_reason before quantized.
+    expected_header = (
+        "detector,setting,repeat,slot,source_commit_id,source_block_id,window,"
+        "start_s,stop_s,unit,original,original_valid,original_reason,"
+        "new,new_valid,new_reason,difference,difference_reason,quantized,"
+        "exact_analog,calibration_version"
+    )
+    assert expected_header == ANALYSIS_EXPORT_CSV_HEADER
+    report = {
+        "version": "analysis_report_v1",
+        "source": {"commit_id": "c1", "experiment_id": "e", "branch": "main"},
+        "recompute_request": {},
+        "rows": [
+            {
+                "detector": "hd",
+                "setting": "default",
+                "repeat": 0,
+                "slot": 2,
+                "source": {"commit_id": "c1", "block_id": "b1"},
+                "windows": [
+                    {
+                        "name": "inner",
+                        "start_s": 82.123456789e-9,
+                        "stop_s": 102.123456789e-9,
+                        "unit": "voltage",
+                        "original": 1.0,
+                        "original_valid": True,
+                        "original_reason": None,
+                        "new": 1.5,
+                        "new_valid": True,
+                        "new_reason": None,
+                        "difference": 0.5,
+                        "difference_reason": "saturated_samples",
+                        "quantized": True,
+                        "exact_analog": False,
+                        "calibration_version": "v1",
+                    }
+                ],
+            }
+        ],
+    }
+    lines = analysis_report_to_csv(report).strip().splitlines()
+    assert lines[0] == expected_header
+    assert len(lines[1].split(",")) == len(expected_header.split(","))
+    assert "saturated_samples" in lines[1]
+    assert repr(82.123456789e-9) in lines[1]
+    assert repr(102.123456789e-9) in lines[1]
+
+    # Record alignment distinguishes ports of the same instance.
+    base = {
+        "commit_id": "c1",
+        "row_index": 0,
+        "setting": "default",
+        "kind": "record",
+        "channel": "hd.out1",
+        "slot": 1,
+        "payload": {
+            "instance": "hd",
+            "port": "out1",
+            "slot": 1,
+            "op": "homodyne",
+            "value": 0.1,
+        },
+    }
+    other = {
+        **base,
+        "row_index": 1,
+        "channel": "hd.out2",
+        "payload": {**base["payload"], "port": "out2", "value": 0.2},
+    }
+    aligned = _branch_rows_for_comparison([base, other], "left")
+    assert len(aligned) == 2
+    assert {key[3] for key in aligned} == {"out1", "out2"}
+
+    # Attachment filename strips CR/LF/quotes and carries RFC 5987 UTF-8 name.
+    header = _content_disposition('exp-"中文\r\n.csv')
+    assert "\r" not in header and "\n" not in header
+    assert 'filename="' in header
+    assert "filename*=UTF-8''" in header
+    assert '"' not in header.split('filename="', 1)[1].split('"', 1)[0]
+    assert "%0D" not in header and "%0A" not in header
+    assert _re.search(r'filename="[A-Za-z0-9._-]+"', header)

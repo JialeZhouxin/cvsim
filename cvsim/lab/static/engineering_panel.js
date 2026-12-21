@@ -13,7 +13,10 @@ import {
   delaySummary,
   describeEngineeringView,
   deviceOptions,
+  effectiveEngineeringConfig,
+  engineeringDiagnostics,
   gateActions,
+  hasActiveSignalGraph,
   HzToMHz,
   mToNm,
   MHzToHz,
@@ -22,17 +25,21 @@ import {
   nsToS,
   patchDelay,
   patchLo,
+  patchAdc,
   patchReceiver,
   patchStorage,
   redoConfig,
   receiverFormValues,
   selectDevice,
   setPreviewError,
+  signalGraphFromProject,
   sToNs,
   undoConfig,
   updateConfig,
+  updateWorkspace,
   wToMW,
 } from "./engineering_state.js";
+import { initAnalysisPanel } from "./analysis_panel.js";
 import {
   buildWaveformView,
   pathFromSegments,
@@ -66,6 +73,7 @@ export function initEngineeringPanel({
   getDesign,
   getSettings,
   experimentPanel = null,
+  onLocateInstance = null,
 }) {
   if (!root || !panel) return null;
   const el = (id) => root.querySelector(`#${id}`);
@@ -74,6 +82,14 @@ export function initEngineeringPanel({
   let previewTimer = null;
   let refreshTimer = null;
   let noticeText = "";
+  let analysisPanel = null;
+  let signalPanelRef = null;
+  const viewListeners = new Set();
+  const notifyView = () => {
+    for (const listener of [...viewListeners]) {
+      try { listener(view); } catch { /* keep the main panel alive */ }
+    }
+  };
 
   const api = experimentPanel?._api || (async (method, path, body) => {
     const init = { method, headers: {} };
@@ -272,7 +288,88 @@ export function initEngineeringPanel({
       h("div", { id: "eng-codes", class: "exp-detail mono small" }),
     );
 
-    root.append(deviceSelect, delaySection, loSection, receiverSection, storageSection, actions, info, waveSection);
+    const analysisRoot = h("div", { id: "eng-analysis" });
+    root.append(deviceSelect, delaySection, loSection, receiverSection, storageSection, actions, info, waveSection, analysisRoot);
+    analysisPanel = initAnalysisPanel({
+      root: analysisRoot,
+      h,
+      api,
+      getContext: () => {
+        const state = currentBranchState();
+        const branches = Object.values(state?.view?.branches || {})
+          .map((item) => item.branch)
+          .filter(Boolean);
+        // Expanded receiver chains leave config.receivers for the mixer's physical leaf.
+        const detectorSet = new Set(Object.keys(view.config?.receivers || {}));
+        for (const dev of view.signalGraph?.devices || []) {
+          if (dev?.kind === "mixer_beamsplitter" && dev.physical_ref) {
+            detectorSet.add(String(dev.physical_ref));
+          }
+        }
+        return {
+          experimentId: state?.experimentId || null,
+          branch: state?.branch?.branch || null,
+          commitId: state?.branch?.commit_id || null,
+          version: state?.branch?.version ?? null,
+          cursor: state?.branch?.cursor || state?.branch?.status?.cursor || null,
+          branches,
+          setting: "default",
+          repeat: 0,
+          periodS: Number(view.config?.time_base?.slot_period_s ?? getDesign()?.network?.clock_period_s ?? 40e-9),
+          detectors: [...detectorSet],
+        };
+      },
+      download: downloadBlob,
+      recompute: (ctx) => {
+        const state = currentBranchState();
+        const connected = Boolean(
+          (ctx?.experimentId || state?.experimentId)
+          && (ctx?.branch || state?.branch?.branch || state?.branch?.branch_id),
+        );
+        const detectors = Array.isArray(ctx?.detectors)
+          ? ctx.detectors
+          : Object.keys(view.config?.receivers || {});
+        return {
+          connected: true,
+          enabled: connected && detectors.length > 0,
+          reason: connected ? "请先选择探测器与有效槽范围" : "请先创建或打开已提交的持久实验分支",
+        };
+      },
+      onOpenBranch: async (child) => {
+        if (!experimentPanel?.selectBranch || !child) return;
+        if (experimentPanel.refresh) await experimentPanel.refresh(false);
+        await experimentPanel.selectBranch(child.branch_id);
+        notice(`已切换到子分支 ${child.branch}`, "ok");
+        await refreshExperimentResults();
+      },
+      onOpenExperiment: async (child) => {
+        if (!experimentPanel?.selectExperiment || !child?.new_experiment_id) return;
+        if (experimentPanel.refresh) await experimentPanel.refresh(false);
+        await experimentPanel.selectExperiment(child.new_experiment_id);
+        notice(`已切换到新实验 ${child.new_experiment_id}`, "ok");
+        await refreshExperimentResults();
+      },
+      onLocateInstruction: (info) => {
+        const target = info?.target?.instance
+          || info?.instruction?.target_instance
+          || info?.instruction?.physical_leaf
+          || null;
+        if (target && typeof onLocateInstance === "function") onLocateInstance(target);
+        const deviceId = info?.target?.target_device
+          || info?.instruction?.target_device
+          || info?.target?.controller_device
+          || info?.instruction?.controller_device
+          || null;
+        if (deviceId) signalPanelRef?.locateDevice?.(deviceId);
+      },
+    });
+    // The experiment panel switches branches without notifying this panel;
+    // sync analysis options before the periodic refresh can race the switch.
+    document.addEventListener("change", (ev) => {
+      if (ev?.target?.id !== "branch-select") return;
+      analysisPanel?.syncContext?.();
+      refreshExperimentResults().catch(() => {});
+    });
 
     deviceSelect.addEventListener("change", () => {
       view = selectDevice(view, deviceSelect.value);
@@ -353,7 +450,7 @@ export function initEngineeringPanel({
             source: "synthetic",
           }
         : null;
-      view = updateConfig(view, patchReceiver(view.config, selected, { adc }));
+      view = updateConfig(view, patchAdc(view.config, selected, adc));
       render(); schedulePreview();
     });
     retainWaveforms.addEventListener("change", () => {
@@ -367,20 +464,37 @@ export function initEngineeringPanel({
     el("eng-step-btn").addEventListener("click", () => runCommand("step_slot"));
     el("eng-pause-btn").addEventListener("click", () => runCommand("pause"));
     el("eng-resume-btn").addEventListener("click", () => runCommand("run"));
-    el("eng-undo-btn").addEventListener("click", () => {
-      view = undoConfig(view);
-      render();
-      schedulePreview();
-    });
-    el("eng-redo-btn").addEventListener("click", () => {
-      view = redoConfig(view);
-      render();
-      schedulePreview();
-    });
+    el("eng-undo-btn").addEventListener("click", () => doUndo());
+    el("eng-redo-btn").addEventListener("click", () => doRedo());
     el("eng-save-btn").addEventListener("click", onSave);
     el("eng-load-input").addEventListener("change", onLoadFile);
     el("eng-export-json-btn").addEventListener("click", () => exportCurrent("json"));
     el("eng-export-csv-btn").addEventListener("click", () => exportCurrent("csv"));
+  }
+
+  function doUndo() {
+    view = undoConfig(view);
+    view = { ...view, activeToken: null };
+    render();
+    schedulePreview();
+    notifyView();
+  }
+
+  function doRedo() {
+    view = redoConfig(view);
+    view = { ...view, activeToken: null };
+    render();
+    schedulePreview();
+    notifyView();
+  }
+
+  function applyWorkspace(patch = {}, { pushHistory = true } = {}) {
+    view = updateWorkspace(view, patch, { pushHistory });
+    view = { ...view, activeToken: null, lastExperiment: null, lastBranch: null };
+    render();
+    schedulePreview();
+    notifyView();
+    return view;
   }
 
   function syncControls() {
@@ -489,6 +603,7 @@ export function initEngineeringPanel({
   function render() {
     syncControls();
     renderPreview();
+    notifyView();
   }
 
   function schedulePreview() {
@@ -496,21 +611,30 @@ export function initEngineeringPanel({
     previewTimer = setTimeout(() => { validateNow(false); }, 140);
   }
 
+  function validationPayload() {
+    const hasGraph = hasActiveSignalGraph(view.signalGraph);
+    const body = {
+      design: getDesign(),
+      settings: getSettings(),
+      engineering: effectiveEngineeringConfig(view.config, view.signalGraph),
+    };
+    if (hasGraph) body.signal_graph = JSON.parse(JSON.stringify(view.signalGraph));
+    return body;
+  }
+
   async function validateNow(showNotice = true) {
     view = { ...view, activeToken: null, validationState: "validating" };
     renderPreview();
+    notifyView();
     seq += 1;
     const token = `preview-${seq}`;
     view.activeToken = token;
-    const result = await api("POST", "/network/projects/validate", {
-      design: getDesign(),
-      settings: getSettings(),
-      engineering: view.config,
-    });
+    const result = await api("POST", "/network/projects/validate", validationPayload());
     if (!result.ok) {
       const failed = setPreviewError(view, token, errorText(result));
       if (failed.accepted) view = failed.view;
       renderPreview();
+      notifyView();
       if (showNotice) notice(`校验失败：${errorText(result)}`, "error");
       return null;
     }
@@ -518,9 +642,10 @@ export function initEngineeringPanel({
     if (!accepted.accepted) return null;
     view = accepted.view;
     renderPreview();
+    notifyView();
     const desc = describeEngineeringView(view);
     if (showNotice) {
-      notice(desc.canRun ? "工程配置校验通过" : `工程配置未通过：${desc.review[0] || desc.missing[0] || "查看诊断"}`,
+      notice(desc.canRun ? "工程配置校验通过" : `工程配置未通过：${desc.review[0] || desc.missing[0] || desc.diagnostics?.[0]?.message || "查看诊断"}`,
         desc.canRun ? "ok" : "warn");
     }
     return result.body;
@@ -536,7 +661,13 @@ export function initEngineeringPanel({
       notice(`工程配置未通过：${gate.reasons.join("；")}`, "warn");
       return;
     }
-    const result = await experimentPanel.createExperimentWith({ engineering: view.config });
+    const extra = {
+      engineering: effectiveEngineeringConfig(view.config, view.signalGraph),
+    };
+    if (hasActiveSignalGraph(view.signalGraph)) {
+      extra.signal_graph = JSON.parse(JSON.stringify(view.signalGraph));
+    }
+    const result = await experimentPanel.createExperimentWith(extra);
     if (!result?.ok) {
       notice(`创建工程实验失败：${errorText(result)}`, "error");
       return;
@@ -598,9 +729,14 @@ export function initEngineeringPanel({
   }
 
   function onSave() {
-    const doc = configToProject(getDesign(), view.config);
+    const hasGraph = hasActiveSignalGraph(view.signalGraph);
+    const doc = configToProject(
+      getDesign(),
+      effectiveEngineeringConfig(view.config, view.signalGraph),
+      hasGraph ? view.signalGraph : null,
+    );
     downloadBlob(JSON.stringify(doc, null, 2), `${getDesign().design_id || "design"}-engineering.json`, "application/json");
-    notice("已保存工程 JSON（含设计与工程配置）", "ok");
+    notice(`已保存工程 JSON（${doc.schema}，含设计与工程配置${hasGraph ? "及信号图" : ""}）`, "ok");
   }
 
   async function onLoadFile(ev) {
@@ -610,25 +746,29 @@ export function initEngineeringPanel({
     try {
       const doc = JSON.parse(await file.text());
       const config = configFromProject(doc);
+      const graph = signalGraphFromProject(doc);
       if (!config) {
-        notice("不是 engineering_project_v1 工程文件", "error");
+        notice("不是 engineering_project_v1/v2 工程文件", "error");
         return;
       }
       if (doc.project) {
-        window.dispatchEvent(new CustomEvent("cvsim-engineering-open", { detail: doc }));
+        window.dispatchEvent(new CustomEvent("cvsim-engineering-open", {
+          detail: { ...doc, engineering: config, signal_graph: graph },
+        }));
       }
-      loadConfig(config);
+      loadConfig(config, graph);
       notice(`已打开工程配置 ${file.name}`, "ok");
     } catch (err) {
       notice(`打开工程文件失败：${err.message || err}`, "error");
     }
   }
 
-  function loadConfig(config) {
+  function loadConfig(config, signalGraph = null) {
     const design = getDesign();
-    view = createEngineeringView(design, config);
+    view = createEngineeringView(design, config, signalGraph);
     view.activeToken = null;
     render();
+    notifyView();
     validateNow(false);
   }
 
@@ -754,6 +894,17 @@ export function initEngineeringPanel({
     el("eng-windows").textContent = wfView.windows.slice(0, 8).map((w) =>
       `${w.detector || ""} ${w.name || ""} [${sToNs(w.start_s)}..${sToNs(w.stop_s)}ns] = ${w.value} valid=${w.valid}${w.valid ? "" : ` reason=${w.reason}`} unit=${w.unit}`
     ).join("\n") || "暂无窗口结果";
+    analysisPanel?.syncContext?.();
+    analysisPanel?.updateTimeline?.({
+      detail,
+      rows,
+      branchStatus: branch?.status || null,
+      experimentId: state.experimentId,
+      branchId: branch?.branch_id || state.branch?.branch_id || null,
+      branch: branch?.branch || state.branch?.branch || "main",
+      commitId: branch?.commit_id || state.branch?.commit_id || null,
+      periodS: Number(view.config?.time_base?.slot_period_s ?? getDesign()?.network?.clock_period_s ?? 40e-9),
+    });
     const codesNode = el("eng-codes");
     codesNode.textContent = Object.values(wfView.series).map((series) => {
       const codes = series.codes.flatMap((c) => c.points.map((p) => p.code));
@@ -799,16 +950,31 @@ export function initEngineeringPanel({
           delivery: { ...defaults.delivery, ...view.config.delivery },
           storage: { ...defaults.storage, ...view.config.storage },
         },
+        signalGraph: view.signalGraph || null,
         validationState: "dirty",
         preview: null,
         previewError: null,
       };
       render();
       schedulePreview();
+      notifyView();
     },
     validate: () => validateNow(true),
     loadConfig,
     getView: () => view,
+    getDiagnostics: () => engineeringDiagnostics(view),
+    applyWorkspace,
+    undo: doUndo,
+    redo: doRedo,
+    subscribe(listener) {
+      if (typeof listener !== "function") return () => {};
+      viewListeners.add(listener);
+      return () => viewListeners.delete(listener);
+    },
+    attachSignalPanel(panel) {
+      signalPanelRef = panel;
+      panel?.sync?.();
+    },
     refreshResults: refreshExperimentResults,
   };
 }

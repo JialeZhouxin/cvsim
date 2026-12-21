@@ -14,7 +14,7 @@
   },
   "export": {
     "schema": "cvsim_export_v1",
-    "bound_commit_id": "29f316ce62e844f98b5ed94e60a26022",
+    "bound_commit_id": "890cf111d2ff4dbbaaaf2c4d12800314",
     "row_count": 8,
     "invalid_values": 0,
     "read_only": true
@@ -88,22 +88,22 @@
     {
       "name": "commands: 单槽命令提交到版本 v1、已完成 1 槽",
       "ok": true,
-      "detail": "{\"status\":\"实验 probe-exp · 分支 main · 版本 v1\\n提交 6b69c48a46ae48a899cda2253ca594c2\\n阶段 采集（acquisition）· 已提交 finalized=false · 可恢复=false\\n设置 default · 已完成槽 1 · 最后完成槽 0\\n下一事件 slot 0 · 在途 0 · 记录 1 · 矩 0\\n检查点 0 个\\n阶段显示 采集\",\"notice\":\"命令 exp-cmd-1 → 已提交（v1）\",\"cmd\":\"无命令\"}"
+      "detail": "{\"status\":\"实验 probe-exp · 分支 main · 版本 v1\\n提交 86879d8cea27458d833498c9db88cfba\\n阶段 采集（acquisition）· 已提交 finalized=false · 可恢复=false\\n设置 default · 已完成槽 1 · 最后完成槽 0\\n下一事件 slot 0 · 在途 0 · 记录 1 · 矩 0\\n检查点 0 个\\n阶段显示 采集\",\"notice\":\"命令 exp-cmd-mxtzgdev-8fhp-1 → 已提交（v1）\",\"cmd\":\"无命令\"}"
     },
     {
       "name": "commands: 检查点不推进物理游标",
       "ok": true,
-      "detail": "实验 probe-exp · 分支 main · 版本 v2\n提交 3a5791c5a770449cb3ed55de1f29e3b7\n阶段 采集（acquisition）· 已提交 finalized=false · 可恢复=false\n设置 default · 已完成槽 1 · 最后完成槽 0\n下一事件 slot 0 · 在途 0 · 记录 1 · 矩 0\n检查点 1 个：exp-cmd-2\n阶段显示 采集"
+      "detail": "实验 probe-exp · 分支 main · 版本 v2\n提交 f2da832d56e047dd9ab623f31bfb3ec9\n阶段 采集（acquisition）· 已提交 finalized=false · 可恢复=false\n设置 default · 已完成槽 1 · 最后完成槽 0\n下一事件 slot 0 · 在途 0 · 记录 1 · 矩 0\n检查点 1 个：exp-cmd-mxtzgdev-8fhp-2\n阶段显示 采集"
     },
     {
       "name": "commands: 后台运行到已完成且最后完成槽为已完成槽数减一",
       "ok": true,
-      "detail": "{\"completedSlots\":8,\"lastCompleted\":7,\"status\":\"实验 probe-exp · 分支 main · 版本 v10\\n提交 66a0ae5cb3804f7092091f6250d83afe\\n阶段 已完成（completed）· 已提交 finalized=true · 可恢复=false\\n设置 default · 已完成槽 8 · 最后完成槽 7\\n下一事件 slot 7 · 在途 0 · 记录 8 · 矩 0\\n检查点 1 个：exp-cmd-2\\n阶段显示 已完成\"}"
+      "detail": "{\"completedSlots\":8,\"lastCompleted\":7,\"status\":\"实验 probe-exp · 分支 main · 版本 v10\\n提交 4133dec803254fef8a271eb13e493e9d\\n阶段 已完成（completed）· 已提交 finalized=true · 可恢复=false\\n设置 default · 已完成槽 8 · 最后完成槽 7\\n下一事件 slot 7 · 在途 0 · 记录 8 · 矩 0\\n检查点 1 个：exp-cmd-mxtzgdev-8fhp-2\\n阶段显示 已完成\"}"
     },
     {
       "name": "results: 显示已提交结果与提交上界",
       "ok": true,
-      "detail": "提交上界 66a0ae5cb3804f7092091f6250d83afe · 本页 8 条 · 无效 0 条 · 分支 probe-exp/main"
+      "detail": "提交上界 4133dec803254fef8a271eb13e493e9d · 本页 8 条 · 无效 0 条 · 分支 probe-exp/main"
     },
     {
       "name": "backend: 实验提交头、检查点与完成阶段一致",
@@ -113,12 +113,12 @@
     {
       "name": "branch: 从提交头创建独立随机策略分支并切换视图",
       "ok": true,
-      "detail": "实验 probe-exp · 分支 child · 版本 v1\n提交 29f316ce62e844f98b5ed94e60a26022\n阶段 已完成（completed）· 已提交 finalized=true · 可恢复=false\n设置 default · 已完成槽 8 · 最后完成槽 7\n下一事件 slot 7 · 在途 0 · 记录 8 · 矩 0\n检查点 0 个\n阶段显示 已完成"
+      "detail": "实验 probe-exp · 分支 child · 版本 v1\n提交 890cf111d2ff4dbbaaaf2c4d12800314\n阶段 已完成（completed）· 已提交 finalized=true · 可恢复=false\n设置 default · 已完成槽 8 · 最后完成槽 7\n下一事件 slot 7 · 在途 0 · 记录 8 · 矩 0\n检查点 0 个\n阶段显示 已完成"
     },
     {
       "name": "export: 浏览器下载 JSON 含固定提交上界、只读标志与配置摘要",
       "ok": true,
-      "detail": "{\"bound\":\"29f316ce62e844f98b5ed94e60a26022\",\"rows\":8,\"schema\":\"cvsim_export_v1\"}"
+      "detail": "{\"bound\":\"890cf111d2ff4dbbaaaf2c4d12800314\",\"rows\":8,\"schema\":\"cvsim_export_v1\"}"
     },
     {
       "name": "reopen: 刷新页面后找回实验、分支与已完成状态",
@@ -153,7 +153,7 @@
     {
       "name": "v03a: 保存 v2 项目文件保留定义、实例和摘要",
       "ok": true,
-      "detail": "{\"schema\":\"optical_network_v2\",\"defs\":3}"
+      "detail": "{\"schema\":\"optical_network_v2\",\"defs\":2}"
     },
     {
       "name": "page: 无脚本异常、无控制台错误、无外部请求",
@@ -167,5 +167,5 @@
     }
   ],
   "status": "passed",
-  "generated_at": "2026-12-16T14:31:24.340Z"
+  "generated_at": "2026-12-19T05:35:11.432Z"
 }

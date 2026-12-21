@@ -83,8 +83,15 @@ def normalize_control_policy(
     effective_from_slot: int,
     version: str | None = None,
     parent_commit_id: str | None = None,
+    engineering_run: Any | None = None,
 ) -> dict[str, Any] | None:
-    """Validate a future-control patch against existing feed-forward bindings."""
+    """Validate a future-control patch against existing control bindings.
+
+    Native feed-forward targets are validated against ``plan.feedforward``.
+    Engineering signal-graph targets are validated independently against the
+    compiled ``signal_plan.window_control_bindings`` (never by mixing the two
+    namespaces).
+    """
 
     if (
         not isinstance(effective_from_slot, int)
@@ -112,9 +119,31 @@ def normalize_control_policy(
         }
     if not isinstance(controls_raw, Mapping):
         raise PolicyError("invalid_policy", "controls 必须是目标到增益/偏置的对象")
-    bindings = {
+    native_bindings = {
         (binding.target_instance, binding.target_param): binding for binding in plan.feedforward
     }
+    engineering_bindings: dict[tuple[str, str], tuple[float, float]] = {}
+    if engineering_run is not None:
+        signal_plan = getattr(engineering_run, "signal_plan", None)
+        if signal_plan is not None:
+            for item in getattr(signal_plan, "window_control_bindings", ()) or ():
+                if not isinstance(item, Mapping):
+                    continue
+                instance = item.get("physical_leaf", item.get("target_instance"))
+                param = item.get("param", item.get("target_param"))
+                if not isinstance(instance, str) or not instance:
+                    continue
+                if not isinstance(param, str) or not param:
+                    continue
+                default_gain = _finite(
+                    item.get("controller_gain", item.get("gain", 1.0)),
+                    f"{instance}.{param}.gain",
+                )
+                default_offset = _finite(
+                    item.get("controller_offset", item.get("offset", 0.0)),
+                    f"{instance}.{param}.offset",
+                )
+                engineering_bindings[(instance, param)] = (default_gain, default_offset)
     controls: dict[str, dict[str, float]] = {}
     for target, raw in controls_raw.items():
         if not isinstance(target, str) or "." not in target:
@@ -128,8 +157,12 @@ def normalize_control_policy(
                 f"策略目标 {target!r} 必须写成 instance.param",
             )
         instance, param = target.split(".", 1)
-        binding = bindings.get((instance, param))
+        binding = native_bindings.get((instance, param))
+        eng_default: tuple[float, float] | None = None
         if binding is None:
+            eng_default = engineering_bindings.get((instance, param))
+            binding = None
+        if binding is None and eng_default is None:
             raise PolicyError(
                 "unsupported_policy_target",
                 f"目标 {target!r} 没有已声明的未来控制绑定",
@@ -151,11 +184,17 @@ def normalize_control_policy(
         mode = raw.get("mode", "replacement")
         if mode not in _ALLOWED_MODES:
             raise PolicyError("invalid_policy", f"{target}: 不支持的策略模式 {mode!r}")
-        gain = _finite(raw.get("gain", binding.gain), f"{target}.gain")
-        offset = _finite(raw.get("offset", binding.offset), f"{target}.offset")
+        if binding is not None:
+            default_gain = binding.gain
+            default_offset = binding.offset
+        else:
+            assert eng_default is not None
+            default_gain, default_offset = eng_default
+        gain = _finite(raw.get("gain", default_gain), f"{target}.gain")
+        offset = _finite(raw.get("offset", default_offset), f"{target}.offset")
         if mode == "add":
-            gain = binding.gain + gain
-            offset = binding.offset + offset
+            gain = default_gain + gain
+            offset = default_offset + offset
         controls[target] = {"gain": gain, "offset": offset}
     if not controls:
         raise PolicyError("invalid_policy", "policy_patch 没有有效的控制目标")

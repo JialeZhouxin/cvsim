@@ -636,6 +636,60 @@ def input_from_instance(instance: Instance) -> InputState:
     raise TdmError(f"instance {instance.id!r} is not a source")
 
 
+def coherent_input_from_reference(
+    reference: Any,
+    *,
+    window_s: float | None = None,
+    time_basis: Any = None,
+    window: Any = None,
+    frequency_hz: float | None = None,
+    wavelength_m: float | None = None,
+    require_known_coherent: bool = True,
+) -> InputState:
+    """Promote an explicit known coherent reference field to a network input.
+
+    Requires a declared coherent state and an explicit effective temporal mode
+    (``window_s``/``time_basis``/``window``); mean-field recovery from power
+    alone, unknown fluctuations or external entanglement is rejected.
+    """
+
+    from cvsim.tdm.reference_field import coherent_mode_from_reference
+
+    mode = coherent_mode_from_reference(
+        reference,
+        window_s=window_s,
+        time_basis=time_basis,
+        window=window,
+        frequency_hz=frequency_hz,
+        wavelength_m=wavelength_m,
+        require_known_coherent=require_known_coherent,
+    )
+    return InputState.coherent(mode.amplitude)
+
+
+def input_from_reference(
+    reference: Any,
+    *,
+    window_s: float | None = None,
+    time_basis: Any = None,
+    window: Any = None,
+    frequency_hz: float | None = None,
+    wavelength_m: float | None = None,
+    require_known_coherent: bool = True,
+) -> InputState:
+    """Alias of :func:`coherent_input_from_reference` for network inputs."""
+
+    return coherent_input_from_reference(
+        reference,
+        window_s=window_s,
+        time_basis=time_basis,
+        window=window,
+        frequency_hz=frequency_hz,
+        wavelength_m=wavelength_m,
+        require_known_coherent=require_known_coherent,
+    )
+
+
 def validate_readout_ref(ref: ReadoutRef, *, target: Instance, param: str) -> None:
     """Validate the scalar domains of one readout binding.
 

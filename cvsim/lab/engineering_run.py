@@ -40,11 +40,13 @@ from cvsim.tdm.digitizer import (
 )
 from cvsim.tdm.engineering import (
     ENGINEERING_VERSION,
+    ENGINEERING_VERSION_V2,
     EngineeringError,
     EngineeringPlan,
     EngineeringSpec,
     bind_engineering,
     parse_engineering,
+    parse_receiver_adc,
 )
 from cvsim.tdm.engineering_runtime import (
     CausalityError,
@@ -88,12 +90,15 @@ __all__ = [
     "advance_lab_engineering",
     "serialize_lab_state",
     "deserialize_lab_state",
+    "estimate_lab_state_memory",
     "reextract_window_rows",
     "build_response_model",
 ]
 
 ENGINEERING_EXPERIMENT_SCHEMA = "engineering_experiment_config_v1"
-LAB_STATE_VERSION = "lab_engineering_state_v1"
+LAB_STATE_VERSION = "lab_engineering_state_v2"
+LEGACY_LAB_STATE_VERSION = "lab_engineering_state_v1"
+_SUPPORTED_LAB_STATE_VERSIONS = frozenset({LAB_STATE_VERSION, LEGACY_LAB_STATE_VERSION})
 ALGORITHM_VERSIONS = {
     "engineering": ENGINEERING_VERSION,
     "receiver": RECEIVER_VERSION,
@@ -277,35 +282,17 @@ def _parse_adc(chain: Mapping[str, Any]) -> AdcSpec | None:
     if raw is None:
         return None
     if not isinstance(raw, Mapping):
-        raise EngineeringError("adc 必须是对象", location="adc")
-    allowed = {
-        "bits",
-        "vmin",
-        "vmax",
-        "encoding",
-        "thresholds",
-        "saturation",
-        "delivery_latency_s",
-        "source",
-        "schema",
-        "note",
-    }
-    unknown = set(raw) - allowed
-    if unknown:
-        raise EngineeringError(f"ADC 规格含未知字段 {sorted(unknown)}", location="adc")
-    if raw.get("bits") is None or raw.get("vmin") is None or raw.get("vmax") is None:
-        raise EngineeringError(
-            "ADC 规格需要 bits、vmin 与 vmax", code="missing_field", location="adc"
-        )
+        raise EngineeringError("adc 必须是对象", code="invalid_type", location="adc")
+    canonical = parse_receiver_adc(raw, location="receiver")
     return AdcSpec(
-        bits=int(raw["bits"]),
-        vmin=float(raw["vmin"]),
-        vmax=float(raw["vmax"]),
-        encoding=str(raw.get("encoding", "synthetic_equal_width")),
-        thresholds=tuple(raw.get("thresholds", ())),
-        saturation=bool(raw.get("saturation", True)),
-        delivery_latency_s=float(raw.get("delivery_latency_s", 0.0)),
-        source=str(raw.get("source", "synthetic")),
+        bits=canonical["bits"],
+        vmin=canonical["vmin"],
+        vmax=canonical["vmax"],
+        encoding=canonical["encoding"],
+        thresholds=tuple(canonical["thresholds"]),
+        saturation=canonical["saturation"],
+        delivery_latency_s=canonical["delivery_latency_s"],
+        source=canonical["source"],
     )
 
 
@@ -355,6 +342,7 @@ class EngineeringChannel:
     run_plan: EngineeringRunPlan
     scale: float
     offset: float
+    reference_field: Any | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -368,6 +356,12 @@ class EngineeringChannel:
             "calibration": self.calibration,
             "decision": self.decision.to_dict(),
             "receiver_map": self.receiver_map.to_dict(),
+            "reference_field": (
+                self.reference_field.to_dict()
+                if self.reference_field is not None
+                and hasattr(self.reference_field, "to_dict")
+                else self.reference_field
+            ),
             "clock": {
                 "name": self.clock.name,
                 "period_s": self.clock.period_s,
@@ -380,6 +374,12 @@ class EngineeringChannel:
             },
             "scale": self.scale,
             "offset": self.offset,
+            "delivery_latency_s": float(self.run_plan.delivery_latency_s),
+            "adc_delivery_latency_s": (
+                float(self.adc.get("delivery_latency_s", 0.0))
+                if isinstance(self.adc, Mapping)
+                else 0.0
+            ),
         }
 
 
@@ -402,6 +402,7 @@ class PreparedEngineeringRun:
     requires_review: bool
     diagnostics: tuple[dict[str, Any], ...]
     capabilities: Mapping[str, dict[str, Any]]
+    signal_plan: Any | None = None
 
     @property
     def fingerprint(self) -> str:
@@ -423,6 +424,7 @@ def _build_channels(
     *,
     settings: Mapping[str, Any],
     period_s: float,
+    signal_plan: Any | None = None,
 ) -> tuple[dict[str, EngineeringChannel], DelaySchedule | None, tuple[dict[str, Any], ...]]:
     delivery_latency = float(spec.delivery.get("latency_s", 0.0))
     controls_raw = spec.raw.get("slot_controls", []) if isinstance(spec.raw, Mapping) else []
@@ -440,10 +442,38 @@ def _build_channels(
     diagnostics: list[dict[str, Any]] = []
     channels: dict[str, EngineeringChannel] = {}
     instances = {str(item["id"]): dict(item) for item in design.instances}
+    from cvsim.tdm.reference_field import propagate_reference
+
+    receiver_lo_overrides: dict[str, dict[str, Any]] = {}
+    for cid, chain_raw in spec.receivers.items():
+        if isinstance(chain_raw, Mapping) and isinstance(chain_raw.get("lo"), Mapping):
+            receiver_lo_overrides[str(cid)] = copy.deepcopy(dict(chain_raw["lo"]))
+    try:
+        reference_fields = propagate_reference(
+            signal_plan,
+            0,
+            None,
+            lo_config=dict(spec.lo),
+            legacy_receivers=sorted(spec.receivers),
+            receiver_configs=receiver_lo_overrides,
+            period_s=period_s,
+        )
+    except TdmError:
+        raise
     for cid in sorted(spec.receivers):
         chain = dict(spec.receivers[cid])
         decision = plan.bound_receivers[cid]
-        lo = dict(chain.get("lo", spec.lo))
+        reference_field = reference_fields.get(str(cid))
+        if reference_field is not None and getattr(reference_field, "power_w", 0.0) <= 0.0:
+            raise ReceiverError(
+                f"接收链 {cid!r} 的实际本振功率为零，拒绝归一化输出",
+                code="zero_lo",
+            )
+        lo = (
+            reference_field.receiver_lo()
+            if reference_field is not None
+            else dict(chain.get("lo", spec.lo))
+        )
         if not lo:
             raise EngineeringError("接收链缺少共享本振定义 lo", code="missing_field", location=cid)
         unit = _unit_for_chain(chain)
@@ -478,6 +508,10 @@ def _build_channels(
                 kind="identity", dt=clock.period_s, dc_gain=1.0, unit=unit
             )
         adc_spec = _parse_adc(chain)
+        adc_latency_s = float(adc_spec.delivery_latency_s) if adc_spec is not None else 0.0
+        # Receiver chain delivery latency and ADC block latency are distinct
+        # physical stages; each is counted exactly once in delivery timing.
+        total_delivery_latency = delivery_latency + adc_latency_s
         transimpedance = _transimpedance(chain)
         if unit == "normalized_quadrature":
             scale, offset = 1.0, 0.0
@@ -519,7 +553,7 @@ def _build_channels(
             slot = int(first.get("slot", 1))
             effective = float(first.get("effective_s", (slot + 1) * period_s))
             source_slot_start = max(0, slot - 1) * period_s
-            control_latency = effective - (source_slot_start + period_s + delivery_latency)
+            control_latency = effective - (source_slot_start + period_s + total_delivery_latency)
             if control_latency < 0.0:
                 raise CausalityError(
                     "控制生效时刻早于其来源窗口完成 + 交付延迟；禁止向前取整"
@@ -537,7 +571,7 @@ def _build_channels(
             response=response_plan,
             delay_schedule=delay_schedule if delay_id is not None else None,
             delay_id=delay_id,
-            delivery_latency_s=delivery_latency,
+            delivery_latency_s=total_delivery_latency,
             control_latency_s=control_latency,
             control_enabled=control_enabled,
             control_gain=0.0,
@@ -573,6 +607,7 @@ def _build_channels(
             run_plan=run_plan,
             scale=scale,
             offset=offset,
+            reference_field=reference_field,
         )
         channels[cid] = channel
         diagnostics.append(
@@ -664,6 +699,7 @@ def _stored_config(
     chunk_slots: int,
     primary: str,
     diagnostics: Sequence[Mapping[str, Any]],
+    signal_plan: Any | None = None,
 ) -> dict[str, Any]:
     config_raw = copy.deepcopy(dict(spec.raw))
     # ``spec.raw`` is the canonical parsed form; strip derived fields that
@@ -673,7 +709,7 @@ def _stored_config(
         for item in delays_cfg.values():
             if isinstance(item, dict):
                 item.pop("total_delay_s", None)
-    return {
+    stored = {
         "schema": ENGINEERING_EXPERIMENT_SCHEMA,
         "config": config_raw,
         "engineering_version": spec.version,
@@ -699,6 +735,12 @@ def _stored_config(
                 "clock": ch.to_dict()["clock"],
                 "scale": ch.scale,
                 "offset": ch.offset,
+                "delivery_latency_s": float(ch.run_plan.delivery_latency_s),
+                "adc_delivery_latency_s": (
+                    float(ch.adc.get("delivery_latency_s", 0.0))
+                    if isinstance(ch.adc, Mapping)
+                    else 0.0
+                ),
             }
             for cid, ch in sorted(channels.items())
         },
@@ -717,6 +759,12 @@ def _stored_config(
         "algorithm_versions": dict(ALGORITHM_VERSIONS),
         "settings_fingerprint": prepared.fingerprint,
     }
+    if signal_plan is not None:
+        from cvsim.tdm.signal_graph import dump_signal_graph
+
+        stored["signal_graph"] = dump_signal_graph(signal_plan.graph)
+        stored["signal_plan"] = _json_safe(signal_plan.to_dict())
+    return stored
 
 
 def _assemble(
@@ -729,9 +777,15 @@ def _assemble(
     project: PreparedProject | None,
     period_s: float,
     diagnostics_extra: Sequence[Mapping[str, Any]] = (),
+    signal_plan: Any | None = None,
 ) -> PreparedEngineeringRun:
     channels, delay_schedule, channel_diags = _build_channels(
-        design, spec, plan, settings=prepared.settings, period_s=period_s
+        design,
+        spec,
+        plan,
+        settings=prepared.settings,
+        period_s=period_s,
+        signal_plan=signal_plan,
     )
     if not channels:
         raise EngineeringError(
@@ -763,6 +817,7 @@ def _assemble(
         chunk_slots,
         primary,
         diagnostics,
+        signal_plan=signal_plan,
     )
     stored_hash = _hash(stored)
     identity = _hash(
@@ -790,6 +845,7 @@ def _assemble(
         requires_review=requires_review,
         diagnostics=diagnostics,
         capabilities=dict(plan.capabilities),
+        signal_plan=signal_plan,
     )
 
 
@@ -802,11 +858,21 @@ def prepare_engineering_run(
     *,
     overrides: Mapping[str, Any] | None = None,
     model_choices: Mapping[str, Any] | None = None,
+    signal_graph: Any = None,
 ) -> PreparedEngineeringRun:
     """Expand, machine-bind, override once, resolve calibration and freeze."""
 
     raw = project
-    if isinstance(raw, Mapping) and raw.get("schema") == "engineering_project_v1":
+    if isinstance(raw, Mapping) and raw.get("schema") == "engineering_project_v2":
+        from cvsim.tdm.engineering import unpack_signal_project
+
+        raw_project, embedded, embedded_graph = unpack_signal_project(raw)
+        raw = raw_project
+        if engineering is None:
+            engineering = embedded
+        if signal_graph is None:
+            signal_graph = embedded_graph
+    elif isinstance(raw, Mapping) and raw.get("schema") == "engineering_project_v1":
         from cvsim.tdm.engineering import unpack_engineering_project
 
         raw_project, embedded = unpack_engineering_project(raw)
@@ -824,6 +890,11 @@ def prepare_engineering_run(
     prepared = bind_machine_to_prepared(
         base.prepared,
         machine,
+        processes=(
+            start_map.get("processes")
+            if isinstance(start_map.get("processes"), Mapping)
+            else None
+        ),
         parameter_overrides=overrides_applied,
     )
     # Rebuild the PreparedProject wrapper with the effective prepared run so
@@ -850,6 +921,64 @@ def prepare_engineering_run(
         )
     else:
         project_wrapper = base
+    signal_plan: Any | None = None
+    if signal_graph is not None:
+        from cvsim.tdm.signal_compiler import compile_signal_graph
+        from cvsim.tdm.signal_graph import SignalGraph, parse_signal_graph
+
+        if engineering is None:
+            raise EngineeringError(
+                "信号图项目缺少 engineering 配置",
+                code="missing_field",
+                location="engineering",
+            )
+        eng_cfg = copy.deepcopy(dict(engineering))
+        if eng_cfg.get("version") != ENGINEERING_VERSION_V2:
+            raise EngineeringError(
+                "信号图项目要求 engineering.version = engineering_v2",
+                code="unsupported_version",
+                location="engineering.version",
+            )
+        if not eng_cfg.get("lo"):
+            raise EngineeringError(
+                "信号图工程缺少共享本振 lo",
+                code="missing_field",
+                location="engineering.lo",
+            )
+        graph_obj = (
+            signal_graph
+            if isinstance(signal_graph, SignalGraph)
+            else parse_signal_graph(signal_graph)
+        )
+        compile_plan = prepared.setting_runs[0].plan if prepared.setting_runs else None
+        signal_plan = compile_signal_graph(
+            graph_obj, compile_plan, bindings=base.flat.source_map.to_dict()
+        )
+        control_cap = signal_plan.capabilities.get("engineering_window_control", {})
+        if signal_plan.control_targets and not control_cap.get("available", False):
+            # 未接入执行调度的控制组合必须显式拒绝，不能静默退化为理想开环运行。
+            reason = str(
+                control_cap.get("reason")
+                or "工程窗口控制尚未接入执行调度（not wired）"
+            )
+            raise EngineeringError(
+                f"信号图声明了控制目标但窗口控制未接入执行调度：{reason}",
+                code="engineering_window_control_unavailable",
+                location="signal_graph",
+            )
+        existing_receivers = dict(eng_cfg.get("receivers") or {})
+        overlap = sorted(set(existing_receivers) & set(signal_plan.receiver_chains))
+        if overlap:
+            raise EngineeringError(
+                f"信号图与旧快捷配置重复定义物理接收链 {overlap}",
+                code="duplicate_chain_definition",
+                location="engineering.receivers",
+            )
+        existing_receivers.update(copy.deepcopy(signal_plan.receiver_chains))
+        eng_cfg["receivers"] = existing_receivers
+        if signal_plan.windows:
+            eng_cfg["windows"] = [copy.deepcopy(w) for w in signal_plan.windows]
+        engineering = eng_cfg
     spec = parse_engineering(engineering)
     plan = bind_engineering(spec, prepared.design, base.flat.source_map.to_dict())
     period = spec.time_base.get("slot_period_s")
@@ -879,6 +1008,7 @@ def prepare_engineering_run(
         plan,
         project=project_wrapper,
         period_s=period,
+        signal_plan=signal_plan,
     )
 
 
@@ -911,8 +1041,23 @@ def rebuild_engineering_run(
         period = getattr(prepared.design, "clock_period_s", None)
     if period is None or float(period) <= 0.0:
         raise EngineeringError("缺少正的 slot_period_s", code="missing_field")
+    signal_plan: Any | None = None
+    if stored_config.get("signal_graph") is not None:
+        from cvsim.tdm.signal_compiler import compile_signal_graph
+        from cvsim.tdm.signal_graph import parse_signal_graph
+
+        signal_plan = compile_signal_graph(
+            parse_signal_graph(dict(stored_config["signal_graph"])),
+            prepared.design,
+            bindings=dict(stored_config.get("source_paths", {}) or {}),
+        )
     channels, delay_schedule, channel_diags = _build_channels(
-        prepared.design, spec, plan, settings=prepared.settings, period_s=float(period)
+        prepared.design,
+        spec,
+        plan,
+        settings=prepared.settings,
+        period_s=float(period),
+        signal_plan=signal_plan,
     )
     if not channels:
         raise EngineeringError("工程配置至少需要一条接收链", code="missing_field")
@@ -931,6 +1076,15 @@ def rebuild_engineering_run(
             )
         if int(s.get("points_per_slot", -1)) != ch.points_per_slot:
             raise EngineeringError("采样点数与存储不一致", code="incompatible_config")
+        if _json_safe(s.get("adc")) != _json_safe(ch.adc):
+            raise EngineeringError(
+                f"接收链 {cid} ADC 参数与存储不一致", code="incompatible_config"
+            )
+        if abs(float(s.get("delivery_latency_s", ch.run_plan.delivery_latency_s))
+               - float(ch.run_plan.delivery_latency_s)) > 1e-18:
+            raise EngineeringError(
+                f"接收链 {cid} 交付延迟与存储不一致", code="incompatible_config"
+            )
     stored_hash = stored_config.get("stored_config_hash")
     if stored_hash is not None and stored_hash != _hash(stored_config):
         raise EngineeringError("存储配置内容摘要不匹配", code="corrupted_config")
@@ -962,6 +1116,7 @@ def rebuild_engineering_run(
         ),
         diagnostics=diagnostics + tuple(channel_diags),
         capabilities=dict(plan.capabilities),
+        signal_plan=signal_plan,
     )
 
 
@@ -998,6 +1153,14 @@ def summarize_engineering_run(run: PreparedEngineeringRun) -> dict[str, Any]:
         "chunk_slots": run.chunk_slots,
         "algorithm_versions": dict(ALGORITHM_VERSIONS),
         "config": _json_safe(dict(run.stored_config.get("config", {}))),
+        **(
+            {
+                "signal_plan": _json_safe(run.signal_plan.to_dict()),
+                "signal_capabilities": _json_safe(dict(run.signal_plan.capabilities)),
+            }
+            if run.signal_plan is not None
+            else {}
+        ),
     }
 
 
@@ -1031,6 +1194,19 @@ class LabEngineeringState:
     state: EngineeringRunState
     progress: dict[str, ChannelProgress] = field(default_factory=dict)
     pending_ideal: dict[tuple[int, str], float] = field(default_factory=dict)
+    pending_windows: list[dict[str, Any]] = field(default_factory=list)
+    delivered_window_ids: set[str] = field(default_factory=set)
+    pending_controls: list[dict[str, Any]] = field(default_factory=list)
+    applied_controls: list[dict[str, Any]] = field(default_factory=list)
+    overridden_controls: list[dict[str, Any]] = field(default_factory=list)
+    held_phase_increments: dict[str, float] = field(default_factory=dict)
+    frozen_slot_inputs: dict[str, Any] | None = None
+    control_log: list[dict[str, Any]] = field(default_factory=list)
+    signal_graph: dict[str, Any] | None = None
+    signal_plan_fingerprint: str | None = None
+    engineering_fingerprint: str | None = None
+    prepared_fingerprint: str | None = None
+    random_process_position: dict[str, Any] | None = None
     version: str = LAB_STATE_VERSION
 
     def copy(self) -> LabEngineeringState:
@@ -1038,6 +1214,31 @@ class LabEngineeringState:
             state=self.state.copy(),
             progress={k: v.copy() for k, v in self.progress.items()},
             pending_ideal=dict(self.pending_ideal),
+            pending_windows=[copy.deepcopy(item) for item in self.pending_windows],
+            delivered_window_ids=set(self.delivered_window_ids),
+            pending_controls=[copy.deepcopy(item) for item in self.pending_controls],
+            applied_controls=[copy.deepcopy(item) for item in self.applied_controls],
+            overridden_controls=[copy.deepcopy(item) for item in self.overridden_controls],
+            held_phase_increments=dict(self.held_phase_increments),
+            frozen_slot_inputs=(
+                copy.deepcopy(self.frozen_slot_inputs)
+                if self.frozen_slot_inputs is not None
+                else None
+            ),
+            control_log=[copy.deepcopy(item) for item in self.control_log],
+            signal_graph=(
+                copy.deepcopy(self.signal_graph)
+                if self.signal_graph is not None
+                else None
+            ),
+            signal_plan_fingerprint=self.signal_plan_fingerprint,
+            engineering_fingerprint=self.engineering_fingerprint,
+            prepared_fingerprint=self.prepared_fingerprint,
+            random_process_position=(
+                copy.deepcopy(self.random_process_position)
+                if self.random_process_position is not None
+                else None
+            ),
             version=self.version,
         )
 
@@ -1054,6 +1255,7 @@ class LabEngineeringStep:
     controls: tuple[dict[str, Any], ...]
     events: tuple[dict[str, Any], ...]
     summary: dict[str, Any]
+    delivered_windows: tuple[dict[str, Any], ...] = ()
 
 
 def _first_sample_index_at_or_after(clock: SampleClock, time_s: float) -> int:
@@ -1102,9 +1304,21 @@ def initialize_lab_engineering_state(run: PreparedEngineeringRun) -> LabEngineer
             archive_ids=[],
             slot=-1,
         )
+    signal_graph: dict[str, Any] | None = None
+    signal_fingerprint: str | None = None
+    signal_plan = getattr(run, "signal_plan", None)
+    if signal_plan is not None:
+        from cvsim.tdm.signal_graph import dump_signal_graph
+
+        signal_graph = dump_signal_graph(signal_plan.graph)
+        signal_fingerprint = str(signal_plan.fingerprint)
     return LabEngineeringState(
         state=initialize_engineering_state(run.channels[run.primary].run_plan),
         progress=progress,
+        signal_graph=signal_graph,
+        signal_plan_fingerprint=signal_fingerprint,
+        engineering_fingerprint=str(run.engineering_fingerprint),
+        prepared_fingerprint=str(run.prepared.fingerprint),
     )
 
 
@@ -1138,11 +1352,139 @@ def _response_from_dict(raw: Mapping[str, Any] | None) -> ResponseState | None:
     )
 
 
-def serialize_lab_state(state: LabEngineeringState) -> dict[str, Any]:
-    """JSON-safe extra metadata; the primary B5 state uses its own codec."""
-
+def _random_process_position(
+    run_state: Any, eng_state: Any | None = None
+) -> dict[str, Any]:
+    process_state = getattr(run_state, "process_state", None)
+    cached_slot = None
+    memory_keys: list[str] = []
+    if process_state is not None:
+        raw_cached = getattr(process_state, "cached_slot", None)
+        if raw_cached is not None:
+            cached_slot = int(raw_cached)
+        memory = getattr(process_state, "memory", None)
+        if isinstance(memory, Mapping):
+            memory_keys = sorted(str(key) for key in memory)
     return {
-        "version": state.version,
+        "rng_cursor": int(
+            getattr(
+                eng_state,
+                "rng_cursor",
+                getattr(run_state, "rng_cursor", 0),
+            )
+        ),
+        "last_random_key": str(
+            getattr(
+                eng_state,
+                "last_random_key",
+                getattr(run_state, "last_random_key", ""),
+            )
+        ),
+        "random_policy": str(getattr(run_state, "random_policy", "same")),
+        "random_tag": str(getattr(run_state, "random_tag", "")),
+        "slot": int(getattr(run_state, "slot", 0)),
+        "event_index": int(getattr(run_state, "event_index", 0)),
+        "slot_open": bool(getattr(run_state, "slot_open", False)),
+        "process_cached_slot": cached_slot,
+        "process_memory_keys": memory_keys,
+    }
+
+
+def _known_control_ids(state: LabEngineeringState) -> list[str]:
+    ids = {
+        str(item.get("control_id"))
+        for item in (
+            list(state.pending_controls)
+            + list(state.applied_controls)
+            + list(state.overridden_controls)
+        )
+        if item.get("control_id") is not None
+    }
+    return sorted(ids)
+
+
+def _frozen_inputs_json(payload: Any) -> Any:
+    from cvsim.tdm.reference_field import ReferenceField
+
+    if isinstance(payload, ReferenceField):
+        return payload.to_dict()
+    if isinstance(payload, Mapping):
+        return {str(key): _frozen_inputs_json(value) for key, value in payload.items()}
+    if isinstance(payload, (list, tuple)):
+        return [_frozen_inputs_json(item) for item in payload]
+    return copy.deepcopy(payload)
+
+
+def _frozen_inputs_restore(payload: Any) -> Any:
+    from cvsim.tdm.reference_field import ReferenceField
+
+    if isinstance(payload, Mapping):
+        out: dict[str, Any] = {}
+        for key, value in payload.items():
+            if str(key) == "reference_fields" and isinstance(value, Mapping):
+                fields: dict[str, Any] = {}
+                for cid, raw in value.items():
+                    if isinstance(raw, ReferenceField):
+                        fields[str(cid)] = raw
+                    elif isinstance(raw, Mapping):
+                        fields[str(cid)] = ReferenceField.from_dict(raw)
+                    else:
+                        raise EngineeringLabError(
+                            f"冻结输入参考场 {cid!r} 序列化非法",
+                            code="invalid_frozen_inputs",
+                        )
+                out[str(key)] = fields
+            else:
+                out[str(key)] = _frozen_inputs_restore(value)
+        return out
+    if isinstance(payload, (list, tuple)):
+        return [_frozen_inputs_restore(item) for item in payload]
+    return copy.deepcopy(payload)
+
+
+def serialize_lab_state(
+    state: LabEngineeringState,
+    *,
+    run: PreparedEngineeringRun | None = None,
+    session: Any | None = None,
+) -> dict[str, Any]:
+    """JSON-safe extra metadata; the primary B5 state uses its own codec.
+
+    v2 stores the signal graph and plan fingerprints, unfinished samples,
+    filter histories, pending windows/controls, held phase increments, frozen
+    slot inputs (including reconstructed reference fields), random process
+    position and dedupe identities.  v1 keeps its original field set.
+    """
+    from cvsim.tdm.signal_graph import dump_signal_graph
+
+    version = str(state.version)
+    signal_graph: Any = None
+    signal_fp = state.signal_plan_fingerprint
+    engineering_fp = state.engineering_fingerprint
+    prepared_fp = state.prepared_fingerprint
+    if run is not None:
+        signal_plan = getattr(run, "signal_plan", None)
+        if signal_plan is not None:
+            signal_graph = dump_signal_graph(signal_plan.graph)
+            signal_fp = str(signal_plan.fingerprint)
+        else:
+            signal_graph = None
+            signal_fp = None
+        engineering_fp = str(run.engineering_fingerprint)
+        prepared_fp = str(run.prepared.fingerprint)
+    elif state.signal_graph is not None:
+        raw_graph = state.signal_graph
+        if hasattr(raw_graph, "fingerprint"):
+            signal_graph = dump_signal_graph(raw_graph)
+        else:
+            signal_graph = copy.deepcopy(dict(raw_graph))
+    random_position: dict[str, Any] | None = None
+    if session is not None:
+        random_position = _random_process_position(session.run_state, state.state)
+    elif state.random_process_position is not None:
+        random_position = copy.deepcopy(dict(state.random_process_position))
+    base: dict[str, Any] = {
+        "version": version,
         "progress": {
             cid: {
                 "response_state": _response_to_dict(prog.response_state),
@@ -1156,12 +1498,81 @@ def serialize_lab_state(state: LabEngineeringState) -> dict[str, Any]:
             [int(slot), str(cid), float(value)]
             for (slot, cid), value in sorted(state.pending_ideal.items())
         ],
+        "pending_windows": copy.deepcopy(state.pending_windows),
+        "delivered_window_ids": sorted(state.delivered_window_ids),
+        "pending_controls": copy.deepcopy(state.pending_controls),
+        "applied_controls": copy.deepcopy(state.applied_controls),
+        "overridden_controls": copy.deepcopy(state.overridden_controls),
+        "held_phase_increments": {
+            str(k): float(v) for k, v in sorted(state.held_phase_increments.items())
+        },
+        "frozen_slot_inputs": (
+            None
+            if state.frozen_slot_inputs is None
+            else _frozen_inputs_json(state.frozen_slot_inputs)
+        ),
+        "control_log": copy.deepcopy(state.control_log),
     }
+    if version == LEGACY_LAB_STATE_VERSION:
+        return base
+    base.update(
+        {
+            "signal_graph": signal_graph,
+            "signal_plan_fingerprint": signal_fp,
+            "engineering_fingerprint": engineering_fp,
+            "prepared_fingerprint": prepared_fp,
+            "random_process_position": random_position,
+            "dedupe": {
+                "delivered_window_ids": sorted(state.delivered_window_ids),
+                "known_control_ids": _known_control_ids(state),
+            },
+        }
+    )
+    return base
 
 
 def deserialize_lab_state(
-    primary_state: EngineeringRunState, extra: Mapping[str, Any]
+    primary_state: EngineeringRunState,
+    extra: Mapping[str, Any],
+    *,
+    run: PreparedEngineeringRun | None = None,
 ) -> LabEngineeringState:
+    version = (
+        str(extra.get("version", LEGACY_LAB_STATE_VERSION))
+        if isinstance(extra, Mapping)
+        else LEGACY_LAB_STATE_VERSION
+    )
+    if version not in _SUPPORTED_LAB_STATE_VERSIONS:
+        raise EngineeringLabError(
+            f"不支持的工程状态版本 {version!r}",
+            code="unsupported_lab_state_version",
+            details={"version": version},
+        )
+    if version == LAB_STATE_VERSION:
+        required = (
+            "signal_graph",
+            "signal_plan_fingerprint",
+            "engineering_fingerprint",
+            "prepared_fingerprint",
+            "random_process_position",
+            "dedupe",
+            "pending_windows",
+            "pending_controls",
+            "held_phase_increments",
+            "frozen_slot_inputs",
+            "control_log",
+        )
+        if not isinstance(extra, Mapping):
+            raise EngineeringLabError(
+                "v2 工程状态必须是对象", code="invalid_lab_state"
+            )
+        missing = [key for key in required if key not in extra]
+        if missing:
+            raise EngineeringLabError(
+                f"v2 工程状态缺少字段 {missing[0]!r}",
+                code="incomplete_lab_state",
+                details={"fields": missing},
+            )
     progress: dict[str, ChannelProgress] = {}
     raw_progress = extra.get("progress", {}) if isinstance(extra, Mapping) else {}
     for cid, item in raw_progress.items():
@@ -1172,16 +1583,175 @@ def deserialize_lab_state(
             slot=int(item.get("slot", -1)),
         )
     pending_ideal: dict[tuple[int, str], float] = {}
+    pending_windows: list[dict[str, Any]] = []
+    delivered_window_ids: set[str] = set()
+    pending_controls: list[dict[str, Any]] = []
+    applied_controls: list[dict[str, Any]] = []
+    overridden_controls: list[dict[str, Any]] = []
+    held_phase_increments: dict[str, float] = {}
+    frozen_slot_inputs: dict[str, Any] | None = None
+    control_log: list[dict[str, Any]] = []
     if isinstance(extra, Mapping):
         for item in extra.get("pending_ideal", []) or []:
             if isinstance(item, (list, tuple)) and len(item) == 3:
                 pending_ideal[(int(item[0]), str(item[1]))] = float(item[2])
+        pending_windows = [
+            copy.deepcopy(dict(item))
+            for item in extra.get("pending_windows", []) or []
+        ]
+        delivered_window_ids = {str(x) for x in extra.get("delivered_window_ids", []) or []}
+        pending_controls = [
+            copy.deepcopy(dict(item)) for item in extra.get("pending_controls", []) or []
+        ]
+        applied_controls = [
+            copy.deepcopy(dict(item)) for item in extra.get("applied_controls", []) or []
+        ]
+        overridden_controls = [
+            copy.deepcopy(dict(item)) for item in extra.get("overridden_controls", []) or []
+        ]
+        held_phase_increments = {
+            str(k): float(v)
+            for k, v in dict(extra.get("held_phase_increments", {}) or {}).items()
+        }
+        raw_frozen = extra.get("frozen_slot_inputs")
+        if isinstance(raw_frozen, Mapping):
+            frozen_slot_inputs = _frozen_inputs_restore(dict(raw_frozen))
+        control_log = [
+            copy.deepcopy(dict(item)) for item in extra.get("control_log", []) or []
+        ]
+    signal_graph: dict[str, Any] | None = None
+    raw_graph = extra.get("signal_graph") if isinstance(extra, Mapping) else None
+    if isinstance(raw_graph, Mapping):
+        signal_graph = copy.deepcopy(dict(raw_graph))
+    signal_fp = extra.get("signal_plan_fingerprint") if isinstance(extra, Mapping) else None
+    engineering_fp = extra.get("engineering_fingerprint") if isinstance(extra, Mapping) else None
+    prepared_fp = extra.get("prepared_fingerprint") if isinstance(extra, Mapping) else None
+    random_position_raw = (
+        extra.get("random_process_position") if isinstance(extra, Mapping) else None
+    )
+    random_position = (
+        copy.deepcopy(dict(random_position_raw))
+        if isinstance(random_position_raw, Mapping)
+        else None
+    )
+    if version == LAB_STATE_VERSION and run is not None:
+        from cvsim.tdm.signal_graph import dump_signal_graph
+
+        signal_plan = getattr(run, "signal_plan", None)
+        expected_fp = str(signal_plan.fingerprint) if signal_plan is not None else None
+        expected_graph = (
+            dump_signal_graph(signal_plan.graph) if signal_plan is not None else None
+        )
+        if signal_fp != expected_fp:
+            raise EngineeringLabError(
+                "工程状态信号计划指纹与当前配置不一致",
+                code="signal_fingerprint_mismatch",
+                details={"stored": signal_fp, "expected": expected_fp},
+            )
+        if json.dumps(signal_graph, sort_keys=True, default=str) != json.dumps(
+            expected_graph, sort_keys=True, default=str
+        ):
+            raise EngineeringLabError(
+                "工程状态信号图与当前配置不一致",
+                code="signal_graph_mismatch",
+            )
+        if engineering_fp != str(run.engineering_fingerprint):
+            raise EngineeringLabError(
+                "工程状态计划指纹与当前配置不一致",
+                code="incompatible_lab_state",
+                details={
+                    "stored": engineering_fp,
+                    "expected": str(run.engineering_fingerprint),
+                },
+            )
+        if prepared_fp != str(run.prepared.fingerprint):
+            raise EngineeringLabError(
+                "工程状态准备指纹与当前配置不一致",
+                code="incompatible_lab_state",
+                details={
+                    "stored": prepared_fp,
+                    "expected": str(run.prepared.fingerprint),
+                },
+            )
     return LabEngineeringState(
         state=primary_state,
         progress=progress,
         pending_ideal=pending_ideal,
-        version=str(extra.get("version", LAB_STATE_VERSION)),
+        pending_windows=pending_windows,
+        delivered_window_ids=delivered_window_ids,
+        pending_controls=pending_controls,
+        applied_controls=applied_controls,
+        overridden_controls=overridden_controls,
+        held_phase_increments=held_phase_increments,
+        frozen_slot_inputs=frozen_slot_inputs,
+        control_log=control_log,
+        signal_graph=signal_graph,
+        signal_plan_fingerprint=None if signal_fp is None else str(signal_fp),
+        engineering_fingerprint=None if engineering_fp is None else str(engineering_fp),
+        prepared_fingerprint=None if prepared_fp is None else str(prepared_fp),
+        random_process_position=random_position,
+        version=version,
     )
+
+
+def estimate_lab_state_memory(state: LabEngineeringState) -> dict[str, int]:
+    """Bill resident runtime state and accumulated history separately."""
+    if not isinstance(state, LabEngineeringState):
+        raise EngineeringLabError("state must be LabEngineeringState", code="invalid_state")
+    resident_progress = {
+        cid: {
+            "response_state": _response_to_dict(prog.response_state),
+            "pending": prog.pending,
+            "slot": prog.slot,
+        }
+        for cid, prog in sorted(state.progress.items())
+    }
+    resident_payload = {
+        "progress": resident_progress,
+        "pending_ideal": sorted(
+            [int(slot), str(cid), float(value)]
+            for (slot, cid), value in state.pending_ideal.items()
+        ),
+        "pending_windows": state.pending_windows,
+        "delivered_window_ids": sorted(state.delivered_window_ids),
+        "pending_controls": state.pending_controls,
+        "held_phase_increments": state.held_phase_increments,
+        "frozen_slot_inputs": (
+            None
+            if state.frozen_slot_inputs is None
+            else _frozen_inputs_json(state.frozen_slot_inputs)
+        ),
+        "signal_plan_fingerprint": state.signal_plan_fingerprint,
+        "random_process_position": state.random_process_position,
+    }
+    archive_progress = {
+        cid: {
+            "archive_ids": prog.archive_ids,
+            "pending": prog.pending,
+        }
+        for cid, prog in sorted(state.progress.items())
+    }
+    archive_payload = {
+        "progress": archive_progress,
+        "applied_controls": state.applied_controls,
+        "overridden_controls": state.overridden_controls,
+        "control_log": state.control_log,
+    }
+
+    def size_of(payload: Any) -> int:
+        return len(
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode(
+                "utf-8"
+            )
+        )
+
+    resident_bytes = size_of(resident_payload) + len(state.progress) * 256 + 256
+    archive_bytes = size_of(archive_payload) + len(state.progress) * 128
+    return {
+        "resident_bytes": int(resident_bytes),
+        "archive_bytes": int(archive_bytes),
+        "total_bytes": int(resident_bytes + archive_bytes),
+    }
 
 
 def _slot_rng(identity: str, cid: str, slot: int) -> np.random.Generator:
@@ -1205,9 +1775,11 @@ def _build_window_result(
     weights: Any,
     *,
     calibration: Mapping[str, Any] | None = None,
+    window_source_device: str | None = None,
+    window_index: int | None = None,
 ) -> dict[str, Any]:
     cal = calibration if calibration is not None else channel.calibration
-    return {
+    result = {
         "name": name,
         "detector": channel.receiver_id,
         "start_s": float(start_s),
@@ -1223,6 +1795,11 @@ def _build_window_result(
         "calibration_version": cal.get("version", "v0"),
         "reference_plane": cal.get("reference_plane", "adc_input"),
     }
+    if window_source_device is not None:
+        result["window_source_device"] = str(window_source_device)
+    if window_index is not None:
+        result["window_index"] = int(window_index)
+    return result
 
 
 def _process_slot_waveform(
@@ -1347,63 +1924,81 @@ def _process_slot_waveform(
         )
     calibration = Calibration(**channel.calibration)
     windows_out: list[dict[str, Any]] = []
-    templates = run.spec.windows
-    if templates:
-        window_specs = [
-            WindowSpec(
-                start_s=slot * period_s + float(item.get("start_s", 0.0)),
-                stop_s=slot * period_s + float(item.get("stop_s", period_s)),
-                name=str(item.get("name", f"w{i}")),
-                integration=str(item.get("integration", "rectangular")),
-            )
-            for i, item in enumerate(templates)
-            if float(item.get("start_s", 0.0)) >= 0.0
-            and float(item.get("stop_s", period_s)) <= period_s + 1e-18
-        ]
-        if window_specs:
-            try:
-                wb = extract_windows(
-                    sample_block,
-                    window_specs,
-                    calibration,
-                    use_quantized=adc_spec is not None,
+    # Each channel extracts its own integrator windows; same-named windows from
+    # different chains never overwrite or substitute one another.
+    source_groups = _signal_window_sources_for_channel(run, channel.receiver_id)
+    if source_groups is None:
+        legacy_templates = [dict(item) for item in (run.spec.windows or ())]
+        source_groups = [(None, legacy_templates)] if legacy_templates else []
+    tagged_specs: list[tuple[WindowSpec, str | None, int | None]] = []
+    for source_device, templates in source_groups:
+        for index, item in enumerate(templates):
+            start_rel = float(item.get("start_s", 0.0))
+            stop_rel = float(item.get("stop_s", period_s))
+            if start_rel < 0.0 or stop_rel > period_s + 1e-18:
+                continue
+            tagged_specs.append(
+                (
+                    WindowSpec(
+                        start_s=slot * period_s + start_rel,
+                        stop_s=slot * period_s + stop_rel,
+                        name=str(item.get("name", f"w{index}")),
+                        integration=str(item.get("integration", "rectangular")),
+                    ),
+                    source_device,
+                    index if source_device is not None else None,
                 )
-                window_unit = "normalized_quadrature"
-                for idx, name in enumerate(wb.names):
-                    windows_out.append(
-                        _build_window_result(
-                            channel,
-                            name,
-                            wb.intervals[idx][0],
-                            wb.intervals[idx][1],
-                            float(wb.values[idx]) if wb.valid[idx] else None,
-                            bool(wb.valid[idx]),
-                            wb.reasons[idx] if idx < len(wb.reasons) else "",
-                            window_unit,
-                            bool(wb.quantized),
-                            bool(wb.exact_analog),
-                            bool(wb.triggers_control[idx]),
-                            wb.weights[idx].tolist() if idx < len(wb.weights) else [],
-                        )
+            )
+    if tagged_specs:
+        window_specs = [item[0] for item in tagged_specs]
+        try:
+            wb = extract_windows(
+                sample_block,
+                window_specs,
+                calibration,
+                use_quantized=adc_spec is not None,
+            )
+            window_unit = channel.unit
+            for idx, name in enumerate(wb.names):
+                source_device, source_index = tagged_specs[idx][1], tagged_specs[idx][2]
+                windows_out.append(
+                    _build_window_result(
+                        channel,
+                        name,
+                        wb.intervals[idx][0],
+                        wb.intervals[idx][1],
+                        float(wb.values[idx]) if wb.valid[idx] else None,
+                        bool(wb.valid[idx]),
+                        wb.reasons[idx] if idx < len(wb.reasons) else "",
+                        window_unit,
+                        bool(wb.quantized),
+                        bool(wb.exact_analog),
+                        bool(wb.triggers_control[idx]),
+                        wb.weights[idx].tolist() if idx < len(wb.weights) else [],
+                        window_source_device=source_device,
+                        window_index=source_index,
                     )
-            except TdmError as exc:
-                for spec_item in window_specs:
-                    windows_out.append(
-                        _build_window_result(
-                            channel,
-                            spec_item.name,
-                            spec_item.start_s,
-                            spec_item.stop_s,
-                            None,
-                            False,
-                            getattr(exc, "code", "window_invalid"),
-                            "normalized_quadrature",
-                            adc_spec is not None,
-                            adc_spec is None,
-                            False,
-                            [],
-                        )
+                )
+        except TdmError as exc:
+            for spec_item, source_device, source_index in tagged_specs:
+                windows_out.append(
+                    _build_window_result(
+                        channel,
+                        spec_item.name,
+                        spec_item.start_s,
+                        spec_item.stop_s,
+                        None,
+                        False,
+                        getattr(exc, "code", "window_invalid"),
+                        channel.unit,
+                        adc_spec is not None,
+                        adc_spec is None,
+                        False,
+                        [],
+                        window_source_device=source_device,
+                        window_index=source_index,
                     )
+                )
     block_payload = {
         "block_id": f"{channel.receiver_id}:slot:{slot}",
         "detector": channel.receiver_id,
@@ -1725,6 +2320,419 @@ def _validate_lab_advance_inputs(
         )
 
 
+def _window_control_binding_index(
+    run: PreparedEngineeringRun,
+) -> dict[tuple[str, str, str], dict[str, Any]]:
+    index: dict[tuple[str, str, str], dict[str, Any]] = {}
+    signal_plan = getattr(run, "signal_plan", None)
+    if signal_plan is None:
+        return index
+    period = float(run.channels[run.primary].run_plan.slot_period_s)
+    for binding in getattr(signal_plan, "window_control_bindings", ()) or ():
+        if not isinstance(binding, Mapping):
+            continue
+        binding_id = binding.get("binding_id")
+        channel = binding.get("channel")
+        window_name = binding.get("window_name")
+        if not (binding_id and channel and window_name):
+            continue
+        enriched = copy.deepcopy(dict(binding))
+        enriched.setdefault("period_s", period)
+        index[(str(binding_id), str(channel), str(window_name))] = enriched
+    return index
+
+
+def _window_control_bindings_by_source(
+    run: PreparedEngineeringRun,
+) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    """Group compiled window-control bindings by (channel, window_name).
+
+    A single digital window source may fan out to several controller/driver
+    chains; each binding carries its own stable identity and target, so the
+    grouping is a sorted list rather than a single overwriting value.
+    """
+
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for binding in _window_control_binding_index(run).values():
+        key = (str(binding["channel"]), str(binding["window_name"]))
+        grouped.setdefault(key, []).append(binding)
+    for items in grouped.values():
+        items.sort(
+            key=lambda b: (
+                str(b.get("binding_id", "")),
+                str(b.get("physical_leaf", b.get("target_instance", ""))),
+                str(b.get("param", b.get("target_param", ""))),
+            )
+        )
+    return grouped
+
+
+def _signal_window_sources_for_channel(
+    run: PreparedEngineeringRun, cid: str
+) -> list[tuple[str | None, list[dict[str, Any]]]] | None:
+    """Return per-source window templates for a channel, or None for legacy.
+
+    Channels driven by an explicit signal-graph integrator use that
+    integrator's own window definitions (so same-named windows from different
+    sources stay distinguishable).  Shortcut-only channels (for example hd2)
+    keep the global ``engineering.windows`` fallback.
+    """
+
+    signal_plan = getattr(run, "signal_plan", None)
+    if signal_plan is None:
+        return None
+    sources: list[tuple[str | None, list[dict[str, Any]]]] = []
+    for src in getattr(signal_plan, "window_sources", ()) or ():
+        if not isinstance(src, Mapping):
+            continue
+        if str(src.get("channel")) != str(cid):
+            continue
+        device = src.get("device")
+        windows = [
+            copy.deepcopy(dict(w))
+            for w in (src.get("windows") or [])
+            if isinstance(w, Mapping)
+        ]
+        if not windows:
+            continue
+        sources.append((str(device) if device else None, windows))
+    if not sources:
+        return None
+    sources.sort(key=lambda item: (item[0] is None, item[0] or ""))
+    return sources
+
+
+def deliver_due_window_events(
+    state: LabEngineeringState,
+    at_s: float,
+    *,
+    run: PreparedEngineeringRun | None = None,
+    control_policy: Mapping[str, Any] | None = None,
+    issuance_slot: int | None = None,
+) -> tuple[LabEngineeringState, list[dict[str, Any]]]:
+    """Deliver pending public window events whose availability time has passed.
+
+    This is the single delivery entry: it moves each public window packet from
+    pending to delivered exactly once and, when ``run`` carries an explicit
+    signal-graph binding, converts the just-delivered window into a scheduled
+    whole-slot control instruction.  The policy in force at the issuance
+    event (``issuance_slot``) selects gain/offset; already queued controls are
+    never rewritten.
+    """
+
+    if not isinstance(state, LabEngineeringState):
+        raise EngineeringLabError("state must be LabEngineeringState", code="invalid_state")
+    from cvsim.tdm.policy import policy_fingerprint, resolve_policy_gain_offset
+    from cvsim.tdm.window_control import WindowControlError
+
+    threshold = float(at_s) + 1e-18
+    new_state = state.copy()
+    due = sorted(
+        [
+            item
+            for item in new_state.pending_windows
+            if float(item.get("available_s", float("inf"))) <= threshold
+            and str(item.get("event_id")) not in new_state.delivered_window_ids
+        ],
+        key=lambda item: (
+            float(item.get("available_s", 0.0)),
+            int(item.get("slot", 0)),
+            str(item.get("event_id", "")),
+        ),
+    )
+    binding_index = _window_control_binding_index(run) if run is not None else {}
+    bindings_by_source = _window_control_bindings_by_source(run) if run is not None else {}
+    period_s: float | None = None
+    if run is not None and getattr(run, "channels", None):
+        primary = getattr(run, "primary", None)
+        if isinstance(primary, str) and primary in run.channels:
+            period_s = float(run.channels[primary].run_plan.slot_period_s)
+    if issuance_slot is None and period_s is not None and period_s > 0.0:
+        issuance_slot = int(math.floor(float(at_s) / period_s + 1e-9))
+    known_control_ids = {
+        str(item.get("control_id"))
+        for item in (
+            list(new_state.pending_controls)
+            + list(new_state.applied_controls)
+            + list(new_state.overridden_controls)
+        )
+        if item.get("control_id") is not None
+    }
+    delivered: list[dict[str, Any]] = []
+    for item in due:
+        event_id = str(item.get("event_id"))
+        new_state.pending_windows = [
+            pending
+            for pending in new_state.pending_windows
+            if str(pending.get("event_id")) != event_id
+        ]
+        if event_id in new_state.delivered_window_ids:
+            continue
+        payload = copy.deepcopy(dict(item))
+        payload["delivered_s"] = float(payload.get("available_s", threshold))
+        if binding_index and bool(payload.get("triggers_control", False)):
+            from cvsim.tdm.window_control import schedule_window_control
+
+            channel_key = str(payload.get("channel"))
+            window_key = str(payload.get("window_name"))
+            source_device = payload.get("window_source_device")
+            # Resolve the stable binding set for this event.  Legacy payloads
+            # carry a single ``binding_id``; fan-out payloads carry
+            # ``binding_ids``; a payload without an explicit id is matched by
+            # its physical source (channel + window + integrator device).
+            requested_ids: list[str] = []
+            raw_ids = payload.get("binding_ids")
+            if isinstance(raw_ids, (list, tuple)):
+                requested_ids = [
+                    str(b) for b in raw_ids if isinstance(b, str) and b
+                ]
+            if not requested_ids:
+                legacy_id = payload.get("binding_id")
+                if isinstance(legacy_id, str) and legacy_id:
+                    requested_ids = [legacy_id]
+            candidates: list[dict[str, Any]] = []
+            seen_bindings: set[str] = set()
+            if requested_ids:
+                for bid in requested_ids:
+                    binding = binding_index.get((bid, channel_key, window_key))
+                    if binding is not None and bid not in seen_bindings:
+                        seen_bindings.add(bid)
+                        candidates.append(binding)
+            else:
+                matches = list(bindings_by_source.get((channel_key, window_key), []))
+                if isinstance(source_device, str) and source_device:
+                    matches = [
+                        b
+                        for b in matches
+                        if b.get("window_source_device") in (None, source_device)
+                    ]
+                else:
+                    matches = [
+                        b
+                        for b in matches
+                        if b.get("window_source_device") in (None,)
+                    ]
+                for binding in matches:
+                    bid = str(binding.get("binding_id"))
+                    if bid not in seen_bindings:
+                        seen_bindings.add(bid)
+                        candidates.append(binding)
+            scheduled_controls: list[dict[str, Any]] = []
+            for binding in candidates:
+                binding_id = str(binding.get("binding_id"))
+                per_binding = copy.deepcopy(payload)
+                per_binding["binding_id"] = binding_id
+                per_binding["binding_ids"] = [binding_id]
+                per_binding["triggers_control"] = True
+                policy_override: dict[str, Any] | None = None
+                if control_policy is not None and issuance_slot is not None:
+                    target_instance = str(
+                        binding.get(
+                            "physical_leaf",
+                            binding.get("target_instance", ""),
+                        )
+                    )
+                    target_param = str(
+                        binding.get("param", binding.get("target_param", "theta"))
+                    )
+                    overlay = resolve_policy_gain_offset(
+                        control_policy,
+                        target_instance,
+                        target_param,
+                        int(issuance_slot),
+                    )
+                    if overlay is not None:
+                        policy_override = {
+                            "gain": float(overlay[0]),
+                            "offset": float(overlay[1]),
+                            "policy_version": policy_fingerprint(control_policy),
+                        }
+                scheduled = schedule_window_control(
+                    binding,
+                    per_binding,
+                    policy_override,
+                    issuance_slot=issuance_slot,
+                )
+                if scheduled is None:
+                    continue
+                if (
+                    issuance_slot is not None
+                    and int(scheduled.target_slot) < int(issuance_slot)
+                ):
+                    raise WindowControlError(
+                        f"迟到窗口事件只能在槽 {scheduled.target_slot} 生效，"
+                        f"早于发令槽 {issuance_slot}",
+                        code="control_arrives_late",
+                        details={
+                            "target_slot": int(scheduled.target_slot),
+                            "issuance_slot": int(issuance_slot),
+                            "binding_id": binding_id,
+                        },
+                    )
+                control = scheduled.to_dict()
+                if scheduled.control_id not in known_control_ids:
+                    new_state.pending_controls.append(copy.deepcopy(control))
+                    new_state.control_log.append(
+                        {"kind": "window_control_scheduled", **control}
+                    )
+                    known_control_ids.add(scheduled.control_id)
+                scheduled_controls.append(control)
+            if len(scheduled_controls) == 1 and len(candidates) <= 1:
+                # Preserve the legacy single-binding delivery shape.
+                control = scheduled_controls[0]
+                payload["binding_id"] = str(control.get("binding_id"))
+                payload.pop("binding_ids", None)
+                payload["control_id"] = control["control_id"]
+                payload["scheduled_control"] = control
+            elif scheduled_controls:
+                payload["binding_id"] = None
+                payload["binding_ids"] = [
+                    str(b.get("binding_id")) for b in candidates
+                ]
+                payload["control_ids"] = [
+                    str(c.get("control_id")) for c in scheduled_controls
+                ]
+                payload["scheduled_controls"] = scheduled_controls
+        new_state.delivered_window_ids.add(event_id)
+        delivered.append(payload)
+    return new_state, delivered
+
+
+def freeze_slot_inputs(
+    run: PreparedEngineeringRun,
+    state: LabEngineeringState,
+    slot: int,
+    *,
+    process_state: Any | None = None,
+    reference_fields: Mapping[str, Any] | None = None,
+) -> tuple[LabEngineeringState, Any]:
+    """Lock the whole-slot phase increments and LO phases for ``slot``.
+
+    The arriving reference field for each channel is propagated for this
+    absolute slot from the explicit LO subgraph (or legacy shared LO).  Its
+    actual phase is frozen into :class:`SlotInputs` so runtime homodyne
+    measurement angles follow ``phi_set + LO phase - signal drift``.
+    """
+
+    from cvsim.tdm.reference_field import propagate_reference
+    from cvsim.tdm.runtime import SlotInputs
+    from cvsim.tdm.window_control import freeze_boundary_controls
+
+    if not isinstance(state, LabEngineeringState):
+        raise EngineeringLabError("state must be LabEngineeringState", code="invalid_state")
+    period = float(run.channels[run.primary].run_plan.slot_period_s)
+    new_state = state.copy()
+    frozen = freeze_boundary_controls(
+        new_state.pending_controls,
+        slot=int(slot),
+        period_s=period,
+        held=new_state.held_phase_increments,
+    )
+    new_state.pending_controls = [
+        copy.deepcopy(item) for item in frozen.get("pending", [])
+    ]
+    new_state.held_phase_increments = {
+        str(k): float(v) for k, v in dict(frozen.get("held", {})).items()
+    }
+    for record in frozen.get("applied", []):
+        new_state.applied_controls.append(copy.deepcopy(dict(record)))
+        new_state.control_log.append(
+            {"kind": "window_control_applied", **copy.deepcopy(dict(record))}
+        )
+    for record in frozen.get("overridden", []):
+        new_state.overridden_controls.append(copy.deepcopy(dict(record)))
+        new_state.control_log.append(
+            {"kind": "window_control_overridden", **copy.deepcopy(dict(record))}
+        )
+    phase_increments: dict[tuple[str, str], float] = {}
+    for key, value in new_state.held_phase_increments.items():
+        if "." not in key:
+            raise EngineeringLabError(
+                f"内部相位保持键 {key!r} 格式非法", code="invalid_control_state"
+            )
+        instance, param = key.rsplit(".", 1)
+        phase_increments[(instance, param)] = float(value)
+    lo_phases: dict[str, float] = {}
+    if reference_fields is None:
+        lo_overrides: dict[str, dict[str, Any]] = {}
+        for cid, chain_raw in run.spec.receivers.items():
+            if isinstance(chain_raw, Mapping) and isinstance(chain_raw.get("lo"), Mapping):
+                lo_overrides[str(cid)] = copy.deepcopy(dict(chain_raw["lo"]))
+        slot_references = propagate_reference(
+            run,
+            int(slot),
+            process_state,
+            lo_config=dict(run.spec.lo),
+            legacy_receivers=sorted(run.channels),
+            receiver_configs=lo_overrides,
+            period_s=period,
+        )
+    else:
+        slot_references = dict(reference_fields)
+    for cid, channel in sorted(run.channels.items()):
+        reference = slot_references.get(str(cid))
+        if reference is None:
+            reference = getattr(channel, "reference_field", None)
+        if reference is not None:
+            lo_phases[cid] = float(getattr(reference, "phase", 0.0))
+        else:
+            lo_phases[cid] = float(run.spec.lo.get("phase", 0.0) or 0.0)
+    reference_payload = {
+        str(cid): (ref.to_dict() if hasattr(ref, "to_dict") else ref)
+        for cid, ref in sorted(slot_references.items())
+    }
+    slot_inputs = SlotInputs(
+        slot=int(slot),
+        phase_increments=phase_increments,
+        lo_phases=lo_phases,
+    )
+    new_state.frozen_slot_inputs = {
+        "slot": int(slot),
+        "phase_increments": {
+            f"{inst}.{param}": float(value)
+            for (inst, param), value in sorted(phase_increments.items())
+        },
+        "held": {
+            str(k): float(v) for k, v in sorted(new_state.held_phase_increments.items())
+        },
+        "lo_phases": {str(k): float(v) for k, v in sorted(lo_phases.items())},
+        "reference_fields": reference_payload,
+        "applied_control_ids": [
+            record.get("control_id") for record in frozen.get("applied", [])
+        ],
+        "overridden_control_ids": [
+            record.get("control_id") for record in frozen.get("overridden", [])
+        ],
+        "inputs": slot_inputs.to_dict(),
+    }
+    return new_state, slot_inputs
+
+
+def slot_inputs_from_state(state: LabEngineeringState, slot: int) -> Any | None:
+    """Rebuild the locked :class:`SlotInputs` for an in-progress slot."""
+
+    frozen = getattr(state, "frozen_slot_inputs", None)
+    if not isinstance(frozen, Mapping):
+        return None
+    if int(frozen.get("slot", -1)) != int(slot):
+        return None
+    from cvsim.tdm.runtime import SlotInputs
+
+    increments: dict[tuple[str, str], float] = {}
+    for key, value in dict(frozen.get("phase_increments", {}) or {}).items():
+        instance, param = str(key).rsplit(".", 1)
+        increments[(instance, param)] = float(value)
+    lo_phases = {
+        str(k): float(v)
+        for k, v in dict(frozen.get("lo_phases", {}) or {}).items()
+    }
+    return SlotInputs(
+        slot=int(frozen.get("slot", slot)),
+        phase_increments=increments,
+        lo_phases=lo_phases,
+    )
+
+
 def advance_lab_engineering(
     run: PreparedEngineeringRun,
     state: LabEngineeringState,
@@ -1732,6 +2740,8 @@ def advance_lab_engineering(
     ideal_samples: Mapping[str, float],
     *,
     slot_end_s: float,
+    experiment_source: Mapping[str, Any] | None = None,
+    control_policy: Mapping[str, Any] | None = None,
 ) -> LabEngineeringStep:
     """Advance every channel by one closed slot and emit public deliveries."""
 
@@ -1742,7 +2752,44 @@ def advance_lab_engineering(
             "ideal_samples must be a mapping", code="invalid_ideal_samples"
         )
     new_state = state.copy()
+    # Boundary delivery of old windows at the current slot start boundary
+    # happens before this closed slot produces new slot-end window packets.
+    new_state, delivered_windows = deliver_due_window_events(
+        new_state,
+        slot * period,
+        run=run,
+        control_policy=control_policy,
+        issuance_slot=int(slot),
+    )
     retain = bool(run.spec.storage.get("retain_waveforms", False))
+    from cvsim.tdm.window_control import make_window_event
+
+    bound_windows: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    signal_plan = getattr(run, "signal_plan", None)
+    if signal_plan is not None:
+        for binding in getattr(signal_plan, "window_control_bindings", ()) or ():
+            if isinstance(binding, Mapping):
+                channel_name = binding.get("channel")
+                window_name = binding.get("window_name")
+                binding_id = binding.get("binding_id")
+                if channel_name and window_name and binding_id:
+                    bound_windows.setdefault(
+                        (str(channel_name), str(window_name)), []
+                    ).append(copy.deepcopy(dict(binding)))
+        for items in bound_windows.values():
+            items.sort(key=lambda b: str(b.get("binding_id", "")))
+    exp_src = dict(experiment_source or {})
+    base_source: dict[str, Any] = {
+        "source": {
+            "engineering_identity": run.identity,
+            "settings_fingerprint": run.prepared.fingerprint,
+            "config_fingerprint": run.engineering_fingerprint,
+            **({str(k): copy.deepcopy(v) for k, v in exp_src.items()}),
+        },
+        "setting": str(exp_src.get("setting", "default")),
+        "round": int(run.prepared.settings.get("repeat", 0)),
+        "slot": int(slot),
+    }
     delivered_records: list[dict[str, Any]] = []
     windows_out: list[dict[str, Any]] = []
     waveforms_out: list[dict[str, Any]] = []
@@ -1768,6 +2815,56 @@ def advance_lab_engineering(
         progress.response_state = new_resp_state
         progress.slot = slot
         windows_out.extend(slot_windows)
+        # Produce whole-slot public window events from the actual block; new
+        # events are enqueued for boundary delivery, never applied as controls.
+        source_groups = _signal_window_sources_for_channel(run, cid)
+        if source_groups is None:
+            legacy_templates = [
+                copy.deepcopy(dict(template)) for template in run.spec.windows
+            ]
+            source_groups = [(None, legacy_templates)] if legacy_templates else []
+        for source_device, templates in source_groups:
+            for index, template in enumerate(templates):
+                start_t = float(template.get("start_s", 0.0))
+                stop_t = float(template.get("stop_s", period))
+                if start_t < 0.0 or stop_t > period + 1e-18:
+                    continue
+                window_name = str(template.get("name", f"w{index}"))
+                source_payload = copy.deepcopy(base_source)
+                matching_bindings = bound_windows.get((cid, window_name), [])
+                if source_device is not None:
+                    matching_bindings = [
+                        b
+                        for b in matching_bindings
+                        if b.get("window_source_device") in (None, source_device)
+                    ]
+                else:
+                    matching_bindings = [
+                        b
+                        for b in matching_bindings
+                        if b.get("window_source_device") in (None,)
+                    ]
+                binding_ids = [
+                    str(b.get("binding_id"))
+                    for b in matching_bindings
+                    if b.get("binding_id")
+                ]
+                if source_device is not None:
+                    source_payload["window_source_device"] = source_device
+                if len(binding_ids) == 1:
+                    source_payload["binding_id"] = binding_ids[0]
+                elif len(binding_ids) > 1:
+                    source_payload["binding_ids"] = binding_ids
+                event = make_window_event(channel, block, template, source_payload)
+                event_payload = event.to_dict()
+                existing_ids = {
+                    str(item.get("event_id")) for item in new_state.pending_windows
+                }
+                if (
+                    event.event_id not in new_state.delivered_window_ids
+                    and event.event_id not in existing_ids
+                ):
+                    new_state.pending_windows.append(event_payload)
         measured_s = float(slot_end_s)
         available_s = measured_s + float(channel.run_plan.delivery_latency_s)
         record_id = f"{cid}:window:{slot}"
@@ -1884,7 +2981,10 @@ def advance_lab_engineering(
             "visible_status": visible_payload["status"] if visible_payload else "not_configured",
             "pending_primary": len(new_state.state.pending_delivery),
             "primary_slot": int(new_state.state.slot),
+            "pending_windows": len(new_state.pending_windows),
+            "delivered_windows": len(delivered_windows),
         },
+        delivered_windows=tuple(delivered_windows),
     )
 
 
@@ -2194,8 +3294,19 @@ def reextract_window_rows(
             code="invalid_calibration",
         ) from exc
     templates: Sequence[Any]
+    template_tags: list[tuple[str | None, int | None]] = []
     if windows is None:
-        templates = run.spec.windows
+        source_groups = _signal_window_sources_for_channel(run, cid)
+        if source_groups is None:
+            templates = run.spec.windows
+            template_tags = [(None, None) for _ in templates]
+        else:
+            flattened: list[Any] = []
+            for source_device, source_windows in source_groups:
+                for source_pos, item in enumerate(source_windows):
+                    flattened.append(item)
+                    template_tags.append((source_device, source_pos))
+            templates = flattened
     else:
         raw_windows: Any = windows
         if not isinstance(raw_windows, Sequence) or isinstance(raw_windows, (str, bytes)):
@@ -2204,8 +3315,10 @@ def reextract_window_rows(
                 code="invalid_windows",
             )
         templates = raw_windows
+        template_tags = [(None, None) for _ in templates]
     offset = slot * period
     entries: list[tuple[str, Any]] = []
+    entry_tags: list[tuple[str | None, int | None]] = []
     for index, item in enumerate(templates):
         if isinstance(item, WindowSpec):
             name = f"w{index}" if not item.name else item.name
@@ -2240,6 +3353,7 @@ def reextract_window_rows(
                 "window entries must be WindowSpec or mapping",
                 code="invalid_window",
             )
+        tag = template_tags[index] if index < len(template_tags) else (None, None)
         if b_rel <= a_rel:
             entries.append(
                 (
@@ -2252,6 +3366,7 @@ def reextract_window_rows(
                     },
                 )
             )
+            entry_tags.append(tag)
             continue
         overlaps_slot = a_rel < period and b_rel > 0.0
         out_of_slot = a_rel < 0.0 or b_rel > period + 1e-18
@@ -2267,6 +3382,7 @@ def reextract_window_rows(
                     },
                 )
             )
+            entry_tags.append(tag)
             continue
         try:
             spec = WindowSpec(
@@ -2287,8 +3403,10 @@ def reextract_window_rows(
                     },
                 )
             )
+            entry_tags.append(tag)
             continue
         entries.append(("valid", spec))
+        entry_tags.append(tag)
     if not entries:
         return []
     valid_positions = [i for i, (kind, _) in enumerate(entries) if kind == "valid"]
@@ -2302,6 +3420,7 @@ def reextract_window_rows(
         except TdmError as exc:
             reason = getattr(exc, "code", None) or "window_invalid"
             for pos, spec in zip(valid_positions, valid_specs, strict=True):
+                source_device, source_index = entry_tags[pos]
                 rows_by_position[pos] = _build_window_result(
                     channel,
                     spec.name,
@@ -2310,15 +3429,18 @@ def reextract_window_rows(
                     None,
                     False,
                     reason,
-                    "normalized_quadrature",
+                    channel.unit,
                     use_quantized,
                     not use_quantized,
                     False,
                     [],
                     calibration=calibration_map,
+                    window_source_device=source_device,
+                    window_index=source_index,
                 )
         else:
             for idx, position in enumerate(valid_positions):
+                source_device, source_index = entry_tags[position]
                 rows_by_position[position] = _build_window_result(
                     channel,
                     wb.names[idx],
@@ -2327,18 +3449,21 @@ def reextract_window_rows(
                     float(wb.values[idx]) if wb.valid[idx] else None,
                     bool(wb.valid[idx]),
                     wb.reasons[idx] if idx < len(wb.reasons) else "",
-                    "normalized_quadrature",
+                    channel.unit,
                     bool(wb.quantized),
                     bool(wb.exact_analog),
                     bool(wb.triggers_control[idx]),
                     wb.weights[idx].tolist() if idx < len(wb.weights) else [],
                     calibration=calibration_map,
+                    window_source_device=source_device,
+                    window_index=source_index,
                 )
     rows: list[dict[str, Any]] = []
     for position, (kind, payload) in enumerate(entries):
         if kind == "valid":
             rows.append(rows_by_position[position])
             continue
+        source_device, source_index = entry_tags[position]
         rows.append(
             _build_window_result(
                 channel,
@@ -2348,12 +3473,14 @@ def reextract_window_rows(
                 None,
                 False,
                 str(payload["reason"]),
-                "normalized_quadrature",
+                channel.unit,
                 use_quantized,
                 not use_quantized,
                 False,
                 [],
                 calibration=calibration_map,
+                window_source_device=source_device,
+                window_index=source_index,
             )
         )
     return rows

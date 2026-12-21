@@ -1,0 +1,189 @@
+{
+  "browser": "Edg/159.0.4402.55",
+  "viewport": {
+    "width": 1440,
+    "height": 1000
+  },
+  "pause_restart": {
+    "paused": 4,
+    "final_phase": "completed",
+    "final_commit": "e85c000e6cc14747927ad9f9e3d9c7c0"
+  },
+  "readout_report": {
+    "report_id": "856e212f4b9e8b2273ed63b6bd14d339",
+    "source_commit": "e85c000e6cc14747927ad9f9e3d9c7c0",
+    "fallback": {
+      "execution": "full_recompute",
+      "recomputed_from_slot": 0,
+      "history_start_slot": 0,
+      "model_effective_slot": 2,
+      "checkpoint_used": null,
+      "replayed_prefix_slots": 0,
+      "truly_reused_slots": 0,
+      "cached_hit_slots": 0,
+      "new_model_slots": 7,
+      "total_computed_slots": 7,
+      "fallback_reason": "no_compatible_history",
+      "grid_changed": false,
+      "effective_change": true
+    },
+    "first_divergence": {
+      "slot": 2,
+      "channel": "hd",
+      "window": "full",
+      "window_start_s": 8e-8,
+      "window_stop_s": 1.2000000000000002e-7,
+      "time_s": 8e-8,
+      "left": 0.5898437499999998,
+      "right": 0.56591796875,
+      "left_valid": true,
+      "right_valid": true,
+      "reason": "value_differs"
+    }
+  },
+  "screenshot": "cvsim-p7-recompute-panel.png",
+  "console": {
+    "errors": [],
+    "console": [],
+    "external": []
+  },
+  "checks": [
+    {
+      "name": "boot: 网络工作台与工程面板加载",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "create: 工程实验 p7-probe 创建",
+      "ok": true,
+      "detail": "已创建工程实验 p7-probe"
+    },
+    {
+      "name": "pause: 后台推进可暂停并停在完整提交",
+      "ok": true,
+      "detail": "{\"phase\":\"paused\",\"completed\":4}"
+    },
+    {
+      "name": "restart: 重启服务后恢复暂停实验并推进至完成",
+      "ok": true,
+      "detail": "{\"recovered\":true,\"completed\":true,\"phase\":\"completed\"}"
+    },
+    {
+      "name": "inputs: 槽范围与窗口输入生效",
+      "ok": true,
+      "detail": "{\"start\":\"2\",\"stop\":\"6\",\"winStart\":\"10\"}"
+    },
+    {
+      "name": "offline: 四行原值/新值/差值且父提交未变",
+      "ok": true,
+      "detail": "{\"notice\":\"离线分析完成：4 行，缺失槽 0，报告 8b8ec726\",\"row0\":[\"2\",\"90000000000..110000000000\",\"hd\",\"inner\",\"0.58984375\",\"0.60546875\",\"0.015625\",\"voltage\",\"有效/可比\",\"a61f9917\"]}"
+    },
+    {
+      "name": "offline-export: JSON 含来源与校验字段，无内部理想轨迹",
+      "ok": true,
+      "detail": "p7-probe-main-analysis.json"
+    },
+    {
+      "name": "recompute-entry: 重新仿真按钮可用并触发预览与聚焦",
+      "ok": true,
+      "detail": "{\"recomputeButtonState\":{\"disabled\":false,\"reason\":\"\"},\"recomputeEntry\":{\"focused\":true,\"preview\":true,\"disabled\":false}}"
+    },
+    {
+      "name": "preview: 带宽变更显示检查点、补算历史、配对与资源",
+      "ok": true,
+      "detail": "类别 readout · 执行方式 full_recompute · 预览摘要 7e1d61c3e98a\n父提交 e85c000e6cc1 · 版本 v12 · 设置 default\n需要补算的历史：历史起点槽 0 · 检查点槽 -（none_before_history_start）· 重放前缀 无 · 重算区间 [0, 7) · 输出区间 [2, 7)\n首次受影响：槽 2 · 事件 - · 时间 80 ns · 模型生效槽 2\n配对依据：可配对 · same_sample_grid_model_changed · 随机策略 same\n副作用：新分支 "
+    },
+    {
+      "name": "stale-preview: 过期预览摘要被拒并禁用执行，要求重新预览",
+      "ok": true,
+      "detail": "{\"notice\":\"执行冲突（预览已过期或分支版本已前进）：stale_preview：预览摘要与当前冻结配置、变更或位置不一致；请重新预览后再执行；请重新预览\",\"disabled\":true}"
+    },
+    {
+      "name": "execute: 局部/全量精算生成独立报告、对比摘要、回退位置与配置差异",
+      "ok": true,
+      "detail": "{\"summary\":\"配对依据：可配对 · same_sample_grid_model_changed\\n左 4/4 有效 · 右 4/4 有效 · 可比对 4 · 平均差 -0.000122070312 · 最大绝对差 0.0239257812\\n首次分歧：槽 2 · hd · 窗口 full · 左 0.58984375 / 右 0.565917969 · 80 ns\\n真实回退位置：执行 full_recompute · 重算起点槽 0 · 历史起点槽 0 · 检查点 - · 复用 0 · 重放前缀 0 · 新模型 7 · 原因 no_compatible_history\",\"configDiff\":\"配置差异（39 项）：\\nchange_summary.bandwidth_hz.new: null → 50000000\\nchange_summary.bandwidth_hz.old: null → 100000000\\nchange_summary.channel: null → \\\"hd\\\"\\nchange_summary.fields[0]: null → \\\"bandwidth_hz\\\"\\nclock\"}"
+    },
+    {
+      "name": "report-export: 含配置差异、配对依据、回退位置与数据来源，无内部理想轨迹",
+      "ok": true,
+      "detail": "p7-probe-main-analysis.json"
+    },
+    {
+      "name": "report-export: CSV 下载",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "layout: 窄屏无横向溢出且能读到回退位置",
+      "ok": true,
+      "detail": "{\"narrowOk\":true}"
+    },
+    {
+      "name": "reopen: 刷新页面后从报告列表重新打开持久报告与对比",
+      "ok": true,
+      "detail": "{\"reportId\":\"856e212f4b9e8b2273ed63b6bd14d339\",\"options\":2}"
+    },
+    {
+      "name": "ff: 前馈网络创建独立实验 ff-probe",
+      "ok": true,
+      "detail": "已创建实验 ff-probe"
+    },
+    {
+      "name": "policy-preview: 显示检查点、首次受影响事件、受影响控制与配对依据",
+      "ok": true,
+      "detail": "类别 policy · 执行方式 branch · 预览摘要 55f58827491e\n父提交 bd2b7db6c843 · 版本 v2 · 设置 default\n需要补算的历史：历史起点槽 2 · 检查点槽 2（verified）· 重放前缀 无 · 重算区间 [2, 5) · 输出区间 [2, 5)\n首次受影响：槽 2 · 事件 - · 时间 80 ns · 模型生效槽 2\n配对依据：可配对 · same_underlying_random_process_until_policy_change · 随机策略 same\n副作用：新分支 是 · 新实验 否 · 前馈重算 否 · 受影响通道 无\n受影响控制：hd_i.phi gai"
+    },
+    {
+      "name": "policy-execute: 写子分支、父实验未改、可打开子分支",
+      "ok": true,
+      "detail": "{\"branches\":[\"main\",\"child-probe\"],\"notice\":\"已创建子分支 child-probe（ff-probe/child-probe）；可在实验面板切换到该分支运行、暂停并对比\"}"
+    },
+    {
+      "name": "policy-open-child: 刷新分支列表并切换子分支",
+      "ok": true,
+      "detail": "{\"childValue\":\"ff-probe/child-probe\",\"mainValue\":\"ff-probe/main\"}"
+    },
+    {
+      "name": "late-response: 切换分支后忽略迟到旧预览响应",
+      "ok": true,
+      "detail": "{\"switched\":\"ff-probe/child-probe\",\"lateHits\":1,\"notice\":\"忽略迟到的旧分支/旧预览响应；当前选择未被覆盖\",\"preview\":\"尚无重算预览；修改变更后点击“重算预览”查看检查点、需要补算的历史、资源估计与前馈影响。\"}"
+    },
+    {
+      "name": "child: 切换到子分支并运行至完成",
+      "ok": true,
+      "detail": "实验 ff-probe · 分支 child-probe · 版本 v5\n提交 07adf74c9e3c4a6ca0d9ac069e59402c\n阶段 已完成（completed）· 已提交 finalized=true · 可恢复=false\n设置 default · 已完成槽 5 · 最后完成槽 4\n下一事件 slot 4 · 在途 0 · 记录 15 · 矩 0\n检查点 0 个\n阶段显示 已完成"
+    },
+    {
+      "name": "main: 父分支推进至完成以对齐对比",
+      "ok": true,
+      "detail": "实验 ff-probe · 分支 main · 版本 v6\n提交 23cda8660d4240dabb1f0945033f5c78\n阶段 已完成（completed）· 已提交 finalized=true · 可恢复=false\n设置 default · 已完成槽 5 · 最后完成槽 4\n下一事件 slot 4 · 在途 0 · 记录 15 · 矩 0\n检查点 0 个\n阶段显示 已完成"
+    },
+    {
+      "name": "compare: 父子结果并排显示配置差异、测量值、首次分歧与配对依据",
+      "ok": true,
+      "detail": "{\"summary\":\"配对依据：可配对 · same_underlying_random_process_until_policy_change\\n左 5/5 有效 · 右 5/5 有效 · 可比对 5 · 平均差 0.0243214358 · 最大绝对差 0.121607179\\n首次分歧：槽 4 · hd_i · 窗口 record:homodyne · 左 0.619304471 / 右 0.740911649 · 160 ns\\n真实回退位置：执行 branch_compare · 重算起点槽 2 · 历史起点槽 2 · 检查点 - · 复用 2 · 重放前缀 0 · 新模型 0\",\"diff\":\"配置差异（12 项）：\\nbranch: \\\"main\\\" → \\\"child-probe\\\"\\nbranch_id: \\\"ff-probe/main\\\" → \\\"ff-probe/child-probe\\\"\\ncommit_id: \\\"23cda8660d4240dabb1f0945033f5c78\\\" → \\\"07adf74c9e3c4a6ca0d9ac069e59402c\\\"\\nfork_commit_id: null →\",\"rows\":5,\"notice\":\"分支对比完成：可配对 · 5 行\"}"
+    },
+    {
+      "name": "compare-export: 分支对比 JSON 含数据来源与配对依据",
+      "ok": true,
+      "detail": "branch-comparison.json"
+    },
+    {
+      "name": "select: 原生键盘选择无回退",
+      "ok": true,
+      "detail": "{\"selectFallbacks\":0}"
+    },
+    {
+      "name": "page: 无脚本异常、无控制台错误、无外部请求",
+      "ok": true,
+      "detail": "{\"errors\":[],\"console\":[],\"external\":[]}"
+    },
+    {
+      "name": "checks complete",
+      "ok": true,
+      "detail": "{\"total\":26}"
+    }
+  ],
+  "status": "passed",
+  "generated_at": "2026-12-19T05:33:04.734Z"
+}

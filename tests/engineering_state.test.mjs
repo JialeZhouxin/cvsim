@@ -171,3 +171,60 @@ test("dirty_edit_invalidates_previous_preview", () => {
   assert.equal(edited.preview, null);
   assert.equal(gateActions(edited).canRun, false);
 });
+
+test("adc_enable_requires_voltage_unit", async () => {
+  const { patchAdc } = await import("../cvsim/lab/static/engineering_state.js");
+  const d = design();
+  const config = defaultEngineeringConfig(d);
+  assert.equal(config.receivers.hd.unit, "normalized_quadrature");
+  const enabled = patchAdc(config, "hd", { bits: 8, vmin: -5, vmax: 5, saturation: true });
+  assert.equal(enabled.receivers.hd.unit, "V");
+  assert.equal(enabled.receivers.hd.adc.bits, 8);
+  assert.equal(enabled.receivers.hd.adc.vmin, -5);
+  assert.equal(enabled.receivers.hd.adc.vmax, 5);
+  // Original config is untouched.
+  assert.equal(config.receivers.hd.adc, undefined);
+  const disabled = patchAdc(enabled, "hd", null);
+  assert.equal(disabled.receivers.hd.adc, undefined);
+  assert.equal(disabled.receivers.hd.unit, "V");
+});
+
+test("signal_project_v2_roundtrip_and_shape_guard", async () => {
+  const {
+    configToProject,
+    configFromProject,
+    signalGraphFromProject,
+    validateSignalGraphShape,
+    defaultEngineeringConfig,
+  } = await import("../cvsim/lab/static/engineering_state.js");
+  const d = design();
+  const config = defaultEngineeringConfig(d);
+  const graph = {
+    version: "signal_graph_v1",
+    clock_period_s: 40e-9,
+    devices: [{ id: "mix", kind: "mixer_beamsplitter", params: { T: 0.5 }, physical_ref: "hd" }],
+    connections: [],
+    bindings: [{ id: "b1", device: "mix", port: "signal", physical_instance: "hd", physical_port: "in" }],
+  };
+  const doc = configToProject(d, config, graph);
+  assert.equal(doc.schema, "engineering_project_v2");
+  assert.equal(doc.engineering.version, "engineering_v2");
+  const restored = configFromProject(doc);
+  assert.equal(restored.version, "engineering_v2");
+  assert.deepEqual(signalGraphFromProject(doc), graph);
+  assert.equal(signalGraphFromProject({ schema: "engineering_project_v1", engineering: {} }), null);
+  assert.equal(validateSignalGraphShape(graph).valid, true);
+  const bad = {
+    ...graph,
+    devices: [...graph.devices, { id: "mix", kind: "adc", params: { gain: true, delay_s: -1 } }],
+  };
+  const result = validateSignalGraphShape(bad);
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.some((item) => item.includes("重复")));
+  assert.ok(result.errors.some((item) => item.includes("布尔")));
+  assert.ok(result.errors.some((item) => item.includes("不能为负")));
+  // v1 without graph stays byte-compatible.
+  const v1 = configToProject(d, config);
+  assert.equal(v1.schema, "engineering_project_v1");
+  assert.equal(v1.signal_graph, undefined);
+});

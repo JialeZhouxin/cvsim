@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
+from cvsim.gaussian.state import GaussianState
 from cvsim.lab.engineering_run import (
     EngineeringLabError,
     advance_lab_engineering,
@@ -26,7 +29,17 @@ from cvsim.lab.engineering_run import (
     reextract_window_rows,
     serialize_lab_state,
 )
+from cvsim.lab.experiment_session import advance, open_session
+from cvsim.tdm.checkpoint import (
+    decode_engineering_checkpoint,
+    encode_engineering_checkpoint,
+)
 from cvsim.tdm.digitizer import AdcSpec, WindowSpec
+from cvsim.tdm.engineering import EngineeringError, parse_engineering
+from cvsim.tdm.engineering_runtime import (
+    advance_engineering,
+    initialize_engineering_state,
+)
 from cvsim.tdm.errors import TdmError
 from cvsim.tdm.timebase import SampleClock
 
@@ -591,3 +604,390 @@ def test_advance_lab_engineering_validates_cursor_and_slot_end() -> None:
             slot_end_s=2 * PERIOD,
         )
     assert exc.value.code == "invalid_ideal_sample"
+
+
+P7 = Path(__file__).resolve().parent / "fixtures" / "p7"
+
+
+def _p7_doc() -> dict[str, Any]:
+    return json.loads((P7 / "adc_voltage_project.json").read_text(encoding="utf-8"))
+
+
+def _p7_settings(slots: int = 6) -> dict[str, Any]:
+    return {
+        "mode": "sample",
+        "warmup_slots": 0,
+        "acquisition_slots": slots,
+        "history": "bounded",
+        "budget_bytes": 64 * 1024 * 1024,
+        "seed": 0,
+        "repeat": 0,
+        "gate_impl": "local",
+        "check_policy": "slot",
+        "quadratures": ["x"],
+    }
+
+
+def _independent_window_value(block: dict[str, Any], a: float, b: float) -> float:
+    samples = block["samples"]
+    times = [float(t) for t in samples["times_s"]]
+    recon = [float(v) for v in samples["reconstructed_v"]]
+    inside = [i for i, t in enumerate(times) if a <= t < b]
+    edges = [a]
+    for left, right in zip(inside[:-1], inside[1:], strict=True):
+        edges.append(0.5 * (times[left] + times[right]))
+    edges.append(b)
+    total = 0.0
+    for pos, idx in enumerate(inside):
+        cell = edges[pos + 1] - edges[pos]
+        total += (cell / (b - a)) * recon[idx]
+    return total
+
+
+def test_adc_real_config_codes_windows_and_delivery_timing() -> None:
+    doc = _p7_doc()
+    run = prepare_engineering_run(
+        doc["project"], _p7_settings(), None, None, doc["engineering"]
+    )
+    channel = run.channels["hd"]
+    assert channel.quantized is True
+    assert channel.unit == "voltage"
+    assert channel.adc["bits"] == 8
+    assert channel.adc["vmin"] == -5.0 and channel.adc["vmax"] == 5.0
+    assert channel.adc["delivery_latency_s"] == pytest.approx(2e-9)
+    # Receiver delivery (3 ns) + ADC delivery (2 ns), each counted once.
+    assert channel.run_plan.delivery_latency_s == pytest.approx(5e-9)
+    # Stored config keeps both stages for restore verification.
+    stored_channel = run.stored_config["channels"]["hd"]
+    assert stored_channel["adc"]["bits"] == 8
+    assert stored_channel["delivery_latency_s"] == pytest.approx(5e-9)
+    assert stored_channel["adc_delivery_latency_s"] == pytest.approx(2e-9)
+    # Restore from stored config yields identical identity and parameters.
+    from cvsim.lab.engineering_run import rebuild_engineering_run
+
+    rebuilt = rebuild_engineering_run(run.prepared, run.stored_config)
+    assert rebuilt.channels["hd"].adc == channel.adc
+    assert rebuilt.channels["hd"].run_plan.delivery_latency_s == pytest.approx(5e-9)
+
+    state = initialize_lab_engineering_state(run)
+    records: list[dict[str, Any]] = []
+    windows: list[dict[str, Any]] = []
+    waveforms: list[dict[str, Any]] = []
+    x_sample = 0.4
+    for slot in range(4):
+        step = advance_lab_engineering(
+            run, state, slot, {"hd": x_sample}, slot_end_s=(slot + 1) * PERIOD
+        )
+        state = step.state
+        records.extend(step.records)
+        windows.extend(step.windows)
+        waveforms.extend(step.waveforms)
+    # ADC latency changes delivery timing: slot 0 closes at 40 ns,
+    # available at 40 + 3 + 2 = 45 ns, delivered while slot 1 closes (80 ns).
+    # Slot 1 (85 ns) delivers while slot 2 closes; slot 3 stays pending.
+    by_slot = {r["slot"]: r for r in records}
+    assert set(by_slot) == {0, 1, 2}
+    rec0 = by_slot[0]
+    assert rec0["measured_s"] == pytest.approx(40e-9)
+    assert rec0["available_s"] == pytest.approx(45e-9)
+    assert rec0["delivered_s"] == pytest.approx(45e-9)
+    assert rec0["quantized"] is True
+    assert rec0["saturated"] is False
+    assert rec0["valid"] is True
+
+    blocks = {(w["detector"], w["slot"]): w for w in waveforms}
+    for slot in (0, 1):
+        block = blocks[("hd", slot)]
+        samples = block["samples"]
+        assert block["quantized"] is True
+        assert block["sample_count"] == 40
+        assert len(samples["times_s"]) == len(samples["codes"]) == 40
+        assert len(samples["sample_indices"]) == 40
+        assert samples["sample_indices"][0] == slot * 40
+        codes = samples["codes"]
+        assert all(0 <= int(c) <= 255 for c in codes)
+        lsb = (5.0 - (-5.0)) / 256
+        for code, recon in zip(codes, samples["reconstructed_v"], strict=True):
+            assert float(recon) == pytest.approx(-5.0 + (int(code) + 0.5) * lsb, abs=1e-15)
+        assert all(not m for m in samples["missing"])
+        assert all(not s for s in samples["saturated"])
+    # Window values equal an independent weighted integration of the actual
+    # code-center reconstructed voltages (not the ideal sample).
+    slot0_windows = {
+        w["name"]: w
+        for w in windows
+        if 0.0 <= w["start_s"] < PERIOD and w["detector"] == "hd"
+    }
+    block0 = blocks[("hd", 0)]
+    full_expected = _independent_window_value(block0, 0.0, PERIOD)
+    inner_expected = _independent_window_value(block0, 10e-9, 30e-9)
+    assert slot0_windows["full"]["value"] == pytest.approx(full_expected, abs=1e-12)
+    assert slot0_windows["inner"]["value"] == pytest.approx(inner_expected, abs=1e-12)
+    assert slot0_windows["full"]["quantized"] is True
+    assert slot0_windows["full"]["exact_analog"] is False
+    # Re-extraction from the archived block reproduces production windows.
+    rows = reextract_window_rows(run, block0)
+    by_name = {row["name"]: row for row in rows}
+    assert by_name["full"]["value"] == pytest.approx(slot0_windows["full"]["value"], abs=1e-15)
+    assert by_name["inner"]["value"] == pytest.approx(slot0_windows["inner"]["value"], abs=1e-15)
+
+
+def test_adc_real_config_saturation_and_missing_reported() -> None:
+    doc = _p7_doc()
+    saturated_doc = copy.deepcopy(doc)
+    saturated_doc["engineering"]["receivers"]["hd"]["adc"]["vmin"] = -0.01
+    saturated_doc["engineering"]["receivers"]["hd"]["adc"]["vmax"] = 0.01
+    run = prepare_engineering_run(
+        saturated_doc["project"], _p7_settings(2), None, None, saturated_doc["engineering"]
+    )
+    state = initialize_lab_engineering_state(run)
+    step = advance_lab_engineering(run, state, 0, {"hd": 1.0}, slot_end_s=PERIOD)
+    assert step.records == ()  # 45 ns availability not reached while slot 0 closes
+    windows = {w["name"]: w for w in step.windows}
+    step = advance_lab_engineering(run, step.state, 1, {"hd": 1.0}, slot_end_s=2 * PERIOD)
+    block = step.waveforms[0]
+    assert block["saturated_any"] is True
+    assert any(block["samples"]["saturated"])
+    assert all(
+        c in (0, 255) or not s
+        for c, s in zip(
+            block["samples"]["codes"], block["samples"]["saturated"], strict=True
+        )
+    )
+    assert windows["full"]["valid"] is False
+    assert windows["full"]["reason"] == "saturated_samples"
+    assert windows["full"]["value"] is None
+    assert block["reasons"] == []
+
+    missing_doc = copy.deepcopy(doc)
+    missing_doc["engineering"]["time_base"]["sample_clock"] = {"missing": [5]}
+    run_m = prepare_engineering_run(
+        missing_doc["project"], _p7_settings(2), None, None, missing_doc["engineering"]
+    )
+    state_m = initialize_lab_engineering_state(run_m)
+    step_m = advance_lab_engineering(run_m, state_m, 0, {"hd": 0.0}, slot_end_s=PERIOD)
+    windows_m = {w["name"]: w for w in step_m.windows}
+    step_m = advance_lab_engineering(run_m, step_m.state, 1, {"hd": 0.0}, slot_end_s=2 * PERIOD)
+    block_m = next(w for w in step_m.waveforms if w["slot"] == 0)
+    assert block_m["samples"]["missing"][5] is True
+    assert block_m["samples"]["codes"][5] == -1
+    assert block_m["samples"]["reconstructed_v"][5] is None
+    assert block_m["valid"] is False
+    assert "missing_samples" in block_m["reasons"]
+    assert windows_m["full"]["valid"] is False
+    assert windows_m["full"]["reason"] == "missing_samples"
+
+
+@pytest.mark.parametrize(
+    ("unit", "use_adc", "expected_unit", "expected_dimension"),
+    [
+        ("V", True, "voltage", "voltage"),
+        ("A", False, "photocurrent", "current"),
+        ("normalized_quadrature", False, "normalized_quadrature", "quadrature"),
+    ],
+)
+def test_window_units_follow_channel_unit_and_weighted_integral(
+    unit: str,
+    use_adc: bool,
+    expected_unit: str,
+    expected_dimension: str,
+) -> None:
+    doc = _p7_doc()
+    recv = doc["engineering"]["receivers"]["hd"]
+    recv["unit"] = unit
+    if not use_adc:
+        recv.pop("adc", None)
+    run = prepare_engineering_run(
+        doc["project"], _p7_settings(2), None, None, doc["engineering"]
+    )
+    channel = run.channels["hd"]
+    assert channel.unit == expected_unit
+    state = initialize_lab_engineering_state(run)
+    step0 = advance_lab_engineering(run, state, 0, {"hd": 0.4}, slot_end_s=PERIOD)
+    step1 = advance_lab_engineering(run, step0.state, 1, {"hd": 0.4}, slot_end_s=2 * PERIOD)
+    windows = {w["name"]: w for w in step0.windows if w["detector"] == "hd"}
+    assert windows["full"]["unit"] == expected_unit
+    assert windows["inner"]["unit"] == expected_unit
+    blocks = [w for step in (step0, step1) for w in step.waveforms]
+    block = next(w for w in blocks if w["slot"] == 0 and w["detector"] == "hd")
+    full_expected = _independent_window_value(block, 0.0, PERIOD)
+    inner_expected = _independent_window_value(block, 10e-9, 30e-9)
+    assert windows["full"]["value"] == pytest.approx(full_expected, abs=1e-12)
+    assert windows["inner"]["value"] == pytest.approx(inner_expected, abs=1e-12)
+    rows = {r["name"]: r for r in reextract_window_rows(run, block)}
+    assert rows["full"]["unit"] == expected_unit
+    assert rows["inner"]["unit"] == expected_unit
+    assert rows["full"]["value"] == pytest.approx(full_expected, abs=1e-12)
+    assert rows["inner"]["value"] == pytest.approx(inner_expected, abs=1e-12)
+
+    from cvsim.lab.experiment_export import _export_row
+
+    exported = _export_row(
+        {"commit_id": "c", "row_index": 0, "setting": "default", "kind": "window",
+         "channel": "hd.window", "payload": {**windows["full"], "slot": 0}},
+    )
+    assert exported["unit"] == expected_unit
+    assert exported["dimension"] == expected_dimension
+
+
+def _legacy_snapshot(state: Any) -> dict[str, Any]:
+    vis = state.visible
+    return {
+        "public_records": sorted(state.public_records),
+        "public_values": {
+            key: round(float(item["value"]), 12)
+            for key, item in sorted(state.public_records.items())
+        },
+        "pending_controls": [str(item["id"]) for item in state.pending_controls],
+        "effective_controls": [str(item["id"]) for item in state.effective_controls],
+        "pending_delivery": [str(item["id"]) for item in state.pending_delivery],
+        "events": [
+            (
+                str(item.get("kind")),
+                item.get("record_id"),
+                item.get("control_id"),
+                item.get("slot"),
+            )
+            for item in state.events
+        ],
+        "visible_status": None if vis is None else vis.status,
+        "visible_delivered": (
+            [] if vis is None else [str(d.get("id") or d.get("record_id")) for d in vis.delivered]
+        ),
+        "visible_mean": [] if vis is None else [round(float(x), 10) for x in vis.mean],
+        "visible_cov": (
+            []
+            if vis is None
+            else [[round(float(x), 10) for x in row] for row in vis.cov]
+        ),
+    }
+
+
+def test_legacy_flip_phase_replayed_delivery_once() -> None:
+    # P7 old engineering_v1 fixed flip: still parses, zero linear gain, fixed
+    # phase offset pi; arbitrary linear gain/offset stays explicitly rejected.
+    flip_doc = _p7_doc()
+    flip_doc["engineering"]["slot_controls"] = [
+        {"slot": 0, "effective_s": 200e-9, "target": "hd", "flip_phase": True}
+    ]
+    bad_doc = _p7_doc()
+    bad_doc["engineering"]["slot_controls"] = [
+        {"slot": 0, "effective_s": 200e-9, "target": "hd", "gain": 1.0}
+    ]
+    with pytest.raises(EngineeringError) as exc:
+        parse_engineering(bad_doc["engineering"])
+    assert exc.value.code == "engineering_feedback_unavailable"
+    assert "slot_controls[0]" in str(exc.value)
+
+    run_flip = prepare_engineering_run(
+        flip_doc["project"], _p7_settings(4), None, None, flip_doc["engineering"]
+    )
+    plain_doc = _p7_doc()
+    run_plain = prepare_engineering_run(
+        plain_doc["project"], _p7_settings(4), None, None, plain_doc["engineering"]
+    )
+    plan_flip = run_flip.channels[run_flip.primary].run_plan
+    assert plan_flip.control_enabled is True
+    assert plan_flip.control_gain == 0.0
+    assert plan_flip.control_offset == pytest.approx(math.pi)
+
+    # Native optical ideal readings do not change under the old fixed flips.
+    def run_session(run: Any) -> tuple[list[tuple[Any, ...]], list[dict[str, Any]]]:
+        session = open_session(run)
+        ideal: list[tuple[Any, ...]] = []
+        controls: list[dict[str, Any]] = []
+        for _ in range(4):
+            transition = advance(session)
+            session = transition.session
+            for rec in transition.records:
+                payload = rec.get("payload") if isinstance(rec, dict) and "payload" in rec else rec
+                if isinstance(payload, dict) and payload.get("instance") == "hd":
+                    ideal.append(
+                        (
+                            payload.get("slot"),
+                            payload.get("op"),
+                            payload.get("value"),
+                        )
+                    )
+            if transition.engineering:
+                controls.extend(transition.engineering.get("controls") or [])
+        return ideal, controls
+
+    ideal_flip, controls_flip = run_session(run_flip)
+    ideal_plain, _ = run_session(run_plain)
+    assert ideal_flip == ideal_plain
+    assert any(c.get("value") == pytest.approx(math.pi) for c in controls_flip)
+    assert sum(1 for c in controls_flip if c.get("id") == "hd:ctrl:hd:window:0") == 1
+
+    # B5 engineering state with visible posterior: replay the same legacy
+    # delivery in pending, delivered and checkpoint-restored states.
+    plan = replace(
+        plan_flip,
+        visible_prior=GaussianState.squeezed(0.3),
+        visible_H=np.array([[1.0, 0.0]]),
+    )
+    step0 = advance_engineering(plan, initialize_engineering_state(plan))
+    assert [r["id"] for r in step0.state.pending_delivery] == ["hd:window:0"]
+    legacy_record = copy.deepcopy(step0.state.pending_delivery[0])
+
+    pending_state = step0.state.copy()
+    pending_state.pending_delivery.append(copy.deepcopy(legacy_record))
+    step1 = advance_engineering(plan, pending_state)
+    baseline1 = advance_engineering(plan, step0.state)
+    assert _legacy_snapshot(step1.state) == _legacy_snapshot(baseline1.state)
+    assert list(step1.state.public_records) == ["hd:window:0"]
+    assert [c["id"] for c in step1.state.pending_controls] == ["hd:ctrl:hd:window:0"]
+    assert [c["id"] for c in step1.control_events] == ["hd:ctrl:hd:window:0"]
+    assert sum(
+        1
+        for e in step1.state.events
+        if e.get("kind") == "public_delivery" and e.get("record_id") == "hd:window:0"
+    ) == 1
+    assert step1.state.visible is not None
+    assert len(step1.state.visible.delivered) == 1
+    assert step1.state.pending_controls[0]["value"] == pytest.approx(math.pi)
+
+    delivered_state = step1.state.copy()
+    delivered_state.pending_delivery.append(copy.deepcopy(legacy_record))
+    step2 = advance_engineering(plan, delivered_state)
+    baseline2 = advance_engineering(plan, baseline1.state)
+    assert _legacy_snapshot(step2.state) == _legacy_snapshot(baseline2.state)
+    assert sorted(step2.state.public_records) == ["hd:window:0", "hd:window:1"]
+    assert [c["id"] for c in step2.state.pending_controls] == [
+        "hd:ctrl:hd:window:0",
+        "hd:ctrl:hd:window:1",
+    ]
+    assert [c["id"] for c in step2.control_events] == ["hd:ctrl:hd:window:1"]
+    assert "hd:ctrl:hd:window:0" not in [c["id"] for c in step2.control_events]
+    assert sum(
+        1
+        for e in step2.state.events
+        if e.get("kind") == "public_delivery" and e.get("record_id") == "hd:window:0"
+    ) == 1
+    assert len(step2.state.visible.delivered) == 2
+
+    bundle = encode_engineering_checkpoint(
+        step2.state,
+        config_fingerprint=run_flip.engineering_fingerprint,
+        plan_version="engineering_run_v1",
+        design_id=run_flip.prepared.design_id,
+    )
+    decoded = decode_engineering_checkpoint(
+        bundle,
+        expected_config_fingerprint=run_flip.engineering_fingerprint,
+        expected_design_id=run_flip.prepared.design_id,
+        expected_plan_version="engineering_run_v1",
+    )
+    restored = decoded["state"]
+    assert _legacy_snapshot(restored) == _legacy_snapshot(step2.state)
+    restored.pending_delivery.append(copy.deepcopy(legacy_record))
+    step3 = advance_engineering(plan, restored)
+    baseline3 = advance_engineering(plan, baseline2.state)
+    assert _legacy_snapshot(step3.state) == _legacy_snapshot(baseline3.state)
+    assert sum(
+        1
+        for e in step3.state.events
+        if e.get("kind") == "public_delivery" and e.get("record_id") == "hd:window:0"
+    ) == 1
+    assert "hd:ctrl:hd:window:0" not in [c["id"] for c in step3.control_events]
+    assert len(step3.state.visible.delivered) == 3

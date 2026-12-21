@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import copy
+import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any
 
+from cvsim.circuit_common import real_phi
 from cvsim.tdm import budget as _budget
 from cvsim.tdm import moments as _moments
 from cvsim.tdm._gates import (
@@ -50,6 +54,103 @@ from cvsim.tdm.processes import (
     resolve_event_inputs,
 )
 from cvsim.tdm.state import TdmState
+
+
+@dataclass(frozen=True)
+class SlotInputs:
+    """Locked, read-only slot inputs injected by the session at slot boundary.
+
+    Attributes:
+        slot: Optional absolute slot this input was frozen for.  When present
+            it must match the slot being executed.
+        phase_increments: Mapping ``(instance, param) -> radians`` (also accepts
+            flat ``"instance.param"`` keys or nested ``{instance: {param: val}}``)
+            added to the resolved gate parameters before process drift.
+        lo_phase: Shared local-oscillator phase increment applied to homodyne
+            measurement angles (plus ``phi_set``) when not overridden per
+            detector.
+        lo_phases: Per-detector local-oscillator phase increments.
+    """
+
+    slot: int | None = None
+    phase_increments: Mapping[tuple[str, str], float] = field(default_factory=dict)
+    lo_phases: Mapping[str, float] = field(default_factory=dict)
+    lo_phase: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.slot is not None and (
+            isinstance(self.slot, bool) or not isinstance(self.slot, int) or self.slot < 0
+        ):
+            raise ValueError("SlotInputs.slot must be a non-negative integer")
+        raw: Any = self.phase_increments
+        if not isinstance(raw, Mapping):
+            raise ValueError("SlotInputs.phase_increments must be a mapping")
+        phases: dict[tuple[str, str], float] = {}
+        for key, value in raw.items():
+            if isinstance(key, tuple) and len(key) == 2:
+                if isinstance(value, Mapping):
+                    raise ValueError("nested slot input value must be a real number")
+                inst, param = str(key[0]), str(key[1])
+                numbers = [(param, value)]
+            elif isinstance(key, str):
+                if "." in key:
+                    if isinstance(value, Mapping):
+                        raise ValueError("scalar slot input value must be a real number")
+                    inst, param = key.rsplit(".", 1)
+                    numbers = [(param, value)]
+                elif isinstance(value, Mapping):
+                    inst = key
+                    numbers = [(str(p), val) for p, val in value.items()]
+                else:
+                    raise ValueError(
+                        "flat slot input keys must be 'instance.param' or nested mappings"
+                    )
+            else:
+                raise ValueError("slot input target key must be a tuple or string")
+            if not inst or any(not pname for pname, _ in numbers):
+                raise ValueError("slot input target must name an instance and parameter")
+            for pname, item in numbers:
+                if isinstance(item, bool) or not isinstance(item, (int, float)):
+                    raise ValueError("slot input phase increment must be a real number")
+                number = float(item)
+                if not math.isfinite(number):
+                    raise ValueError("slot input phase increment must be finite")
+                phases[(inst, pname)] = number
+        raw_lo: Any = self.lo_phases
+        if not isinstance(raw_lo, Mapping):
+            raise ValueError("SlotInputs.lo_phases must be a mapping")
+        lo: dict[str, float] = {}
+        for lo_key, value in raw_lo.items():
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError("slot input LO phase must be a real number")
+            number = float(value)
+            if not math.isfinite(number):
+                raise ValueError("slot input LO phase must be finite")
+            lo[str(lo_key)] = number
+        if isinstance(self.lo_phase, bool) or not isinstance(self.lo_phase, (int, float)):
+            raise ValueError("SlotInputs.lo_phase must be a real number")
+        shared_lo = float(self.lo_phase)
+        if not math.isfinite(shared_lo):
+            raise ValueError("SlotInputs.lo_phase must be finite")
+        object.__setattr__(self, "phase_increments", MappingProxyType(phases))
+        object.__setattr__(self, "lo_phases", MappingProxyType(lo))
+        object.__setattr__(self, "lo_phase", shared_lo)
+
+    @property
+    def targets(self) -> Mapping[tuple[str, str], float]:
+        """Alias for :attr:`phase_increments`."""
+        return self.phase_increments
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "slot": self.slot,
+            "phase_increments": {
+                f"{inst}.{param}": float(value)
+                for (inst, param), value in sorted(self.phase_increments.items())
+            },
+            "lo_phases": {str(k): float(v) for k, v in sorted(self.lo_phases.items())},
+            "lo_phase": float(self.lo_phase),
+        }
 
 
 @dataclass(frozen=True)
@@ -505,7 +606,11 @@ def _drop_pending_for_event(state: RunState, event: PlannedEvent, slot: int) -> 
 
 
 def _resolve_params(
-    plan: Plan, state: RunState, event: PlannedEvent, slot: int
+    plan: Plan,
+    state: RunState,
+    event: PlannedEvent,
+    slot: int,
+    slot_inputs: SlotInputs | None = None,
 ) -> dict[str, Any]:
     pending = _pending_for_event(plan, state, event, slot)
     resolved = resolve_event_params(
@@ -517,6 +622,35 @@ def _resolve_params(
         require_pending=True,
         policy=state.control_policy,
     )
+    if slot_inputs is not None:
+        locked = dict(resolved)
+        for (instance, param), delta in slot_inputs.phase_increments.items():
+            if instance != event.instance:
+                continue
+            if param not in locked:
+                raise RunError(
+                    f"{event.instance}.{param}: slot input target parameter not found"
+                )
+            base = locked[param]
+            if isinstance(base, complex) or not math.isfinite(float(base) + float(delta)):
+                raise RunError(f"{event.instance}.{param}: slot input angle must be finite")
+            value = float(base) + float(delta)
+            if event.kind in {"beamsplitter", "phase", "homodyne"} and param in {
+                "theta",
+                "phi",
+            }:
+                value = real_phi(value, f"{event.kind}.{param}")
+            elif event.kind == "displace" and param == "alpha":
+                raise RunError("slot phase increment cannot target a complex displacement")
+            locked[param] = value
+        if event.kind == "homodyne":
+            lo_delta = slot_inputs.lo_phases.get(event.instance, slot_inputs.lo_phase)
+            if lo_delta != 0.0:
+                locked["phi"] = real_phi(
+                    float(locked.get("phi", 0.0)) + float(lo_delta),
+                    f"{event.kind}.phi",
+                )
+        resolved = locked
     if state.process_state is not None:
         resolved = resolve_event_inputs(event, state.process_state, resolved)
     return resolved
@@ -566,6 +700,7 @@ def _execute_event_inplace(
     event: PlannedEvent,
     slot: int,
     delta: _Delta | None = None,
+    slot_inputs: SlotInputs | None = None,
 ) -> MeasurementRecord | None:
     kind = event.kind
     if kind in SOURCE_KINDS:
@@ -607,7 +742,7 @@ def _execute_event_inplace(
         if any(index is None for index in physical_raw):
             raise StateError(f"{event.instance}: gate input has no physical index")
         phys = [int(index) for index in physical_raw if index is not None]
-        params = _resolve_params(plan, state, event, slot)
+        params = _resolve_params(plan, state, event, slot, slot_inputs)
         gate_transform: Any | None = None
         if (
             state.run_kind == "unconditional"
@@ -667,7 +802,7 @@ def _execute_event_inplace(
 
     if kind in MEASUREMENT_KINDS:
         mode = _consume_input(plan, state, event, event.inputs[0], slot)
-        params = _resolve_params(plan, state, event, slot)
+        params = _resolve_params(plan, state, event, slot, slot_inputs)
         if state.run_kind == "unconditional":
             if kind != "homodyne":
                 raise RunError(
@@ -813,8 +948,31 @@ def _flush_bounded_slot(state: RunState) -> None:
         state.moment_state.results.clear()
 
 
+def _validate_slot_inputs(
+    plan: Plan, state: RunState, slot_inputs: SlotInputs | None
+) -> None:
+    if slot_inputs is None:
+        return
+    if not isinstance(slot_inputs, SlotInputs):
+        raise TypeError("slot_inputs must be SlotInputs or None")
+    if slot_inputs.slot is not None:
+        if state.slot_open:
+            expected = state.slot
+        elif bool(plan.events) and state.event_index == len(plan.events):
+            expected = state.slot + 1
+        else:
+            expected = state.slot
+        if int(slot_inputs.slot) != int(expected):
+            raise RunError(
+                f"slot_inputs was frozen for slot {slot_inputs.slot}, expected {expected}"
+            )
+
+
 def _step_event_inplace(
-    plan: Plan, state: RunState, delta: _Delta | None = None
+    plan: Plan,
+    state: RunState,
+    delta: _Delta | None = None,
+    slot_inputs: SlotInputs | None = None,
 ) -> MeasurementRecord | None:
     if delta is None:
         delta = _Delta()
@@ -832,7 +990,7 @@ def _step_event_inplace(
     event = plan.events[index]
     if index == plan.pre_measure_pos:
         _capture(plan, state, "pre_measure", delta)
-    record = _execute_event_inplace(plan, state, event, state.slot, delta)
+    record = _execute_event_inplace(plan, state, event, state.slot, delta, slot_inputs)
     state.event_index += 1
     state.active_peak = max(state.active_peak, state.tdm.nmode)
     if index == plan.post_measure_pos - 1:
@@ -860,14 +1018,17 @@ def _step_event_inplace(
 
 
 def _step_slot_inplace(
-    plan: Plan, state: RunState, delta: _Delta | None = None
+    plan: Plan,
+    state: RunState,
+    delta: _Delta | None = None,
+    slot_inputs: SlotInputs | None = None,
 ) -> None:
     if delta is None:
         delta = _Delta()
     if not plan.events:
         raise RunError("plan has no executable events")
     while True:
-        _step_event_inplace(plan, state, delta)
+        _step_event_inplace(plan, state, delta, slot_inputs)
         if not state.slot_open and state.event_index == len(plan.events):
             return
 
@@ -883,7 +1044,9 @@ def _new_step_result(plan: Plan, state: RunState, delta: _Delta) -> StepResult:
     )
 
 
-def step_event(plan: Plan, state: RunState) -> StepResult:
+def step_event(
+    plan: Plan, state: RunState, *, slot_inputs: SlotInputs | None = None
+) -> StepResult:
     """Execute the next atomic event and return a new state.
 
     Works on an independent copy: if execution raises, ``state`` is unchanged.
@@ -911,14 +1074,17 @@ def step_event(plan: Plan, state: RunState) -> StepResult:
     """
 
     _validate_state(plan, state)
+    _validate_slot_inputs(plan, state, slot_inputs)
     clone = state.copy()
     clone.tdm.set_uncertainty_checks(True)
     delta = _Delta()
-    _step_event_inplace(plan, clone, delta)
+    _step_event_inplace(plan, clone, delta, slot_inputs)
     return _new_step_result(plan, clone, delta)
 
 
-def step_slot(plan: Plan, state: RunState) -> StepResult:
+def step_slot(
+    plan: Plan, state: RunState, *, slot_inputs: SlotInputs | None = None
+) -> StepResult:
     """Advance from the current cursor to the end of the current slot.
 
     Repeatedly calls the same atomic event path; an already-open slot resumes
@@ -942,12 +1108,13 @@ def step_slot(plan: Plan, state: RunState) -> StepResult:
     """
 
     _validate_state(plan, state)
+    _validate_slot_inputs(plan, state, slot_inputs)
     clone = state.copy()
     if clone.config.check_policy == "slot":
         clone.tdm.set_uncertainty_checks(False)
     delta = _Delta()
     try:
-        _step_slot_inplace(plan, clone, delta)
+        _step_slot_inplace(plan, clone, delta, slot_inputs)
     finally:
         clone.tdm.set_uncertainty_checks(True)
     return _new_step_result(plan, clone, delta)

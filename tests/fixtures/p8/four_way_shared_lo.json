@@ -1,0 +1,938 @@
+{
+  "schema": "engineering_project_v1",
+  "note": "合成参数，仅用于软件验证；基于 tests/fixtures/p5/xingqi_v1.json 的四路共享本振输入，四路探测链共享 engineering.lo",
+  "project": {
+    "schema": "optical_network_v1",
+    "design_id": "xingqi-baseline",
+    "revision": 0,
+    "library_version": "1",
+    "network": {
+      "clock_period_s": 4e-08,
+      "bases": [
+        {
+          "name": "discrete_orthogonal",
+          "kind": "discrete",
+          "orthogonal": true,
+          "windows": [
+            [
+              0,
+              1
+            ]
+          ],
+          "period_s": null
+        }
+      ],
+      "instances": [
+        {
+          "id": "S1",
+          "kind": "squeezed",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "r": -1.151292546497023,
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "S2",
+          "kind": "squeezed",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "r": 1.151292546497023,
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "S3",
+          "kind": "squeezed",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "r": -1.151292546497023,
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "S4",
+          "kind": "squeezed",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "r": 1.151292546497023,
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "L_src1",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.954992586021436
+          }
+        },
+        {
+          "id": "L_src2",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.954992586021436
+          }
+        },
+        {
+          "id": "L_src3",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.954992586021436
+          }
+        },
+        {
+          "id": "L_src4",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.954992586021436
+          }
+        },
+        {
+          "id": "BS1",
+          "kind": "beamsplitter",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "theta": -0.7853981633974483,
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "BS2",
+          "kind": "beamsplitter",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "theta": -0.7853981633974483,
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "L_r",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.9741705581995966
+          }
+        },
+        {
+          "id": "L_u",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.9840111057611337
+          }
+        },
+        {
+          "id": "L_v",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.9840111057611337
+          }
+        },
+        {
+          "id": "L_z",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.9741705581995966
+          }
+        },
+        {
+          "id": "BS3",
+          "kind": "beamsplitter",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "theta": -0.7853981633974483,
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "L_short",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.8876190594036161
+          }
+        },
+        {
+          "id": "L_long",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.7956594741198859
+          }
+        },
+        {
+          "id": "DELAY_short",
+          "kind": "delay",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "d": 1
+          }
+        },
+        {
+          "id": "DELAY_long",
+          "kind": "delay",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "d": 128
+          }
+        },
+        {
+          "id": "BS4",
+          "kind": "beamsplitter",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "theta": -0.7853981633974483,
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "BS5",
+          "kind": "beamsplitter",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "theta": -0.7853981633974483,
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "L_A",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.9303256606009785
+          }
+        },
+        {
+          "id": "E_A",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.95
+          }
+        },
+        {
+          "id": "HD_A",
+          "kind": "homodyne",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "L_B",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.9397233105646379
+          }
+        },
+        {
+          "id": "E_B",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.95
+          }
+        },
+        {
+          "id": "HD_B",
+          "kind": "homodyne",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "L_C",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.9397233105646379
+          }
+        },
+        {
+          "id": "E_C",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.95
+          }
+        },
+        {
+          "id": "HD_C",
+          "kind": "homodyne",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "L_D",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.9303256606009785
+          }
+        },
+        {
+          "id": "E_D",
+          "kind": "loss",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "T": 0.95
+          }
+        },
+        {
+          "id": "HD_D",
+          "kind": "homodyne",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "phi": 0.0
+          }
+        }
+      ],
+      "connections": [
+        {
+          "id": "w0",
+          "source": [
+            "S1",
+            "out"
+          ],
+          "target": [
+            "L_src1",
+            "in"
+          ]
+        },
+        {
+          "id": "w1",
+          "source": [
+            "S2",
+            "out"
+          ],
+          "target": [
+            "L_src2",
+            "in"
+          ]
+        },
+        {
+          "id": "w2",
+          "source": [
+            "S3",
+            "out"
+          ],
+          "target": [
+            "L_src3",
+            "in"
+          ]
+        },
+        {
+          "id": "w3",
+          "source": [
+            "S4",
+            "out"
+          ],
+          "target": [
+            "L_src4",
+            "in"
+          ]
+        },
+        {
+          "id": "w4",
+          "source": [
+            "L_src1",
+            "out"
+          ],
+          "target": [
+            "BS1",
+            "in0"
+          ]
+        },
+        {
+          "id": "w5",
+          "source": [
+            "L_src2",
+            "out"
+          ],
+          "target": [
+            "BS1",
+            "in1"
+          ]
+        },
+        {
+          "id": "w6",
+          "source": [
+            "L_src3",
+            "out"
+          ],
+          "target": [
+            "BS2",
+            "in0"
+          ]
+        },
+        {
+          "id": "w7",
+          "source": [
+            "L_src4",
+            "out"
+          ],
+          "target": [
+            "BS2",
+            "in1"
+          ]
+        },
+        {
+          "id": "w8",
+          "source": [
+            "BS1",
+            "out0"
+          ],
+          "target": [
+            "L_r",
+            "in"
+          ]
+        },
+        {
+          "id": "w9",
+          "source": [
+            "L_r",
+            "out"
+          ],
+          "target": [
+            "BS4",
+            "in0"
+          ]
+        },
+        {
+          "id": "w10",
+          "source": [
+            "BS1",
+            "out1"
+          ],
+          "target": [
+            "L_u",
+            "in"
+          ]
+        },
+        {
+          "id": "w11",
+          "source": [
+            "L_u",
+            "out"
+          ],
+          "target": [
+            "BS3",
+            "in0"
+          ]
+        },
+        {
+          "id": "w12",
+          "source": [
+            "BS2",
+            "out0"
+          ],
+          "target": [
+            "L_v",
+            "in"
+          ]
+        },
+        {
+          "id": "w13",
+          "source": [
+            "L_v",
+            "out"
+          ],
+          "target": [
+            "BS3",
+            "in1"
+          ]
+        },
+        {
+          "id": "w14",
+          "source": [
+            "BS2",
+            "out1"
+          ],
+          "target": [
+            "L_z",
+            "in"
+          ]
+        },
+        {
+          "id": "w15",
+          "source": [
+            "L_z",
+            "out"
+          ],
+          "target": [
+            "BS5",
+            "in1"
+          ]
+        },
+        {
+          "id": "w16",
+          "source": [
+            "BS3",
+            "out0"
+          ],
+          "target": [
+            "L_short",
+            "in"
+          ]
+        },
+        {
+          "id": "w17",
+          "source": [
+            "L_short",
+            "out"
+          ],
+          "target": [
+            "DELAY_short",
+            "in"
+          ]
+        },
+        {
+          "id": "w18",
+          "source": [
+            "DELAY_short",
+            "out"
+          ],
+          "target": [
+            "BS4",
+            "in1"
+          ]
+        },
+        {
+          "id": "w19",
+          "source": [
+            "BS3",
+            "out1"
+          ],
+          "target": [
+            "L_long",
+            "in"
+          ]
+        },
+        {
+          "id": "w20",
+          "source": [
+            "L_long",
+            "out"
+          ],
+          "target": [
+            "DELAY_long",
+            "in"
+          ]
+        },
+        {
+          "id": "w21",
+          "source": [
+            "DELAY_long",
+            "out"
+          ],
+          "target": [
+            "BS5",
+            "in0"
+          ]
+        },
+        {
+          "id": "w22",
+          "source": [
+            "BS4",
+            "out0"
+          ],
+          "target": [
+            "L_A",
+            "in"
+          ]
+        },
+        {
+          "id": "w23",
+          "source": [
+            "L_A",
+            "out"
+          ],
+          "target": [
+            "E_A",
+            "in"
+          ]
+        },
+        {
+          "id": "w24",
+          "source": [
+            "E_A",
+            "out"
+          ],
+          "target": [
+            "HD_A",
+            "in"
+          ]
+        },
+        {
+          "id": "w25",
+          "source": [
+            "BS4",
+            "out1"
+          ],
+          "target": [
+            "L_B",
+            "in"
+          ]
+        },
+        {
+          "id": "w26",
+          "source": [
+            "L_B",
+            "out"
+          ],
+          "target": [
+            "E_B",
+            "in"
+          ]
+        },
+        {
+          "id": "w27",
+          "source": [
+            "E_B",
+            "out"
+          ],
+          "target": [
+            "HD_B",
+            "in"
+          ]
+        },
+        {
+          "id": "w28",
+          "source": [
+            "BS5",
+            "out0"
+          ],
+          "target": [
+            "L_C",
+            "in"
+          ]
+        },
+        {
+          "id": "w29",
+          "source": [
+            "L_C",
+            "out"
+          ],
+          "target": [
+            "E_C",
+            "in"
+          ]
+        },
+        {
+          "id": "w30",
+          "source": [
+            "E_C",
+            "out"
+          ],
+          "target": [
+            "HD_C",
+            "in"
+          ]
+        },
+        {
+          "id": "w31",
+          "source": [
+            "BS5",
+            "out1"
+          ],
+          "target": [
+            "L_D",
+            "in"
+          ]
+        },
+        {
+          "id": "w32",
+          "source": [
+            "L_D",
+            "out"
+          ],
+          "target": [
+            "E_D",
+            "in"
+          ]
+        },
+        {
+          "id": "w33",
+          "source": [
+            "E_D",
+            "out"
+          ],
+          "target": [
+            "HD_D",
+            "in"
+          ]
+        }
+      ],
+      "external_ports": []
+    },
+    "layout": {
+      "title": "",
+      "nodes": {},
+      "view": {
+        "x": 0,
+        "y": 0,
+        "zoom": 1
+      },
+      "wires": {}
+    },
+    "observations": {
+      "targets": [],
+      "start_slot": null,
+      "xingqi": {
+        "roles": {
+          "A": "HD_A",
+          "B": "HD_B",
+          "C": "HD_C",
+          "D": "HD_D"
+        },
+        "readout_offset": 128
+      }
+    },
+    "run_defaults": {
+      "mode": "sample",
+      "warmup_slots": 0,
+      "acquisition_slots": 4,
+      "history": "bounded",
+      "budget_bytes": 67108864,
+      "seed": 0,
+      "repeat": 0,
+      "gate_impl": "local",
+      "check_policy": "slot",
+      "quadratures": [
+        "x"
+      ]
+    }
+  },
+  "engineering": {
+    "version": "engineering_v1",
+    "time_base": {
+      "slot_period_s": 4e-08,
+      "sample_rate_hz": 1000000000.0,
+      "source": "synthetic",
+      "version": "clock_v1"
+    },
+    "delays": {
+      "DELAY_short": {
+        "nominal_slots": 1,
+        "deviation_s": 0.0,
+        "unit": "s",
+        "source": "synthetic",
+        "reference_plane": "delay_out",
+        "version": "v1"
+      },
+      "DELAY_long": {
+        "nominal_slots": 128,
+        "deviation_s": 0.0,
+        "unit": "s",
+        "source": "synthetic",
+        "reference_plane": "delay_out",
+        "version": "v1"
+      }
+    },
+    "lo": {
+      "power_w": 0.001,
+      "wavelength_m": 1.55e-06,
+      "phase": 0.0,
+      "matched": true,
+      "source": "synthetic",
+      "reference_plane": "optical_input"
+    },
+    "receivers": {
+      "HD_A": {
+        "beam_splitter": {
+          "T": 0.5,
+          "phi": 0.0,
+          "port_order": "signal_to_diff"
+        },
+        "pd_minus": {
+          "responsivity_a_per_w": 2e-08,
+          "polarity": 1,
+          "reference_plane": "pd_output"
+        },
+        "pd_plus": {
+          "responsivity_a_per_w": 2e-08,
+          "polarity": 1,
+          "reference_plane": "pd_output"
+        },
+        "electronic": {
+          "transimpedance_ohm": 1000.0,
+          "bandwidth_hz": 100000000.0
+        },
+        "reference_plane": "optical_input",
+        "calibration_version": "synthetic-v1",
+        "source": "synthetic",
+        "unit": "V",
+        "adc": {
+          "bits": 8,
+          "vmin": -5.0,
+          "vmax": 5.0,
+          "encoding": "synthetic_equal_width",
+          "saturation": true,
+          "delivery_latency_s": 0.0,
+          "source": "synthetic"
+        }
+      },
+      "HD_B": {
+        "beam_splitter": {
+          "T": 0.5,
+          "phi": 0.0,
+          "port_order": "signal_to_diff"
+        },
+        "pd_minus": {
+          "responsivity_a_per_w": 2e-08,
+          "polarity": 1,
+          "reference_plane": "pd_output"
+        },
+        "pd_plus": {
+          "responsivity_a_per_w": 2e-08,
+          "polarity": 1,
+          "reference_plane": "pd_output"
+        },
+        "electronic": {
+          "transimpedance_ohm": 1000.0,
+          "bandwidth_hz": 100000000.0
+        },
+        "reference_plane": "optical_input",
+        "calibration_version": "synthetic-v1",
+        "source": "synthetic",
+        "unit": "V",
+        "adc": {
+          "bits": 8,
+          "vmin": -5.0,
+          "vmax": 5.0,
+          "encoding": "synthetic_equal_width",
+          "saturation": true,
+          "delivery_latency_s": 0.0,
+          "source": "synthetic"
+        }
+      },
+      "HD_C": {
+        "beam_splitter": {
+          "T": 0.5,
+          "phi": 0.0,
+          "port_order": "signal_to_diff"
+        },
+        "pd_minus": {
+          "responsivity_a_per_w": 2e-08,
+          "polarity": 1,
+          "reference_plane": "pd_output"
+        },
+        "pd_plus": {
+          "responsivity_a_per_w": 2e-08,
+          "polarity": 1,
+          "reference_plane": "pd_output"
+        },
+        "electronic": {
+          "transimpedance_ohm": 1000.0,
+          "bandwidth_hz": 100000000.0
+        },
+        "reference_plane": "optical_input",
+        "calibration_version": "synthetic-v1",
+        "source": "synthetic",
+        "unit": "V",
+        "adc": {
+          "bits": 8,
+          "vmin": -5.0,
+          "vmax": 5.0,
+          "encoding": "synthetic_equal_width",
+          "saturation": true,
+          "delivery_latency_s": 0.0,
+          "source": "synthetic"
+        }
+      },
+      "HD_D": {
+        "beam_splitter": {
+          "T": 0.5,
+          "phi": 0.0,
+          "port_order": "signal_to_diff"
+        },
+        "pd_minus": {
+          "responsivity_a_per_w": 2e-08,
+          "polarity": 1,
+          "reference_plane": "pd_output"
+        },
+        "pd_plus": {
+          "responsivity_a_per_w": 2e-08,
+          "polarity": 1,
+          "reference_plane": "pd_output"
+        },
+        "electronic": {
+          "transimpedance_ohm": 1000.0,
+          "bandwidth_hz": 100000000.0
+        },
+        "reference_plane": "optical_input",
+        "calibration_version": "synthetic-v1",
+        "source": "synthetic",
+        "unit": "V",
+        "adc": {
+          "bits": 8,
+          "vmin": -5.0,
+          "vmax": 5.0,
+          "encoding": "synthetic_equal_width",
+          "saturation": true,
+          "delivery_latency_s": 0.0,
+          "source": "synthetic"
+        }
+      }
+    },
+    "windows": [
+      {
+        "name": "full",
+        "start_s": 0.0,
+        "stop_s": 4e-08,
+        "integration": "rectangular"
+      }
+    ],
+    "delivery": {
+      "latency_s": 3e-09,
+      "source": "synthetic"
+    },
+    "storage": {
+      "retain_waveforms": false,
+      "history": "windowed"
+    }
+  }
+}

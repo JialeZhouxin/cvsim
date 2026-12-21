@@ -61,10 +61,10 @@
     "fingerprintAfterEdit": "e3b817e22898cf604cada2236e3fc7f427324f9a9e338a3150eb2f2ad94ab1a9",
     "screenshot": "cvsim-p3-network-two-path.png",
     "runStatus": {
-      "status": "run_id=4bb4fcd4f8c9486295081e971a9946e5 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成",
+      "status": "run_id=37a79663feb04f83bfa5187a25ed35ea · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成",
       "progress": "设置 default已完成已完成 8/8 槽 · 末槽 7 · 预热 0 槽 · 采集 8 槽 · 采集区间 [0, 8)总执行 8 槽 · 总时长 320 ns · 末槽时间 280 ns",
       "error": "",
-      "identity": "run_id=4bb4fcd4f8c9486295081e971a9946e5 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成",
+      "identity": "run_id=37a79663feb04f83bfa5187a25ed35ea · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成",
       "historical": false,
       "cards": 0,
       "rows": 8
@@ -75,28 +75,28 @@
           "k": 0,
           "mean": 0.7000000000000001,
           "variance": 0.5000000000000001,
-          "status": "run_id=3df48265642d4b66a8f14c8e1e712467 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成",
+          "status": "run_id=1e580e90ccfa4301975580397164ef75 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成",
           "cards": 1
         },
         {
           "k": 1,
           "mean": 0.7000000000000001,
           "variance": 0.5000000000000001,
-          "status": "run_id=973076d4129d4620a7102badfa8dd530 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成",
+          "status": "run_id=6b2597f8f3d54912af00da0f6b427a1e · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成",
           "cards": 1
         },
         {
           "k": 2,
           "mean": 0.7000000000000001,
           "variance": 0.5000000000000001,
-          "status": "run_id=492d53c507fe40d6b401c8f3c388f432 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成",
+          "status": "run_id=ef9f65d4d6144795945d61c2ad3762bc · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成",
           "cards": 1
         },
         {
           "k": 3,
           "mean": 0.20502525316941672,
           "variance": 0.5000000000000001,
-          "status": "run_id=941d681f6b814fb39f430e8c7b2d9664 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成",
+          "status": "run_id=18b9af24530f41ec87e3ad9a4085ca70 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成",
           "cards": 1
         }
       ],
@@ -224,7 +224,7 @@
       ]
     },
     "baseline": {
-      "ms": 22782,
+      "ms": 21103,
       "cards": [
         {
           "setting": "x",
@@ -536,17 +536,17 @@
   },
   "a7": {
     "late": {
-      "oldRunId": "10b2bce50f0a4ba5bb89d27907ad39f1",
-      "newRunId": "ce3b47f0f4c040dd875f038188969f8d",
+      "oldRunId": "0b9326c864434b56ac97d403c2911b29",
+      "newRunId": "f9493082be004ad68a3cff2602c0eb39",
       "rowsOld": 4000,
       "rowsNew": 16,
       "bannerEarly": "历史结果：当前设计已修改，以下结果对应提交时的设计与设置。",
       "historicalTerminal": true
     },
     "busy": {
-      "busyRunId": "d921dce118a5440bac5ab2298cb855a3",
+      "busyRunId": "60b6ea4fa0b44e70a7a7f0f87e056f0f",
       "busyError": "已有运行任务占用计算资源，请等待完成或先取消code: run_busyrun_busy: 已有运行任务占用计算资源，请等待完成或先取消 [network/runs]建议：等待当前任务完成或取消后再提交新的运行。",
-      "cancelStatus": "run_id=d921dce118a5440bac5ab2298cb855a3 · design=untitled rev=0 · mode=sample · history=bounded · 状态：取消",
+      "cancelStatus": "run_id=60b6ea4fa0b44e70a7a7f0f87e056f0f · design=untitled rev=0 · mode=sample · history=bounded · 状态：取消",
       "cancelUi": {
         "cancelDisabled": true,
         "releaseDisabled": false
@@ -721,21 +721,21 @@
       {
         "backend": "fock",
         "ok": true,
-        "status": "ok · 128 ms",
+        "status": "ok · 48 ms",
         "backendInJson": "fock",
         "ops": 2
       },
       {
         "backend": "bosonic",
         "ok": true,
-        "status": "ok · 247 ms",
+        "status": "ok · 215 ms",
         "backendInJson": "bosonic",
         "ops": 2
       },
       {
         "backend": "gaussian",
         "ok": true,
-        "status": "ok · 11 ms",
+        "status": "ok · 34 ms",
         "backendInJson": "gaussian",
         "ops": 2
       }
@@ -831,7 +831,7 @@
     {
       "name": "two: 运行完成 8 槽 sample",
       "ok": true,
-      "detail": "run_id=5a949b8326ed49bbb8799d404f286b4d · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成"
+      "detail": "run_id=057fb72a61544debba75a13e75085628 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成"
     },
     {
       "name": "two: 8 条读数与 Python 参照逐槽一致",
@@ -906,7 +906,7 @@
     {
       "name": "two: 理论单槽窗口验证延时 3 槽返回（槽 0-2 为 0.7，槽 3 首次返回为 0.7·(1-1/√2)）",
       "ok": true,
-      "detail": "{\"actual\":[{\"k\":0,\"mean\":0.7000000000000001,\"variance\":0.5000000000000001,\"status\":\"run_id=3df48265642d4b66a8f14c8e1e712467 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"cards\":1},{\"k\":1,\"mean\":0.7000000000000001,\"variance\":0.5000000000000001,\"status\":\"run_id=973076d4129d4620a7102badfa8dd530 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"cards\":1},{\"k\":2,\"mean\":0.7000000000000001,\"variance\":0.5000000000000001,\"status\":\"run_id=492d53c507fe40d6b401c8f3c388f432 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"cards\":1},{\"k\":3,\"mean\":0.20502525316941672,\"variance\":0.5000000000000001,\"status\":\"run_id=941d681f6b814fb39f430e8c7b2d9664 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"cards\":1}],\"expected\":[0.7,0.7,0.7,0.20502525316941672],\"maxDiff\":1.1102230246251565e-16}"
+      "detail": "{\"actual\":[{\"k\":0,\"mean\":0.7000000000000001,\"variance\":0.5000000000000001,\"status\":\"run_id=1e580e90ccfa4301975580397164ef75 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"cards\":1},{\"k\":1,\"mean\":0.7000000000000001,\"variance\":0.5000000000000001,\"status\":\"run_id=6b2597f8f3d54912af00da0f6b427a1e · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"cards\":1},{\"k\":2,\"mean\":0.7000000000000001,\"variance\":0.5000000000000001,\"status\":\"run_id=ef9f65d4d6144795945d61c2ad3762bc · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"cards\":1},{\"k\":3,\"mean\":0.20502525316941672,\"variance\":0.5000000000000001,\"status\":\"run_id=18b9af24530f41ec87e3ad9a4085ca70 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"cards\":1}],\"expected\":[0.7,0.7,0.7,0.20502525316941672],\"maxDiff\":1.1102230246251565e-16}"
     },
     {
       "name": "two: 控制台无错误、无外部请求",
@@ -956,7 +956,7 @@
     {
       "name": "six: 8 槽 sample 运行完成 16 条记录",
       "ok": true,
-      "detail": "run_id=6eba185383c846f2b1756f3606bfc11d · design=untitled rev=0 · mode=sample · history=full · 状态：已完成"
+      "detail": "run_id=8f912ca98b5141cf93d7cfa3f045bf47 · design=untitled rev=0 · mode=sample · history=full · 状态：已完成"
     },
     {
       "name": "six: 两路零差读数逐槽对照 Python",
@@ -1031,12 +1031,12 @@
     {
       "name": "xg: 128 槽无完整基线窗口，不输出统计量和 dB",
       "ok": true,
-      "detail": "{\"cards\":[{\"query\":\"xingqi_x_nullifiers\",\"valid\":false,\"reason\":\"not_started\",\"db\":[],\"stats\":false},{\"query\":\"xingqi_x_outputs\",\"valid\":false,\"reason\":\"not_started\",\"db\":[],\"stats\":false}],\"results\":{\"hint\":\"无效窗口不输出统计量，也不计算零化子 dB。\",\"hasTable\":false,\"hasDb\":false},\"status\":\"run_id=23c88053e15242c2ad9fa12ce5d574c1 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\"}"
+      "detail": "{\"cards\":[{\"query\":\"xingqi_x_nullifiers\",\"valid\":false,\"reason\":\"not_started\",\"db\":[],\"stats\":false},{\"query\":\"xingqi_x_outputs\",\"valid\":false,\"reason\":\"not_started\",\"db\":[],\"stats\":false}],\"results\":{\"hint\":\"无效窗口不输出统计量，也不计算零化子 dB。\",\"hasTable\":false,\"hasDb\":false},\"status\":\"run_id=b59eb185cfaf4a43a78d7dbf1832eff5 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\"}"
     },
     {
       "name": "xg: 256 槽仍无完整基线窗口且显示未完成原因",
       "ok": true,
-      "detail": "{\"cards\":[{\"query\":\"xingqi_x_nullifiers\",\"valid\":false,\"reason\":\"incomplete\",\"db\":[],\"stats\":false},{\"query\":\"xingqi_x_outputs\",\"valid\":false,\"reason\":\"incomplete\",\"db\":[],\"stats\":false}],\"status\":\"run_id=325de355b6e947aca0ae490f43d35577 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\"}"
+      "detail": "{\"cards\":[{\"query\":\"xingqi_x_nullifiers\",\"valid\":false,\"reason\":\"incomplete\",\"db\":[],\"stats\":false},{\"query\":\"xingqi_x_outputs\",\"valid\":false,\"reason\":\"incomplete\",\"db\":[],\"stats\":false}],\"status\":\"run_id=68740257be9a49ae82cbfbfdd54a5bac · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\"}"
     },
     {
       "name": "xg: 基线 x+p 设置生效，总时长 10280 ns",
@@ -1046,7 +1046,7 @@
     {
       "name": "xg: 运行完成并分别显示 x、p 两轴进度与 257 槽时间",
       "ok": true,
-      "detail": "{\"status\":\"run_id=aec687c0078947238aeffd2832726e22 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"progress\":\"设置 x已完成已完成 257/257 槽 · 末槽 256 · 预热 128 槽 · 采集 129 槽 · 采集区间 [128, 257)总执行 257 槽 · 总时长 10280 ns · 末槽时间 10240 ns理论窗口已补齐（finalized）设置 p已完成已完成 257/257 槽 · 末槽 256 · 预热 128 槽 · 采集 129 槽 · 采集区间 [128, 257)总执行 257 槽 · 总时长 10280 ns · 末槽时间 10240 ns理论窗口已补齐（finalized）\",\"items\":[\"设置 x已完成已完成 257/257 槽 · 末槽 256 · 预热 128 槽 · 采集 129 槽 · 采集区间 [128, 257)总执行 257 槽 · 总时长 10280 ns · 末槽时间 10240 ns理论窗口已补齐（finalized）\",\"设置 p已完成已完成 257/257 槽 · 末槽 256 · 预热 128 槽 · 采集 129 槽 · 采集区间 [128, 257)总执行 257 槽 · 总时长 10280 ns · 末槽时间 10240 ns理论窗口已补齐（finalized）\"]}"
+      "detail": "{\"status\":\"run_id=727e6529e62a4315a13372e15ef81073 · design=untitled rev=0 · mode=theory · history=bounded · 状态：已完成\",\"progress\":\"设置 x已完成已完成 257/257 槽 · 末槽 256 · 预热 128 槽 · 采集 129 槽 · 采集区间 [128, 257)总执行 257 槽 · 总时长 10280 ns · 末槽时间 10240 ns理论窗口已补齐（finalized）设置 p已完成已完成 257/257 槽 · 末槽 256 · 预热 128 槽 · 采集 129 槽 · 采集区间 [128, 257)总执行 257 槽 · 总时长 10280 ns · 末槽时间 10240 ns理论窗口已补齐（finalized）\",\"items\":[\"设置 x已完成已完成 257/257 槽 · 末槽 256 · 预热 128 槽 · 采集 129 槽 · 采集区间 [128, 257)总执行 257 槽 · 总时长 10280 ns · 末槽时间 10240 ns理论窗口已补齐（finalized）\",\"设置 p已完成已完成 257/257 槽 · 末槽 256 · 预热 128 槽 · 采集 129 槽 · 采集区间 [128, 257)总执行 257 槽 · 总时长 10280 ns · 末槽时间 10240 ns理论窗口已补齐（finalized）\"]}"
     },
     {
       "name": "xg: 四张理论卡片齐全且全部有效、区间 [128, 257)",
@@ -1181,7 +1181,7 @@
     {
       "name": "a7: 六类错误文件均给出原因，当前 5 节点 4 线、指纹和画布不变",
       "ok": true,
-      "detail": "{\"fpBeforeBad\":\"3d907e6ce0da2fac447f02613ad55240d3e6ddb16b51d0df8159ade042170c51\",\"results\":[{\"name\":\"bad_json.json\",\"status\":\"文件不是合法 JSON，已保留当前画布和撤销栈\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"old_circuit_v1.json\",\"status\":\"这是旧五线谱 circuit_v1 文件，请到旧工作台 index.html 打开；当前画布未改变。\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"wrong_schema.json\",\"status\":\"不支持的文件格式 mystery_v1，请使用 optical_network_v1 文件；当前画布未改变。\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"wrong_version.json\",\"status\":\"器件库版本不匹配：文件 999，当前 1；当前画布未改变。\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"no_design_id.json\",\"status\":\"文件缺少有效的 design_id；当前画布未改变\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"unknown_kind.json\",\"status\":\"文件包含未知器件类型 flux_capacitor；当前画布未改变\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true}]}"
+      "detail": "{\"fpBeforeBad\":\"3d907e6ce0da2fac447f02613ad55240d3e6ddb16b51d0df8159ade042170c51\",\"results\":[{\"name\":\"bad_json.json\",\"status\":\"文件不是合法 JSON，已保留当前画布和撤销栈\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"old_circuit_v1.json\",\"status\":\"这是旧五线谱 circuit_v1 文件，请到旧工作台 index.html 打开；当前画布未改变。\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"wrong_schema.json\",\"status\":\"不支持的文件格式 mystery_v1，请使用 optical_network_v1 或 optical_network_v2 文件；当前画布未改变。\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"wrong_version.json\",\"status\":\"器件库版本不匹配：文件 999，当前 1；当前画布未改变。\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"no_design_id.json\",\"status\":\"缺少有效的 design_id；当前画布未改变\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true},{\"name\":\"unknown_kind.json\",\"status\":\"文件包含未知器件类型 flux_capacitor；当前画布未改变\",\"nodes\":5,\"wires\":4,\"fpSame\":true,\"expectOk\":true}]}"
     },
     {
       "name": "a7: 非法 library_version、start_slot 与 zoom 文件均拒绝且画布不变",
@@ -1216,32 +1216,32 @@
     {
       "name": "a7: 运行中修改设计后旧任务完成并显示历史结果横幅，结果仍保留",
       "ok": true,
-      "detail": "{\"sawRunning\":true,\"lateRunId\":\"10b2bce50f0a4ba5bb89d27907ad39f1\",\"bannerEarly\":\"历史结果：当前设计已修改，以下结果对应提交时的设计与设置。\",\"lateTerminal\":{\"status\":\"run_id=10b2bce50f0a4ba5bb89d27907ad39f1 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成历史结果：当前设计已修改，以下结果对应提交时的设计与设置。\",\"progress\":\"设置 default已完成已完成 2000/2000 槽 · 末槽 1999 · 预热 0 槽 · 采集 2000 槽 · 采集区间 [0, 2000)总执行 2000 槽 · 总时长 80000 ns · 末槽时间 79960 ns\",\"error\":\"\",\"identity\":\"run_id=10b2bce50f0a4ba5bb89d27907ad39f1 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成\",\"historical\":true,\"cards\":0,\"rows\":4000},\"lateIdentity\":\"run_id=10b2bce50f0a4ba5bb89d27907ad39f1 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成\"}"
+      "detail": "{\"sawRunning\":true,\"lateRunId\":\"0b9326c864434b56ac97d403c2911b29\",\"bannerEarly\":\"历史结果：当前设计已修改，以下结果对应提交时的设计与设置。\",\"lateTerminal\":{\"status\":\"run_id=0b9326c864434b56ac97d403c2911b29 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成历史结果：当前设计已修改，以下结果对应提交时的设计与设置。\",\"progress\":\"设置 default已完成已完成 2000/2000 槽 · 末槽 1999 · 预热 0 槽 · 采集 2000 槽 · 采集区间 [0, 2000)总执行 2000 槽 · 总时长 80000 ns · 末槽时间 79960 ns\",\"error\":\"\",\"identity\":\"run_id=0b9326c864434b56ac97d403c2911b29 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成\",\"historical\":true,\"cards\":0,\"rows\":4000},\"lateIdentity\":\"run_id=0b9326c864434b56ac97d403c2911b29 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成\"}"
     },
     {
       "name": "a7: 按当前设计再次运行替换旧结果并清除历史横幅",
       "ok": true,
-      "detail": "{\"oldRunId\":\"10b2bce50f0a4ba5bb89d27907ad39f1\",\"newRunId\":\"ce3b47f0f4c040dd875f038188969f8d\",\"status\":\"run_id=ce3b47f0f4c040dd875f038188969f8d · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成\",\"historical\":false,\"rows\":16}"
+      "detail": "{\"oldRunId\":\"0b9326c864434b56ac97d403c2911b29\",\"newRunId\":\"f9493082be004ad68a3cff2602c0eb39\",\"status\":\"run_id=f9493082be004ad68a3cff2602c0eb39 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成\",\"historical\":false,\"rows\":16}"
     },
     {
       "name": "a7: 运行中再次提交返回忙碌错误，原任务继续占用",
       "ok": true,
-      "detail": "{\"sawBusyRunning\":true,\"sawBusyError\":true,\"busyRunId\":\"d921dce118a5440bac5ab2298cb855a3\",\"busyError\":\"已有运行任务占用计算资源，请等待完成或先取消code: run_busyrun_busy: 已有运行任务占用计算资源，请等待完成或先取消 [network/runs]建议：等待当前任务完成或取消后再提交新的运行。\",\"busyIdentityAfter\":\"run_id=d921dce118a5440bac5ab2298cb855a3 · design=untitled rev=0 · mode=sample · history=bounded · 状态：采集中\"}"
+      "detail": "{\"sawBusyRunning\":true,\"sawBusyError\":true,\"busyRunId\":\"60b6ea4fa0b44e70a7a7f0f87e056f0f\",\"busyError\":\"已有运行任务占用计算资源，请等待完成或先取消code: run_busyrun_busy: 已有运行任务占用计算资源，请等待完成或先取消 [network/runs]建议：等待当前任务完成或取消后再提交新的运行。\",\"busyIdentityAfter\":\"run_id=60b6ea4fa0b44e70a7a7f0f87e056f0f · design=untitled rev=0 · mode=sample · history=bounded · 状态：采集中\"}"
     },
     {
       "name": "a7: 取消运行后到达已取消终态，取消按钮禁用且释放按钮可用",
       "ok": true,
-      "detail": "{\"status\":\"run_id=d921dce118a5440bac5ab2298cb855a3 · design=untitled rev=0 · mode=sample · history=bounded · 状态：取消\",\"cancelUi\":{\"cancelDisabled\":true,\"releaseDisabled\":false}}"
+      "detail": "{\"status\":\"run_id=60b6ea4fa0b44e70a7a7f0f87e056f0f · design=untitled rev=0 · mode=sample · history=bounded · 状态：取消\",\"cancelUi\":{\"cancelDisabled\":true,\"releaseDisabled\":false}}"
     },
     {
       "name": "a7: 释放后界面标为已释放、结果清空且服务端返回 404 run_released",
       "ok": true,
-      "detail": "{\"released\":true,\"releaseUi\":{\"identity\":\"run_id=d921dce118a5440bac5ab2298cb855a3 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已释放\",\"resultsText\":\"等待结果数据...\"},\"serverStatus\":404,\"releaseCode\":\"run_released\"}"
+      "detail": "{\"released\":true,\"releaseUi\":{\"identity\":\"run_id=60b6ea4fa0b44e70a7a7f0f87e056f0f · design=untitled rev=0 · mode=sample · history=bounded · 状态：已释放\",\"resultsText\":\"等待结果数据...\"},\"serverStatus\":404,\"releaseCode\":\"run_released\"}"
     },
     {
       "name": "a7: 取消并释放后可再次运行 8 槽短任务",
       "ok": true,
-      "detail": "{\"status\":\"run_id=77772f66f6b441b5aa2db1e497e95089 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成\",\"rows\":16}"
+      "detail": "{\"status\":\"run_id=77c24c9d1e2e4c9c8a4bb6768a4a28f4 · design=untitled rev=0 · mode=sample · history=bounded · 状态：已完成\",\"rows\":16}"
     },
     {
       "name": "a7: 1280×900 桌面窗口无横向溢出",
@@ -1351,7 +1351,7 @@
     {
       "name": "old: 三种表示后端 gaussian/fock/bosonic 切换运行均成功",
       "ok": true,
-      "detail": "[{\"backend\":\"fock\",\"ok\":true,\"status\":\"ok · 128 ms\",\"backendInJson\":\"fock\",\"ops\":2},{\"backend\":\"bosonic\",\"ok\":true,\"status\":\"ok · 247 ms\",\"backendInJson\":\"bosonic\",\"ops\":2},{\"backend\":\"gaussian\",\"ok\":true,\"status\":\"ok · 11 ms\",\"backendInJson\":\"gaussian\",\"ops\":2}]"
+      "detail": "[{\"backend\":\"fock\",\"ok\":true,\"status\":\"ok · 48 ms\",\"backendInJson\":\"fock\",\"ops\":2},{\"backend\":\"bosonic\",\"ok\":true,\"status\":\"ok · 215 ms\",\"backendInJson\":\"bosonic\",\"ops\":2},{\"backend\":\"gaussian\",\"ok\":true,\"status\":\"ok · 34 ms\",\"backendInJson\":\"gaussian\",\"ops\":2}]"
     },
     {
       "name": "new: 新工作台载入旧五线谱文件提示入口并保持空白画布",

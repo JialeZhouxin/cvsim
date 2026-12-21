@@ -199,9 +199,14 @@ def sample_times(
     indices = []
     nominal = []
     actual = []
+    # Absorb binary rounding of slot boundaries (e.g. 12 * 40e-9) so a
+    # sample at the mathematically exact stop stays in the next half-open
+    # window instead of being counted twice.
+    scale = max(abs(float(start_s)), abs(float(stop_s)), abs(origin), period)
+    boundary_tol = 4.0 * math.ulp(scale) if scale > 0.0 else 0.0
     for idx in range(lo, hi + 1):
         t_actual = origin + idx * period + float(clock.jitter.get(idx, 0.0))
-        if float(start_s) <= t_actual < float(stop_s):
+        if float(start_s) - boundary_tol <= t_actual < float(stop_s) - boundary_tol:
             indices.append(idx)
             nominal.append(origin + idx * float(clock.period_s))
             actual.append(t_actual)

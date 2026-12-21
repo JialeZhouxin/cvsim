@@ -31,6 +31,8 @@ __all__ = [
     "initialize_processes",
     "advance_processes",
     "resolve_event_inputs",
+    "resolve_reference_inputs",
+    "relative_phase_angle",
     "process_fingerprint",
     "validate_process_spec",
     "retarget_process_state",
@@ -609,6 +611,106 @@ def retarget_process_state(
         _processes=current._processes,
         _bindings=current._bindings,
     )
+
+
+def relative_phase_angle(
+    phi_set: float,
+    delta_lo: float,
+    delta_signal: float = 0.0,
+    *,
+    signal_phase_applied: bool = False,
+) -> float:
+    """Apply the shared relative-angle convention ``phi_set + dLO - dSignal``.
+
+    When the signal drift has already been applied to the optical state, the
+    signal term is omitted so it is never subtracted twice.
+    """
+
+    value = float(phi_set) + float(delta_lo)
+    if not signal_phase_applied:
+        value -= float(delta_signal)
+    if not math.isfinite(value):
+        raise ProcessError("invalid_process_value", "相对测量角必须有限")
+    return float(real_phi(value, "relative_phase"))
+
+
+def resolve_reference_inputs(
+    event_kind: str,
+    instance: str,
+    params: Mapping[str, Any],
+    state: ProcessState,
+    *,
+    aliases: Sequence[str] = (),
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Apply process bindings to a reference-propagation device.
+
+    Unlike :func:`resolve_event_inputs`, this returns both the updated
+    parameter mapping and a provenance list of every matched binding/process
+    value so callers can record shared versus independent drift sources.  All
+    reads use the current slot cache; no additional randomness is drawn.
+    """
+
+    if not isinstance(state, ProcessState):
+        raise TypeError("resolve_reference_inputs expects a ProcessState")
+    if state.cached_slot is None:
+        raise ProcessError(
+            "process_not_advanced", "resolve_reference_inputs 前必须先推进到当前槽"
+        )
+    accepted = {str(event_kind), *{str(item) for item in aliases}}
+    out = dict(params)
+    sources: list[dict[str, Any]] = []
+    for binding in state._bindings:
+        kind = str(binding["event_kind"])
+        if kind != "*" and kind not in accepted:
+            continue
+        instances = binding["instances"]
+        if "*" not in instances and instance not in instances:
+            continue
+        param = str(binding["param"])
+        delta = 0.0
+        terms: list[dict[str, Any]] = []
+        for term in binding["terms"]:
+            pid = str(term["process"])
+            if pid not in state.cached_values:
+                raise ProcessError(
+                    "unknown_process_value", f"当前槽缓存中没有过程 {pid!r} 的值"
+                )
+            value = float(term["weight"]) * float(state.cached_values[pid])
+            delta += value
+            terms.append(
+                {
+                    "process": pid,
+                    "weight": float(term["weight"]),
+                    "value": float(state.cached_values[pid]),
+                    "contribution": value,
+                }
+            )
+        base = out.get(param, 0.0)
+        if isinstance(base, complex):
+            raise ProcessError(
+                "invalid_process_value",
+                f"{instance}.{param}: 参考传播过程绑定不支持复数参数",
+            )
+        value_out = float(base) + delta
+        if not math.isfinite(value_out):
+            raise ProcessError(
+                "invalid_process_value", f"{instance}.{param}: 参数不是有限值"
+            )
+        out[param] = value_out
+        sources.append(
+            {
+                "event_kind": kind,
+                "instance": instance,
+                "param": param,
+                "delta": float(delta),
+                "terms": terms,
+                "slot": int(state.cached_slot),
+                "algorithm": state.algorithm,
+                "seed": state.seed,
+                "repeat": state.repeat,
+            }
+        )
+    return out, sources
 
 
 def resolve_event_inputs(

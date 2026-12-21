@@ -26,8 +26,59 @@ function portPosition(node, portDef, side, index, count) {
   };
 }
 
+const SIGNAL_SHORT = { optical: "光", analog: "模", digital: "数", control: "控", classical: "经" };
+
+function portLabelText(port) {
+  const arrow = port.direction === "in" ? "◀" : "▶";
+  const type = SIGNAL_SHORT[port.signal] || port.signal || "";
+  const unit = port.unit ? `·${port.unit}` : "";
+  return `${arrow} ${port.name}·${type}${unit}`;
+}
+
+function diagnosticEndpointList(diag) {
+  if (!diag || typeof diag !== "object") return [];
+  const out = [];
+  const seen = new Set();
+  const add = (instance, port) => {
+    if (!instance) return;
+    const inst = String(instance);
+    const prt = port === undefined || port === null || port === "" ? null : String(port);
+    const key = `${inst}.${prt ?? ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ instance: inst, port: prt });
+  };
+  add(diag.source_instance, diag.source_port);
+  add(diag.target_instance, diag.target_port);
+  add(diag.instance, diag.port);
+  const details = diag.details && typeof diag.details === "object" ? diag.details : {};
+  if (Array.isArray(details.edges)) {
+    for (const edge of details.edges) {
+      if (Array.isArray(edge) && edge.length >= 4) {
+        add(edge[0], edge[1]);
+        add(edge[2], edge[3]);
+      }
+    }
+  }
+  if (Array.isArray(details.source) && details.source.length === 2) {
+    add(details.source[0], details.source[1]);
+  }
+  if (Array.isArray(details.targets)) {
+    for (const item of details.targets) {
+      if (Array.isArray(item) && item.length >= 2) add(item[0], item[1]);
+    }
+  }
+  return out;
+}
+
 export function initNetworkCanvas(svg, api) {
   const NS = svg.namespaceURI || "http://www.w3.org/2000/svg";
+  const prefix = api?.classPrefix || "";
+  const cls = (base) => `${prefix}${base}`;
+  const nodeClass = cls("network-node");
+  const portClass = cls("port");
+  const wireClass = cls("wire");
+  const wireHitClass = cls("wire-hit");
   svg.setAttribute("tabindex", "0");
   let viewport = svg.querySelector("[data-layer='viewport']");
   if (!viewport) {
@@ -140,7 +191,13 @@ export function initNetworkCanvas(svg, api) {
     const catalog = api.getCatalog();
     const selection = api.getSelection ? api.getSelection() : new Set();
     const currentPending = api.getPending ? api.getPending() : pending;
-    const currentDiag = api.getDiagnostic ? api.getDiagnostic() : diagnostic;
+    const diagnostics = api.getDiagnostics
+      ? (api.getDiagnostics() || []).filter(Boolean)
+      : (() => {
+          const one = api.getDiagnostic ? api.getDiagnostic() : diagnostic;
+          return one ? [one] : [];
+        })();
+    const currentDiag = diagnostics[0] || null;
     view = { ...view };
     applyTransform();
     edgesLayer.replaceChildren();
@@ -151,6 +208,26 @@ export function initNetworkCanvas(svg, api) {
       ? api.getDefinitions()
       : (design.definitions || []);
     const geometry = portGeometry(design, catalog, definitions);
+    const nodeErrors = new Map();
+    const errorConnections = new Set();
+    for (const diag of diagnostics) {
+      const endpoints = diagnosticEndpointList(diag);
+      for (const ep of endpoints) {
+        if (!nodeErrors.has(ep.instance)) nodeErrors.set(ep.instance, new Set());
+        if (ep.port) nodeErrors.get(ep.instance).add(ep.port);
+      }
+      const details = diag.details && typeof diag.details === "object" ? diag.details : {};
+      if (details.connection_id) errorConnections.add(String(details.connection_id));
+      if (diag.source_instance && diag.target_instance) {
+        for (const conn of design.network.connections || []) {
+          const exact = conn.source[0] === diag.source_instance
+            && conn.source[1] === diag.source_port
+            && conn.target[0] === diag.target_instance
+            && conn.target[1] === diag.target_port;
+          if (exact) errorConnections.add(conn.id);
+        }
+      }
+    }
 
     for (const conn of design.network.connections || []) {
       const src = geometry.get(conn.source[0]);
@@ -161,13 +238,15 @@ export function initNetworkCanvas(svg, api) {
       if (!a || !b) continue;
       const d = edgePath(a, b, design.layout?.wires?.[conn.id]);
       const selected = selection.has(`wire:${conn.id}`) || selection.has(conn.id);
+      const wireError = errorConnections.has(conn.id);
       const hit = el("path", {
-        d, class: "wire-hit", "data-connection-id": conn.id, "data-wire-id": conn.id,
+        d, class: wireHitClass, "data-connection-id": conn.id, "data-wire-id": conn.id,
         fill: "none",
       });
       const path = el("path", {
-        d, class: `wire${selected ? " is-selected" : ""}`,
+        d, class: `${wireClass}${selected ? " is-selected" : ""}${wireError ? " has-error" : ""}`,
         "data-connection-id": conn.id, "data-wire-id": conn.id,
+        "data-has-error": wireError ? "true" : null,
         title: `${conn.source[0]}.${conn.source[1]} → ${conn.target[0]}.${conn.target[1]}`,
       });
       const onClick = (ev) => {
@@ -187,12 +266,14 @@ export function initNetworkCanvas(svg, api) {
       const display = typeof nodeLayout.name === "string" ? nodeLayout.name : inst.id;
       const box = ginfo.box;
       const selected = selection.has(inst.id);
-      const isError = currentDiag && currentDiag.instance === inst.id;
+      const errorPorts = nodeErrors.get(inst.id) || null;
+      const isError = Boolean(errorPorts);
       const g = el("g", {
-        class: `network-node${selected ? " is-selected" : ""}${isError ? " has-error" : ""}`,
+        class: `${nodeClass}${selected ? " is-selected" : ""}${isError ? " has-error" : ""}`,
         "data-id": inst.id,
         "data-instance": inst.id,
         "data-kind": inst.kind,
+        "data-has-error": isError ? "true" : null,
         transform: `translate(${box.x} ${box.y})`,
       });
       const rect = el("rect", {
@@ -258,9 +339,10 @@ export function initNetworkCanvas(svg, api) {
       for (const [portName, pinfo] of ginfo.ports) {
         const isPending = currentPending
           && currentPending.instance === inst.id && currentPending.port === portName;
-        const portError = isError && currentDiag?.port === portName;
+        const portError = Boolean(errorPorts && errorPorts.has(portName));
+        const unit = pinfo.def.unit ? String(pinfo.def.unit) : "";
         const circle = el("circle", {
-          class: `port port--${pinfo.def.direction} port--${pinfo.def.signal}`
+          class: `${portClass} port--${pinfo.def.direction} port--${pinfo.def.signal}`
             + (isPending ? " is-pending" : "") + (portError ? " is-error" : ""),
           cx: pinfo.x - box.x,
           cy: pinfo.y - box.y,
@@ -270,9 +352,12 @@ export function initNetworkCanvas(svg, api) {
           "data-port": portName,
           "data-direction": pinfo.def.direction,
           "data-signal": pinfo.def.signal,
+          "data-unit": unit || null,
+          "data-has-error": portError ? "true" : null,
         });
         const ptitle = el("title", {});
-        ptitle.textContent = `${inst.id}.${portName} (${pinfo.def.direction} · ${pinfo.def.signal})`;
+        ptitle.textContent = `${inst.id}.${portName} (方向 ${pinfo.def.direction} · 类型 ${pinfo.def.signal}`
+          + `${unit ? ` · 单位 ${unit}` : ""}${pinfo.def.fanout ? ` · 扇出 ${pinfo.def.fanout}` : ""})`;
         circle.append(ptitle);
         circle.addEventListener("click", (ev) => {
           ev.stopPropagation();
@@ -284,7 +369,7 @@ export function initNetworkCanvas(svg, api) {
           y: pinfo.y - box.y + 4,
           "text-anchor": pinfo.def.direction === "in" ? "start" : "end",
         });
-        ptext.textContent = `${pinfo.def.direction === "in" ? "◀" : "▶"} ${portName}·${pinfo.def.signal === "optical" ? "光" : "经"}`;
+        ptext.textContent = portLabelText(pinfo.def);
         ptext.addEventListener("click", (ev) => {
           ev.stopPropagation();
           api.onPortClick?.(inst.id, portName, pinfo.def, ev);
@@ -304,16 +389,16 @@ export function initNetworkCanvas(svg, api) {
         edgesLayer.appendChild(ring);
       }
     }
-    if (currentDiag && currentDiag.instance) {
-      const ginfo = geometry.get(currentDiag.instance);
-      if (ginfo) {
-        const ring = el("rect", {
-          class: "error-ring",
-          x: ginfo.box.x - 4, y: ginfo.box.y - 4,
-          width: NODE_W + 8, height: NODE_H + 8, rx: 10,
-        });
-        edgesLayer.appendChild(ring);
-      }
+    for (const instanceId of nodeErrors.keys()) {
+      const ginfo = geometry.get(instanceId);
+      if (!ginfo) continue;
+      const ring = el("rect", {
+        class: "error-ring",
+        "data-instance": instanceId,
+        x: ginfo.box.x - 4, y: ginfo.box.y - 4,
+        width: NODE_W + 8, height: NODE_H + 8, rx: 10,
+      });
+      edgesLayer.appendChild(ring);
     }
     if (boxState?.rect) {
       const r = boxState.rect;

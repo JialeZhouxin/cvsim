@@ -14,6 +14,15 @@ from pathlib import Path
 from typing import Any
 
 from cvsim.lab.compute_gate import ComputeGate
+from cvsim.lab.experiment_branch import BranchError, fork_branch
+from cvsim.lab.experiment_export import compare_report
+from cvsim.lab.experiment_recompute import (
+    RecomputeError,
+    plan_digest,
+    plan_recompute,
+    recompute_feedback_session,
+    recompute_readout,
+)
 from cvsim.lab.experiment_session import (
     Session,
     SessionError,
@@ -56,6 +65,9 @@ TRANSPORT_KEYS = frozenset(
 )
 _BACKGROUND_OPS = {"begin", "continue", "resume", "run", "start"}
 _SYNC_STEP_OPS = {"step_event": "event", "step_slot": "slot"}
+_RECOMPUTE_SOURCE_KEYS = frozenset(
+    {"detector", "device", "slot_start", "slot_stop", "setting", "repeat", "commit_id"}
+)
 
 
 class CommandError(TdmError):
@@ -454,12 +466,20 @@ class CommandService:
         if not isinstance(op, str) or not op:
             raise CommandError("invalid_command", "命令需要 op")
         op = op.lower()
-        supported = _BACKGROUND_OPS | set(_SYNC_STEP_OPS) | {"pause", "checkpoint", "cancel"}
+        supported = (
+            _BACKGROUND_OPS
+            | set(_SYNC_STEP_OPS)
+            | {"pause", "checkpoint", "cancel", "recompute"}
+        )
         if op not in supported:
             raise CommandError("unsupported_command", f"不支持的命令 {op!r}")
         branch = self._resolve_branch(experiment_id, branch_id)
         branch_key = branch["branch_id"]
         digest = request_digest(experiment_id, branch_key, command)
+        if op == "recompute":
+            return self._recompute_command(
+                experiment_id, branch_key, command_id, command, digest
+            )
         # Fast dedupe path before taking any execution lock.
         with self._branch_lock(branch_key):
             existing = self._existing_receipt(experiment_id, branch_key, command_id, digest)
@@ -610,6 +630,906 @@ class CommandService:
                 experiment_id, branch_key, command_id, digest, "checkpoint", receipt
             )
             return receipt
+
+    # -- recompute execution (P7B) ---------------------------------------
+    @staticmethod
+    def _recompute_source_mapping(
+        experiment_id: str, branch_name: str, command: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        nested = command.get("source")
+        source: dict[str, Any] = {}
+        if isinstance(nested, Mapping):
+            source.update(dict(nested))
+        else:
+            for key in _RECOMPUTE_SOURCE_KEYS:
+                if key in command:
+                    source[key] = command[key]
+        for key in _RECOMPUTE_SOURCE_KEYS:
+            if key in command and key not in source:
+                source[key] = command[key]
+        source["experiment_id"] = experiment_id
+        source["branch"] = branch_name
+        return source
+
+    def _validate_recompute(
+        self,
+        experiment_id: str,
+        branch: Mapping[str, Any],
+        command: Mapping[str, Any],
+    ) -> tuple[Any, dict[str, Any], dict[str, Any], Any, str]:
+        change = command.get("change")
+        if not isinstance(change, Mapping):
+            raise CommandError("invalid_command", "重算执行需要 change 对象")
+        source_mapping = self._recompute_source_mapping(
+            experiment_id, str(branch["branch"]), command
+        )
+        try:
+            plan = plan_recompute(self.store, source_mapping, change)
+        except RecomputeError as exc:
+            raise CommandError(exc.code, exc.message, details=exc.details) from exc
+        if plan.branch_id != branch["branch_id"]:
+            raise CommandError(
+                "head_conflict",
+                "重算来源分支与当前分支不一致",
+                details={"source_branch_id": plan.branch_id, "branch_id": branch["branch_id"]},
+            )
+        head_commit = branch.get("commit_id")
+        head_version = int(branch.get("version", 0) or 0)
+        if plan.commit_id != head_commit or int(plan.commit_version) != head_version:
+            raise CommandError(
+                "head_conflict",
+                "重算预览针对旧版本的父提交，请重新预览后再执行",
+                details={
+                    "preview_commit_id": plan.commit_id,
+                    "preview_commit_version": plan.commit_version,
+                    "current_commit_id": head_commit,
+                    "current_version": head_version,
+                },
+            )
+        expected_digest = command.get("preview_digest")
+        if not isinstance(expected_digest, str) or not expected_digest:
+            raise CommandError("invalid_command", "重算执行需要 preview_digest")
+        actual_digest = plan_digest(plan)
+        if expected_digest != actual_digest:
+            raise CommandError(
+                "stale_preview",
+                "预览摘要与当前冻结配置、变更或位置不一致；请重新预览后再执行",
+                details={"expected": expected_digest, "actual": actual_digest},
+            )
+        if not plan.feasible or plan.execution == "reject":
+            raise CommandError(
+                plan.fallback_reason or "recompute_rejected",
+                "重算预览判定不可行，拒绝执行并保留原实验",
+                details={"plan": plan.to_dict()},
+            )
+        if (
+            plan.requires_feedback_recompute
+            and plan.preview_kind != "feedback_resim"
+        ):
+            raise CommandError(
+                "requires_feedback_recompute",
+                "工程读数驱动后续控制的前馈闭环尚未开放，已隔离该组合",
+                details={"affected_controls": [dict(c) for c in plan.affected_controls]},
+            )
+        windows = command.get("windows")
+        if (
+            plan.category == "window"
+            and plan.preview_kind != "feedback_resim"
+            and not isinstance(windows, (list, tuple))
+        ):
+            raise CommandError("invalid_command", "window 重算执行需要 windows 数组")
+        if plan.category == "policy":
+            if plan.execution != "branch":
+                raise CommandError("recompute_not_executable", "策略变更只能通过子分支执行")
+        elif plan.preview_kind == "feedback_resim":
+            allowed_feedback = {"window", "readout", "control_delay", "control_gain"}
+            if plan.category not in allowed_feedback or plan.execution != "feedback_resim":
+                raise CommandError(
+                    "recompute_not_executable",
+                    f"闭环重算计划不可执行：类别 {plan.category!r} / {plan.execution!r}",
+                )
+        elif plan.category == "window":
+            if plan.execution != "offline_analysis":
+                raise CommandError("recompute_not_executable", "窗口变更需要离线分析计划")
+        elif plan.category in {"layout", "query"}:
+            raise CommandError("recompute_not_executable", "仅布局或查询变化无需重算执行")
+        elif plan.requires_new_experiment:
+            if plan.category != "parameter":
+                raise CommandError(
+                    "derived_experiment_unsupported",
+                    f"冻结配置类别 {plan.category!r} 的新建实验执行尚未开放，仅保留预览",
+                    details={"category": plan.category},
+                )
+        elif (
+            plan.category not in {"readout", "noop"}
+            and plan.execution not in {"local", "full_recompute"}
+        ):
+            raise CommandError("recompute_not_executable", "当前重算计划不可直接执行")
+        return plan, source_mapping, dict(change), windows, actual_digest
+
+    @staticmethod
+    def _bind_report_id(report_dict: dict[str, Any], command_id: str, digest: str) -> str:
+        """Derive a command-bound report id so identical plans never collide."""
+
+        base = str(report_dict.get("report_id") or "")
+        canonical = json.dumps(
+            {"base": base, "command_id": command_id, "request_digest": digest},
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        bound = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
+        report_dict["base_report_id"] = base
+        report_dict["report_id"] = bound
+        return bound
+
+    @staticmethod
+    def _derived_experiment_id(experiment_id: str, command_id: str) -> str:
+        safe = "".join(ch if (ch.isalnum() or ch in "-_.") else "-" for ch in command_id)
+        safe = safe[:40] or "cmd"
+        return f"{experiment_id}~r~{safe}"
+
+    def _recompute_receipt(
+        self,
+        *,
+        command_id: str,
+        digest: str,
+        experiment_id: str,
+        branch_key: str,
+        head: Mapping[str, Any],
+        session: Session,
+        context: Mapping[str, Any],
+        plan: Any,
+        detail: Mapping[str, Any],
+        duplicate: bool = False,
+    ) -> CommandReceipt:
+        return CommandReceipt(
+            command_id=command_id,
+            status="completed",
+            experiment_id=experiment_id,
+            branch_id=branch_key,
+            commit_id=head.get("commit_id"),
+            parent_commit_id=head.get("commit_id"),
+            version=int(head.get("version", 0) or 0),
+            cursor=_cursor_from_session(session),
+            request_digest=digest,
+            duplicate=duplicate,
+            detail={
+                "kind": "recompute",
+                "category": plan.category if hasattr(plan, "category") else context.get("category"),
+                "execution": (
+                    plan.execution if hasattr(plan, "execution") else context.get("execution")
+                ),
+                "plan": plan.to_dict() if hasattr(plan, "to_dict") else None,
+                "original_unchanged": True,
+                **dict(detail),
+            },
+        )
+
+    def _recompute_record(
+        self,
+        *,
+        command_id: str,
+        digest: str,
+        experiment_id: str,
+        branch_key: str,
+        head: Mapping[str, Any],
+        session: Session,
+        context: Mapping[str, Any],
+        status: str,
+        receipt: CommandReceipt | None,
+        error: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "command_id": command_id,
+            "request_digest": digest,
+            "op": "recompute",
+            "status": status,
+            "experiment_id": experiment_id,
+            "branch_id": branch_key,
+            "commit_id": head.get("commit_id"),
+            "parent_commit_id": head.get("commit_id"),
+            "version": int(head.get("version", 0) or 0),
+            "cursor": _cursor_from_session(session),
+            "receipt": receipt.to_dict() if receipt is not None else None,
+            "recompute_context": dict(context),
+            "error": dict(error) if error else None,
+        }
+
+    def _store_recompute_record(
+        self,
+        experiment_id: str,
+        branch_key: str,
+        command_id: str,
+        digest: str,
+        record: Mapping[str, Any],
+    ) -> None:
+        try:
+            self.store.put_command(
+                experiment_id,
+                branch_key,
+                command_id,
+                record,
+                request_digest=digest,
+                status=str(record.get("status", "running")),
+            )
+        except StoreError as exc:
+            raise CommandError(exc.code, exc.message, details=exc.details) from exc
+
+    def _find_recompute_side_effect(
+        self,
+        *,
+        experiment_id: str,
+        branch: Mapping[str, Any],
+        command_id: str,
+        digest: str,
+        context: Mapping[str, Any],
+        plan: Any,
+    ) -> dict[str, Any] | None:
+        if plan.category == "policy":
+            for item in self.store.list_branches(experiment_id):
+                meta = item.get("metadata") or {}
+                if (
+                    meta.get("source_command_id") == command_id
+                    and meta.get("request_digest") == digest
+                    and item.get("branch") != branch.get("branch")
+                ):
+                    return {"branch": item}
+            return None
+        if plan.requires_new_experiment:
+            new_id = self._derived_experiment_id(experiment_id, command_id)
+            new_exp = self.store.get_experiment(new_id)
+            if plan.preview_kind == "feedback_resim":
+                if new_exp is None:
+                    return None
+                meta = new_exp.get("metadata") or {}
+                if (
+                    meta.get("source_command_id") != command_id
+                    or meta.get("request_digest") != digest
+                ):
+                    raise CommandError(
+                        "command_conflict",
+                        f"派生实验 {new_id!r} 已存在但来源与本次命令不一致",
+                        details={"new_experiment_id": new_id},
+                    )
+                report_item = None
+                for item in self.store.list_reports(
+                    experiment_id, branch["branch_id"], include_payload=True
+                ):
+                    payload = item.get("payload") or {}
+                    execution = payload.get("execution") if isinstance(payload, Mapping) else None
+                    if (
+                        isinstance(execution, Mapping)
+                        and execution.get("command_id") == command_id
+                        and execution.get("request_digest") == digest
+                    ):
+                        report_item = item
+                        break
+                if report_item is None:
+                    # Experiment was created before a crash; let the normal
+                    # execution path resume from its last committed head.
+                    return None
+                return {
+                    "new_experiment_id": new_id,
+                    "experiment": new_exp,
+                    "report": report_item,
+                }
+            if new_exp is None:
+                return None
+            meta = new_exp.get("metadata") or {}
+            if (
+                meta.get("source_command_id") == command_id
+                and meta.get("request_digest") == digest
+            ):
+                return {"new_experiment_id": new_id, "experiment": new_exp}
+            raise CommandError(
+                "command_conflict",
+                f"派生实验 {new_id!r} 已存在但来源与本次命令不一致",
+                details={"new_experiment_id": new_id},
+            )
+        for item in self.store.list_reports(
+            experiment_id, branch["branch_id"], include_payload=True
+        ):
+            payload = item.get("payload") or {}
+            execution = payload.get("execution") if isinstance(payload, Mapping) else None
+            if (
+                isinstance(execution, Mapping)
+                and execution.get("command_id") == command_id
+                and execution.get("request_digest") == digest
+            ):
+                return {"report": item}
+        return None
+
+    def _persist_recompute_result(
+        self,
+        *,
+        experiment_id: str,
+        branch_key: str,
+        command_id: str,
+        digest: str,
+        head: Mapping[str, Any],
+        session: Session,
+        context: Mapping[str, Any],
+        plan: Any,
+        detail: Mapping[str, Any],
+        duplicate: bool = False,
+    ) -> CommandReceipt:
+        receipt = self._recompute_receipt(
+            command_id=command_id,
+            digest=digest,
+            experiment_id=experiment_id,
+            branch_key=branch_key,
+            head=head,
+            session=session,
+            context=context,
+            plan=plan,
+            detail=detail,
+            duplicate=duplicate,
+        )
+        record = self._recompute_record(
+            command_id=command_id,
+            digest=digest,
+            experiment_id=experiment_id,
+            branch_key=branch_key,
+            head=head,
+            session=session,
+            context=context,
+            status="completed",
+            receipt=receipt,
+        )
+        self._store_recompute_record(experiment_id, branch_key, command_id, digest, record)
+        return receipt
+
+    def _execute_recompute_plan(
+        self,
+        *,
+        experiment_id: str,
+        branch: Mapping[str, Any],
+        command_id: str,
+        digest: str,
+        context: Mapping[str, Any],
+        plan: Any,
+    ) -> dict[str, Any]:
+        branch_key = branch["branch_id"]
+        change = context.get("change") or {}
+        # -- policy branch --------------------------------------------------
+        if plan.category == "policy":
+            raw_patch = change.get("policy_patch")
+            if raw_patch is None:
+                raw_patch = {
+                    key: value
+                    for key, value in change.items()
+                    if key
+                    not in {
+                        "kind",
+                        "type",
+                        "category",
+                        "effective_from_slot",
+                        "effective_slot",
+                    }
+                }
+            policy_patch = dict(raw_patch) if isinstance(raw_patch, Mapping) else {}
+            policy_patch["effective_from_slot"] = int(plan.change_summary["effective_from_slot"])
+            branch_name = context.get("branch_name") or f"recompute-{command_id}"
+            parent_meta = {
+                "experiment_id": experiment_id,
+                "branch": plan.branch,
+                "commit_id": plan.commit_id,
+                "commit_version": plan.commit_version,
+            }
+            meta = {
+                "source_command_id": command_id,
+                "request_digest": digest,
+                "preview_digest": context.get("preview_digest"),
+                "parent": parent_meta,
+                "change": plan.change_summary,
+                "change_digest": plan.change_digest,
+                "recompute_category": plan.category,
+                "recompute_operation": plan.operation,
+                "fallback_reason": plan.fallback_reason,
+                "checkpoint_slot": plan.checkpoint_slot,
+                "history_start_slot": plan.history_start_slot,
+                "effective_from_slot": plan.effective_from_slot,
+                "model_effective_slot": plan.model_effective_slot,
+                "first_affected_slot": plan.first_affected_slot,
+                "first_affected_event": plan.first_affected_event,
+                "recomputed_from_slot": (
+                    plan.recomputed_from_slot
+                    if plan.recomputed_from_slot is not None
+                    else plan.history_start_slot
+                ),
+                "replayed_prefix_slots": (
+                    max(0, int(plan.history_start_slot or 0) - int(plan.checkpoint_slot or 0))
+                    if plan.checkpoint_slot is not None
+                    else int(plan.history_start_slot or 0)
+                ),
+                "truly_reused_slots": int(plan.checkpoint_slot or 0)
+                if plan.checkpoint_slot is not None
+                else 0,
+            }
+            try:
+                head = fork_branch(
+                    {
+                        "experiment_id": experiment_id,
+                        "branch_id": branch_key,
+                        "commit_id": plan.commit_id,
+                    },
+                    policy_patch=policy_patch,
+                    random_policy=plan.change_summary.get("random_policy", "same"),
+                    store=self.store,
+                    branch_name=branch_name,
+                    metadata=meta,
+                )
+            except BranchError as exc:
+                raise CommandError(exc.code, exc.message, details=exc.details) from exc
+            return {
+                "branch": head.to_dict(),
+                "parent": parent_meta,
+                "fallback_position": meta,
+            }
+        # -- closed-loop feedback resimulation -------------------------------
+        if plan.preview_kind == "feedback_resim":
+            new_id = self._derived_experiment_id(experiment_id, command_id)
+            parent_meta = {
+                "experiment_id": experiment_id,
+                "branch": plan.branch,
+                "branch_id": plan.branch_id,
+                "commit_id": plan.commit_id,
+                "commit_version": plan.commit_version,
+            }
+            try:
+                report = recompute_feedback_session(
+                    self.store,
+                    plan,
+                    command_id=command_id,
+                    digest=digest,
+                    experiment_id=new_id,
+                )
+            except RecomputeError as exc:
+                raise CommandError(exc.code, exc.message, details=exc.details) from exc
+            report_dict = report.to_dict()
+            first_slot = (
+                plan.model_effective_slot
+                if plan.model_effective_slot is not None
+                else (
+                    plan.first_affected_control_target.get("target_slot")
+                    if isinstance(plan.first_affected_control_target, Mapping)
+                    else plan.first_affected_slot
+                )
+            )
+            comparison = compare_report(
+                report_dict,
+                first_affected={
+                    "slot": first_slot,
+                    "event": plan.first_affected_event,
+                    "time_s": (first_slot * report.source.slot_period_s)
+                    if first_slot is not None
+                    else plan.first_affected_time_s,
+                    "source": "plan",
+                },
+                slot_period_s=report.source.slot_period_s,
+            )
+            report_dict["comparison"] = comparison
+            report_dict["execution"] = {
+                "command_id": command_id,
+                "request_digest": digest,
+                "preview_digest": context.get("preview_digest"),
+                "category": plan.category,
+                "operation": plan.operation,
+                "execution": "feedback_resim",
+                "preview_kind": plan.preview_kind,
+                "plan": plan.to_dict(),
+                "parent_commit_id": branch["commit_id"],
+                "parent_version": int(branch["version"]),
+                "new_experiment_id": new_id,
+            }
+            self._bind_report_id(report_dict, command_id, digest)
+            stored = self.store.put_report(
+                experiment_id,
+                branch["branch_id"],
+                report_dict["report_id"],
+                report_dict,
+                kind="recompute_feedback",
+            )
+            new_exp = self.store.get_experiment(new_id)
+            return {
+                "report_id": stored["report_id"],
+                "report": report_dict,
+                "comparison": comparison,
+                "new_experiment_id": new_id,
+                "experiment": new_exp,
+                "parent": parent_meta,
+                "fallback_position": comparison["summary"]["fallback_position"],
+                "first_divergence": comparison["summary"]["first_divergence"],
+            }
+        # -- derived experiment for frozen design parameter change ----------
+        if plan.requires_new_experiment:
+            from cvsim.lab.network_run import prepare_run
+            from cvsim.tdm.network_io import dump_design, parse_design
+
+            new_id = self._derived_experiment_id(experiment_id, command_id)
+            existing = self.store.get_experiment(new_id)
+            parent_meta = {
+                "experiment_id": experiment_id,
+                "branch": plan.branch,
+                "commit_id": plan.commit_id,
+                "commit_version": plan.commit_version,
+            }
+            if existing is not None:
+                e_meta = existing.get("metadata") or {}
+                if (
+                    e_meta.get("source_command_id") != command_id
+                    or e_meta.get("request_digest") != digest
+                ):
+                    raise CommandError(
+                        "command_conflict",
+                        f"派生实验 {new_id!r} 已存在且来源不同",
+                        details={"new_experiment_id": new_id},
+                    )
+                return {"new_experiment_id": new_id, "parent": parent_meta}
+            prepared = self.store.get_prepared(experiment_id)
+            if self.store.get_engineering_prepared(experiment_id) is not None:
+                raise CommandError(
+                    "derived_experiment_unsupported",
+                    "工程配置冻结后的参数变更派生实验尚未开放，仅保留预览与原实验",
+                    details={"category": plan.category},
+                )
+            design_raw = dump_design(prepared.design)
+            instance_id = change.get("instance")
+            param = change.get("param")
+            value = change.get("value")
+            found = False
+            for inst in design_raw.get("network", {}).get("instances", []):
+                if inst.get("id") == instance_id:
+                    inst.setdefault("params", {})[str(param)] = value
+                    found = True
+                    break
+            if not found:
+                raise CommandError(
+                    "unknown_instance",
+                    f"派生实验中找不到实例 {instance_id!r}",
+                    details={"instance": instance_id},
+                )
+            try:
+                derived = prepare_run(parse_design(design_raw), prepared.settings)
+            except Exception as exc:  # noqa: BLE001
+                code = getattr(exc, "code", "invalid_derived_config")
+                raise CommandError(code, f"派生实验准备失败：{exc}") from exc
+            metadata = {
+                "parent": parent_meta,
+                "parent_experiment_id": experiment_id,
+                "parent_branch": plan.branch,
+                "parent_commit_id": plan.commit_id,
+                "parent_commit_version": plan.commit_version,
+                "source_command_id": command_id,
+                "request_digest": digest,
+                "preview_digest": context.get("preview_digest"),
+                "change": plan.change_summary,
+                "change_digest": plan.change_digest,
+                "recompute_category": plan.category,
+                "recompute_operation": plan.operation,
+                "recompute_execution": plan.execution,
+                "fallback_reason": plan.fallback_reason,
+            }
+            try:
+                self.store.create_experiment(new_id, derived, metadata=metadata)
+            except StoreError as exc:
+                if exc.code == "experiment_exists":
+                    # A concurrent retry created it first; verify provenance.
+                    race = self.store.get_experiment(new_id)
+                    r_meta = (race or {}).get("metadata") or {}
+                    if (
+                        r_meta.get("source_command_id") == command_id
+                        and r_meta.get("request_digest") == digest
+                    ):
+                        return {
+                            "new_experiment_id": new_id,
+                            "parent": parent_meta,
+                            "experiment": race,
+                        }
+                raise CommandError(exc.code, exc.message, details=exc.details) from exc
+            return {
+                "new_experiment_id": new_id,
+                "parent": parent_meta,
+                "experiment": self.store.get_experiment(new_id),
+            }
+        # -- offline window re-extraction / readout report -------------------
+        if plan.category == "window":
+            from cvsim.lab.experiment_analysis import (
+                AnalysisError,
+                analyze_windows,
+                resolve_analysis_source,
+            )
+
+            source_mapping = dict(context.get("source") or {})
+            analysis_request = {
+                k: v
+                for k, v in source_mapping.items()
+                if k not in {"experiment_id", "branch"}
+            }
+            try:
+                source = resolve_analysis_source(
+                    self.store, experiment_id, branch["branch"], analysis_request
+                )
+                report = analyze_windows(self.store, source, context.get("windows"))
+            except AnalysisError as exc:
+                raise CommandError(exc.code, exc.message, details=exc.details) from exc
+            report_dict = report.to_dict()
+            comparison = compare_report(
+                report_dict,
+                first_affected={
+                    "slot": source.slot_start,
+                    "event": None,
+                    "time_s": source.slot_start * source.slot_period_s,
+                    "source": "selection",
+                },
+                slot_period_s=source.slot_period_s,
+            )
+            report_dict["comparison"] = comparison
+            report_dict["execution"] = {
+                "command_id": command_id,
+                "request_digest": digest,
+                "preview_digest": context.get("preview_digest"),
+                "category": "window",
+                "execution": "offline_analysis",
+                "plan": plan.to_dict(),
+                "parent_commit_id": branch["commit_id"],
+                "parent_version": int(branch["version"]),
+            }
+            self._bind_report_id(report_dict, command_id, digest)
+            stored = self.store.put_report(
+                experiment_id, branch["branch_id"], report_dict["report_id"], report_dict,
+                kind="analysis_window",
+            )
+            return {
+                "report_id": stored["report_id"],
+                "report": report_dict,
+                "comparison": comparison,
+                "fallback_position": comparison["summary"]["fallback_position"],
+                "first_divergence": comparison["summary"]["first_divergence"],
+            }
+        # -- readout local/full refinement or zero change ---------------------
+        if plan.category in {"readout", "noop"} and (
+            plan.category == "readout"
+            or "patch" in (plan.change_summary or {})
+        ):
+            try:
+                report = recompute_readout(self.store, plan)
+            except RecomputeError as exc:
+                raise CommandError(exc.code, exc.message, details=exc.details) from exc
+            report_dict = report.to_dict()
+            comparison = compare_report(
+                report_dict,
+                first_affected={
+                    "slot": plan.model_effective_slot
+                    if plan.model_effective_slot is not None
+                    else plan.first_affected_slot,
+                    "event": plan.first_affected_event,
+                    "time_s": plan.first_affected_time_s,
+                    "source": "plan",
+                },
+                slot_period_s=report.source.slot_period_s,
+            )
+            report_dict["comparison"] = comparison
+            report_dict["execution"] = {
+                "command_id": command_id,
+                "request_digest": digest,
+                "preview_digest": context.get("preview_digest"),
+                "category": plan.category,
+                "operation": plan.operation,
+                "execution": plan.execution,
+                "plan": plan.to_dict(),
+                "parent_commit_id": branch["commit_id"],
+                "parent_version": int(branch["version"]),
+            }
+            self._bind_report_id(report_dict, command_id, digest)
+            stored = self.store.put_report(
+                experiment_id, branch["branch_id"], report_dict["report_id"], report_dict,
+                kind="recompute_readout",
+            )
+            return {
+                "report_id": stored["report_id"],
+                "report": report_dict,
+                "comparison": comparison,
+                "fallback_position": comparison["summary"]["fallback_position"],
+                "first_divergence": comparison["summary"]["first_divergence"],
+            }
+        raise CommandError(
+            "recompute_not_executable",
+            f"当前重算类别 {plan.category!r} / 执行方式 {plan.execution!r} 不能直接执行",
+        )
+
+    def _recompute_command(
+        self,
+        experiment_id: str,
+        branch_key: str,
+        command_id: str,
+        command: Mapping[str, Any],
+        digest: str,
+    ) -> CommandReceipt:
+        with self._branch_lock(branch_key):
+            existing = self.store.get_command(experiment_id, branch_key, command_id)
+            if existing is not None:
+                if existing.get("request_digest") != digest:
+                    raise CommandError(
+                        "command_conflict",
+                        "同一 command_id 的内容与已受理请求不同",
+                        details={"command_id": command_id},
+                    )
+                if existing.get("op") == "recompute" and existing.get("receipt"):
+                    received = dict(existing["receipt"])
+                    received["duplicate"] = True
+                    return CommandReceipt.from_dict(received)
+                if existing.get("op") != "recompute" or not existing.get("recompute_context"):
+                    raise CommandError(
+                        "command_conflict",
+                        "同一 command_id 已用于其它类型命令",
+                        details={"command_id": command_id},
+                    )
+            if self._active_runner(branch_key) is not None:
+                raise CommandError("branch_busy", "分支正在后台推进，不能执行重算")
+            branch = self._resolve_branch(experiment_id, branch_key)
+            session, head = self._load_current(experiment_id, branch)
+            self._check_expected(session, head, command)
+            if existing is not None and existing.get("recompute_context"):
+                # A previous attempt persisted the intent before its side
+                # effect; reconcile using the stored context.
+                context = dict(existing["recompute_context"])
+                change = context.get("change")
+                source_mapping = context.get("source")
+                windows = context.get("windows")
+                expected_digest = context.get("preview_digest")
+                replay_command = {
+                    "change": change,
+                    "source": source_mapping,
+                    "windows": windows,
+                    "preview_digest": expected_digest,
+                }
+                plan, source_mapping, change, windows, actual_digest = self._validate_recompute(
+                    experiment_id, branch, replay_command
+                )
+                found = self._find_recompute_side_effect(
+                    experiment_id=experiment_id,
+                    branch=branch,
+                    command_id=command_id,
+                    digest=digest,
+                    context=context,
+                    plan=plan,
+                )
+                if found is not None:
+                    if "report" in found:
+                        report_item = found["report"]
+                        payload = dict(report_item.get("payload") or {})
+                        comparison = payload.get("comparison")
+                        detail = {
+                            "report_id": report_item.get("report_id"),
+                            "report": payload,
+                            "comparison": comparison,
+                            "fallback_position": (comparison or {}).get("summary", {}).get(
+                                "fallback_position"
+                            ),
+                            "first_divergence": (comparison or {}).get("summary", {}).get(
+                                "first_divergence"
+                            ),
+                        }
+                        if "new_experiment_id" in found:
+                            detail["new_experiment_id"] = found.get("new_experiment_id")
+                            detail["experiment"] = found.get("experiment")
+                            detail["parent"] = (
+                                (found.get("experiment") or {}).get("metadata") or {}
+                            ).get("parent")
+                    elif "branch" in found:
+                        child = found["branch"]
+                        meta = child.get("metadata") or {}
+                        detail = {
+                            "branch": {
+                                "experiment_id": experiment_id,
+                                "branch_id": child["branch_id"],
+                                "branch": child["branch"],
+                                "parent_branch_id": child.get("parent_branch_id"),
+                                "parent_commit_id": child.get("fork_commit_id"),
+                                "start_commit_id": child.get("fork_commit_id"),
+                                "commit_id": child.get("commit_id"),
+                                "version": child.get("version"),
+                                "policy": meta.get("policy"),
+                                "policy_version": meta.get("policy_version"),
+                                "random_policy": meta.get("random_policy"),
+                                "metadata": meta,
+                            },
+                            "parent": meta.get("parent"),
+                        }
+                    else:
+                        detail = {
+                            "new_experiment_id": found.get("new_experiment_id"),
+                            "parent": (
+                                (found.get("experiment") or {}).get("metadata") or {}
+                            ).get("parent"),
+                            "experiment": found.get("experiment"),
+                        }
+                    return self._persist_recompute_result(
+                        experiment_id=experiment_id,
+                        branch_key=branch_key,
+                        command_id=command_id,
+                        digest=digest,
+                        head=head,
+                        session=session,
+                        context=context,
+                        plan=plan,
+                        detail=detail,
+                        duplicate=True,
+                    )
+                # No side effect yet: continue with normal execution below.
+                validated = (plan, source_mapping, change, windows, actual_digest)
+            else:
+                validated = self._validate_recompute(experiment_id, branch, command)
+            plan, source_mapping, change, windows, actual_digest = validated
+            context = {
+                "experiment_id": experiment_id,
+                "branch": str(branch["branch"]),
+                "branch_id": branch_key,
+                "source": source_mapping,
+                "change": change,
+                "windows": windows,
+                "branch_name": command.get("branch_name"),
+                "preview_digest": actual_digest,
+                "category": plan.category,
+                "execution": plan.execution,
+            }
+            pending = self._recompute_record(
+                command_id=command_id,
+                digest=digest,
+                experiment_id=experiment_id,
+                branch_key=branch_key,
+                head=head,
+                session=session,
+                context=context,
+                status="running",
+                receipt=None,
+            )
+            self._store_recompute_record(
+                experiment_id, branch_key, command_id, digest, pending
+            )
+            try:
+                detail = self._execute_recompute_plan(
+                    experiment_id=experiment_id,
+                    branch=branch,
+                    command_id=command_id,
+                    digest=digest,
+                    context=context,
+                    plan=plan,
+                )
+            except Exception as exc:
+                code = getattr(exc, "code", "recompute_failed")
+                message = getattr(exc, "message", str(exc))
+                with contextlib.suppress(CommandError):
+                    self._store_recompute_record(
+                        experiment_id,
+                        branch_key,
+                        command_id,
+                        digest,
+                        {
+                            **pending,
+                            "status": "failed",
+                            "error": {"code": code, "message": message},
+                        },
+                    )
+                if isinstance(exc, CommandError):
+                    raise
+                raise CommandError(
+                    code, message, details=getattr(exc, "details", None) or {}
+                ) from exc
+            return self._persist_recompute_result(
+                experiment_id=experiment_id,
+                branch_key=branch_key,
+                command_id=command_id,
+                digest=digest,
+                head=head,
+                session=session,
+                context=context,
+                plan=plan,
+                detail=detail,
+                duplicate=False,
+            )
 
     # -- background execution -------------------------------------------
     def _start_background(
@@ -1196,6 +2116,10 @@ class CommandService:
             command_id = item["command_id"]
             digest = item["request_digest"]
             record = dict(item["record"])
+            if record.get("op") == "recompute" and record.get("recompute_context"):
+                # Recompute intents are reconciled idempotently by retrying the
+                # same command id; never rewrite them as needs_verification.
+                continue
             detail: dict[str, Any] = {
                 "reason": "process_restart",
                 "verified": False,

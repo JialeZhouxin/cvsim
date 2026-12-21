@@ -705,3 +705,439 @@ def enforce_snapshot_budget(state: RunState) -> dict[str, int]:
             f"{estimate['estimated_peak_bytes']} bytes > budget {budget} bytes"
         )
     return estimate
+
+
+def _validate_optional_batch(name: str, value: Any) -> int | None:
+    if value is None:
+        return None
+    if not is_int(value) or value < 1:
+        raise RunError(f"{name} must be a positive integer or None")
+    return int(value)
+
+
+def plan_snapshot_retention(
+    snapshot_slots: Sequence[int],
+    snapshot_state_bytes: int,
+    *,
+    snapshot_budget_bytes: int | None,
+    policy: str = "latest",
+) -> dict[str, Any]:
+    """Decide how many requested snapshots a snapshot budget can retain.
+
+    The count is exact for equal-sized copies (the preflight convention).
+    A budget that cannot hold even one requested snapshot is rejected before
+    any state is allocated.  ``policy="latest"`` keeps the most recent slots
+    and ``policy="earliest"`` keeps the earliest slots.
+    """
+
+    if snapshot_state_bytes < 0:
+        raise RunError("snapshot_state_bytes must be non-negative")
+    if snapshot_budget_bytes is not None and (
+        not is_int(snapshot_budget_bytes) or snapshot_budget_bytes < 0
+    ):
+        raise RunError("snapshot_budget_bytes must be a non-negative integer or None")
+    if policy not in {"latest", "earliest"}:
+        raise RunError("snapshot policy must be 'latest' or 'earliest'")
+    resolved = sorted({int(slot) for slot in snapshot_slots})
+    if not resolved:
+        return {
+            "requested_slots": [],
+            "retained_slots": [],
+            "evicted_slots": [],
+            "retained_bytes": 0,
+            "requested_bytes": 0,
+            "snapshot_budget_bytes": snapshot_budget_bytes,
+            "policy": policy,
+        }
+    if snapshot_state_bytes == 0 or snapshot_budget_bytes is None:
+        retain_count = len(resolved)
+    else:
+        retain_count = int(snapshot_budget_bytes) // int(snapshot_state_bytes)
+        if retain_count < 1:
+            raise BudgetError(
+                "snapshot budget "
+                f"{snapshot_budget_bytes} bytes cannot hold one snapshot "
+                f"estimate {snapshot_state_bytes} bytes"
+            )
+        retain_count = min(retain_count, len(resolved))
+    retained = resolved[-retain_count:] if policy == "latest" else resolved[:retain_count]
+    evicted = [slot for slot in resolved if slot not in set(retained)]
+    return {
+        "requested_slots": resolved,
+        "retained_slots": retained,
+        "evicted_slots": evicted,
+        "retained_bytes": len(retained) * int(snapshot_state_bytes),
+        "requested_bytes": len(resolved) * int(snapshot_state_bytes),
+        "snapshot_budget_bytes": snapshot_budget_bytes,
+        "policy": policy,
+    }
+
+
+def _mode_peak_state_bytes(mode_peak: int) -> int:
+    modes = max(1, int(mode_peak))
+    return 8 * (2 * modes) ** 2 + 8 * (2 * modes)
+
+
+_GROUP_MODE_BOOKKEEPING_BYTES = 64 + 48 + 64
+_GROUP_QUEUE_ENTRY_BYTES = 128
+_GROUP_STATUS_ENTRY_BYTES = 48
+
+
+def _grouped_bookkeeping_bound(
+    plan: Plan,
+    config: RunConfig,
+    *,
+    slots: int,
+    mode_peak: int,
+) -> dict[str, int]:
+    """Upper bound for ``GroupedState.footprint_bytes`` bookkeeping terms.
+
+    Live ``_mode_group`` / ``_status`` / group-mode maps plus queue entries are
+    counted every slot.  With ``history="full"`` consumed/discarded mode
+    tombstones stay in ``_status`` for the whole run, so their per-slot growth
+    is added explicitly; bounded history compacts them after each slot.
+    """
+
+    modes = max(1, int(mode_peak))
+    queue_modes = int(sum(plan.delays.values()))
+    sources_per_slot = sum(1 for event in plan.events if event.kind in _SOURCE_KINDS)
+    gate_kinds = {"beamsplitter", "phase", "displace", "loss"}
+    gate_inputs_per_slot = sum(
+        len(getattr(event, "inputs", ()) or ())
+        for event in plan.events
+        if event.kind in gate_kinds
+    )
+    per_slot_statuses = sources_per_slot + gate_inputs_per_slot
+    if config.history == "full" and slots > 0:
+        status_entries = queue_modes + int(slots) * per_slot_statuses
+    else:
+        # Bounded history compacts consumed/discarded tombstones every slot,
+        # leaving at most live modes plus one slot's fresh statuses.
+        status_entries = modes + per_slot_statuses + queue_modes
+    live = (
+        modes * _GROUP_MODE_BOOKKEEPING_BYTES
+        + queue_modes * _GROUP_QUEUE_ENTRY_BYTES
+    )
+    status_bytes = int(status_entries) * _GROUP_STATUS_ENTRY_BYTES
+    # ``_mode_group`` and group-mode maps hold only live modes; ``_status``
+    # holds the counted entries (including tombstones for full history).
+    total = modes * (64 + 64) + status_entries * 48 + queue_modes * 128
+    return {
+        "live_bytes": int(live),
+        "archive_status_bytes": int(max(0, total - live)),
+        "queue_bytes": int(queue_modes * _GROUP_QUEUE_ENTRY_BYTES),
+        "total_bytes": int(total),
+    }
+
+
+def _grouped_diagnostics_bound(
+    plan: Plan,
+    *,
+    slots: int,
+    mode_peak: int,
+    auto_split: bool,
+) -> dict[str, int]:
+    """Upper bound for diagnostic ``merge_events`` / ``split_attempts`` lists."""
+
+    multi_input_gates = sum(
+        1
+        for event in plan.events
+        if len(getattr(event, "inputs", ()) or ()) >= 2
+    )
+    merge_cap = min(256, int(slots) * max(0, multi_input_gates))
+    split_cap = min(256, int(slots) * max(1, int(mode_peak))) if auto_split else 0
+    return {
+        "merge_events_cap": int(merge_cap),
+        "split_attempts_cap": int(split_cap),
+        "bytes": int(merge_cap * 160 + split_cap * 320),
+    }
+
+
+def estimate_grouping_memory(
+    plan: Plan,
+    config: RunConfig,
+    *,
+    slots: int,
+    snapshot_slots: Sequence[int] = (),
+    snapshot_budget_bytes: int | None = None,
+    snapshot_policy: str = "latest",
+    retain_records: bool = True,
+    event_batch_size: int | None = None,
+    record_batch_size: int | None = None,
+    queries: Sequence[MomentQuery] | None = None,
+    auto_split: bool = False,
+) -> dict[str, Any]:
+    """Preflight estimate for strict grouped execution.
+
+    The estimate includes working state copies, strict per-event checks,
+    grouped event logs, retained measurement records, diagnostic merge/split
+    event lists, merge/split copy temporaries and budget-retained snapshots.
+    Batched consumers (``retain_records=False`` and/or an event batch size)
+    remove the corresponding growing archive terms; they never shrink the
+    working state itself.
+    """
+
+    if not is_int(slots) or slots < 1:
+        raise RunError("slots must be a positive integer")
+    _validate_optional_batch("event_batch_size", event_batch_size)
+    _validate_optional_batch("record_batch_size", record_batch_size)
+    stream = estimate_stream_memory(plan, config, queries, slots=int(slots))
+    per_slot = stream["per_slot_counts"]
+    mode_peak = int(stream["mode_peak"])
+    state_copy = _mode_peak_state_bytes(mode_peak)
+    records_retained_bytes = (
+        int(slots) * int(per_slot["measurements_per_slot"]) * 180
+        if retain_records
+        else 0
+    )
+    events_retained_bytes = (
+        int(slots) * int(per_slot["logs_per_slot"]) * 256
+        if event_batch_size is None
+        else 0
+    )
+    # Diagnostic lists are capped (256 entries each) but exist for long runs.
+    merge_event_entries = 256
+    split_attempt_entries = 256
+    diagnostics_bytes = merge_event_entries * 256 + split_attempt_entries * 320
+    # Merge copies the two input covariance blocks into a new block; split
+    # copies the two sides plus scan workspace.  Count both as temporaries.
+    merge_copy_bytes = 2 * state_copy
+    split_copy_bytes = 2 * state_copy
+    bookkeeping = _grouped_bookkeeping_bound(
+        plan, config, slots=int(slots), mode_peak=mode_peak
+    )
+    diagnostics_bound = _grouped_diagnostics_bound(
+        plan,
+        slots=int(slots),
+        mode_peak=mode_peak,
+        auto_split=bool(auto_split),
+    )
+    # A snapshot copies the whole GroupedState: matrices plus live/archived
+    # bookkeeping, delay queue entries and diagnostic lists.
+    snapshot_bytes = (
+        _mode_peak_state_bytes(mode_peak)
+        + int(bookkeeping["total_bytes"])
+        + int(diagnostics_bound["bytes"])
+    )
+    requested_snapshots = [int(slot) for slot in snapshot_slots]
+    retention = plan_snapshot_retention(
+        requested_snapshots,
+        snapshot_bytes,
+        snapshot_budget_bytes=snapshot_budget_bytes,
+        policy=snapshot_policy,
+    )
+    snapshot_retained_bytes = int(retention["retained_bytes"])
+    # Stream already prices queue entries; add live/archived status and mode
+    # bookkeeping above that baseline.
+    bookmarking_extra = (
+        int(bookkeeping["total_bytes"]) - int(bookkeeping["queue_bytes"])
+    )
+    total = (
+        int(stream["estimated_peak_bytes"])
+        + bookmarking_extra
+        + records_retained_bytes
+        + events_retained_bytes
+        + diagnostics_bytes
+        + merge_copy_bytes
+        + split_copy_bytes
+        + snapshot_retained_bytes
+    )
+    return {
+        "slots": int(slots),
+        "mode_peak": mode_peak,
+        "stream_peak_bytes": int(stream["estimated_peak_bytes"]),
+        "records_retained_bytes": records_retained_bytes,
+        "events_retained_bytes": events_retained_bytes,
+        "diagnostics_bytes": diagnostics_bytes,
+        "merge_copy_bytes": merge_copy_bytes,
+        "split_copy_bytes": split_copy_bytes,
+        "snapshot_state_bytes": snapshot_bytes,
+        "snapshot_retention": retention,
+        "snapshots_retained_bytes": snapshot_retained_bytes,
+        "grouped_bookkeeping_bytes": int(bookkeeping["total_bytes"]),
+        "grouped_diagnostics_bytes": int(diagnostics_bound["bytes"]),
+        "estimated_peak_bytes": int(total),
+        "budget_bytes": config.budget_bytes,
+        "breakdown_bytes": {
+            "stream": int(stream["estimated_peak_bytes"]),
+            "grouped_bookkeeping": bookmarking_extra,
+            "records_retained": records_retained_bytes,
+            "events_retained": events_retained_bytes,
+            "diagnostics": diagnostics_bytes,
+            "merge_copy": merge_copy_bytes,
+            "split_copy": split_copy_bytes,
+            "snapshots_retained": snapshot_retained_bytes,
+        },
+    }
+
+
+def enforce_grouping_budget(
+    estimate: Mapping[str, Any], budget_bytes: int | None
+) -> dict[str, Any]:
+    """Reject a grouped run whose preflight estimate exceeds budget."""
+
+    if budget_bytes is not None and int(estimate["estimated_peak_bytes"]) > int(
+        budget_bytes
+    ):
+        raise BudgetError(
+            "grouped memory estimate "
+            f"{estimate['estimated_peak_bytes']} bytes > budget {budget_bytes} bytes "
+            f"(stream={estimate['stream_peak_bytes']}, "
+            f"records={estimate['records_retained_bytes']}, "
+            f"events={estimate['events_retained_bytes']}, "
+            f"merge_copy={estimate['merge_copy_bytes']}, "
+            f"snapshots={estimate['snapshots_retained_bytes']})"
+        )
+    return dict(estimate)
+
+
+def estimate_incremental_memory(
+    plan: Plan,
+    config: RunConfig,
+    *,
+    slots: int,
+    checkpoint_slots: Sequence[int] | None = None,
+    snapshot_budget_bytes: int | None = None,
+    snapshot_policy: str = "latest",
+    retain_timeline: bool = True,
+    retain_result: bool = True,
+    queries: Sequence[MomentQuery] | None = None,
+) -> dict[str, Any]:
+    """Preflight estimate for an incremental timeline and retained results.
+
+    The full-return path keeps per-slot records/events/moments, aggregate
+    tuples, slice snapshots and checkpoint copies.  The streaming path
+    (``retain_timeline=False`` and ``retain_result=False``) removes those
+    archive terms while still pricing live state, pending moment windows and
+    budget-retained checkpoints.
+    """
+
+    if not is_int(slots) or slots < 0:
+        raise RunError("slots must be a non-negative integer")
+    stream = estimate_stream_memory(plan, config, queries, slots=max(1, int(slots)))
+    per_slot = stream["per_slot_counts"]
+    mode_peak = int(stream["mode_peak"])
+    # Per-slot timeline archive: one EventLog per produced/consumed wire plus
+    # measurement records and moment results.  Matches the P6 observed counts
+    # (two_path_loop: 8 logs per slot) with conservative dataclass overhead.
+    timeline_entry_bytes = (
+        int(per_slot["logs_per_slot"]) * 256
+        + int(per_slot["measurements_per_slot"]) * 180
+    )
+    timeline_bytes = int(slots) * timeline_entry_bytes if retain_timeline else 0
+    aggregate_tuples_bytes = (
+        timeline_bytes if (retain_timeline or retain_result) else 0
+    )
+    moment_result_bytes = 0
+    if queries:
+        b_max = max(len(query.targets) for query in queries)
+        per_slot_moments = max(1, len(queries))
+        if retain_timeline or retain_result:
+            moment_result_bytes = (
+                int(slots) * per_slot_moments * 8 * (b_max + b_max * b_max)
+            )
+    result_records_bytes = (
+        int(slots) * int(per_slot["measurements_per_slot"]) * 180
+        if retain_result
+        else 0
+    )
+    result_events_bytes = (
+        int(slots) * int(per_slot["logs_per_slot"]) * 256
+        if retain_result
+        else 0
+    )
+    requested = (
+        [int(slot) for slot in checkpoint_slots] if checkpoint_slots is not None else [0]
+    )
+    # Upper bound for ``estimate_state_footprint`` at any checkpoint slot.
+    # Every term is the full-run bound (never averaged across checkpoints):
+    # a late checkpoint carries the complete containers, records, queues and
+    # moment/slice state.  The stream estimate already computes per-slot
+    # container/record/moment terms using the same conventions.
+    queue_modes = int(sum(plan.delays.values()))
+    horizon = max(1, max(requested)) if requested else 1
+    pending_control_bytes = len(plan.feedforward) * 160
+    if config.history == "full":
+        containers = horizon * (
+            int(per_slot["logs_per_slot"]) * 256
+            + int(per_slot["measurements_per_slot"]) * 128 * 2
+            + int(per_slot["named_outputs_per_slot"]) * 128
+        )
+        # Every slot produces one record per event (measurements, keeps, ...),
+        # not only measurement rows, so bound by the event count per slot.
+        record_bytes = horizon * len(plan.events) * 180
+    else:
+        containers = int(stream["history_container_bytes"])
+        record_bytes = int(stream["records_bytes"])
+    snapshot_state_bytes = (
+        _mode_peak_state_bytes(mode_peak)
+        + containers
+        + record_bytes
+        + int(stream["moment_pending_bytes"])
+        + int(stream["moment_results_bytes"])
+        + int(stream["slice_bytes"])
+        + int(stream["config_input_readout_bytes"])
+        + max(queue_modes, int(stream["queue_bytes"]) // 128) * 128
+        + max(1, mode_peak) * 64
+        + pending_control_bytes
+    )
+    retention = plan_snapshot_retention(
+        requested,
+        snapshot_state_bytes,
+        snapshot_budget_bytes=snapshot_budget_bytes,
+        policy=snapshot_policy,
+    )
+    snapshots_bytes = int(retention["retained_bytes"]) if retain_timeline or retain_result else 0
+    total = (
+        int(stream["estimated_peak_bytes"])
+        + timeline_bytes
+        + aggregate_tuples_bytes
+        + moment_result_bytes
+        + result_records_bytes
+        + result_events_bytes
+        + snapshots_bytes
+    )
+    return {
+        "slots": int(slots),
+        "mode_peak": mode_peak,
+        "stream_peak_bytes": int(stream["estimated_peak_bytes"]),
+        "timeline_bytes": timeline_bytes,
+        "aggregate_tuples_bytes": aggregate_tuples_bytes,
+        "moment_result_bytes": moment_result_bytes,
+        "result_records_bytes": result_records_bytes,
+        "result_events_bytes": result_events_bytes,
+        "snapshot_state_bytes": snapshot_state_bytes,
+        "snapshot_retention": retention,
+        "snapshots_retained_bytes": snapshots_bytes,
+        "estimated_peak_bytes": int(total),
+        "budget_bytes": config.budget_bytes,
+        "breakdown_bytes": {
+            "stream": int(stream["estimated_peak_bytes"]),
+            "timeline": timeline_bytes,
+            "aggregate_tuples": aggregate_tuples_bytes,
+            "moment_results": moment_result_bytes,
+            "result_records": result_records_bytes,
+            "result_events": result_events_bytes,
+            "snapshots_retained": snapshots_bytes,
+        },
+    }
+
+
+def enforce_incremental_budget(
+    estimate: Mapping[str, Any], budget_bytes: int | None
+) -> dict[str, Any]:
+    """Reject an incremental run whose preflight estimate exceeds budget."""
+
+    if budget_bytes is not None and int(estimate["estimated_peak_bytes"]) > int(
+        budget_bytes
+    ):
+        raise BudgetError(
+            "incremental memory estimate "
+            f"{estimate['estimated_peak_bytes']} bytes > budget {budget_bytes} bytes "
+            f"(stream={estimate['stream_peak_bytes']}, "
+            f"timeline={estimate['timeline_bytes']}, "
+            f"result_records={estimate['result_records_bytes']}, "
+            f"result_events={estimate['result_events_bytes']}, "
+            f"snapshots={estimate['snapshots_retained_bytes']})"
+        )
+    return dict(estimate)

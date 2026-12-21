@@ -1,0 +1,132 @@
+{
+  "schema": "engineering_project_v1",
+  "note": "合成参数，仅用于软件验证；由 tests/fixtures/p5/receiver.json 复制的两路循环输入，P8 沿用",
+  "project": {
+    "schema": "optical_network_v1",
+    "design_id": "p8-two-path-loop-40ns",
+    "revision": 0,
+    "library_version": "1",
+    "network": {
+      "clock_period_s": 4e-08,
+      "bases": [
+        {
+          "name": "discrete_orthogonal",
+          "kind": "discrete",
+          "orthogonal": true,
+          "windows": [[0, 1]],
+          "period_s": null
+        }
+      ],
+      "instances": [
+        {
+          "id": "src",
+          "kind": "coherent",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {"alpha": [0.7, 0.0]}
+        },
+        {
+          "id": "bs",
+          "kind": "beamsplitter",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {"theta": -0.7853981633974483, "phi": 0.0}
+        },
+        {
+          "id": "hd",
+          "kind": "homodyne",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {"phi": 0.0}
+        },
+        {
+          "id": "dly",
+          "kind": "delay",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {"d": 3}
+        }
+      ],
+      "connections": [
+        {"id": "w0", "source": ["src", "out"], "target": ["bs", "in0"]},
+        {"id": "w1", "source": ["bs", "out0"], "target": ["hd", "in"]},
+        {"id": "w2", "source": ["bs", "out1"], "target": ["dly", "in"]},
+        {"id": "w3", "source": ["dly", "out"], "target": ["bs", "in1"]}
+      ],
+      "external_ports": []
+    },
+    "layout": {
+      "title": "P8 two-path loop",
+      "nodes": {},
+      "view": {"x": 0, "y": 0, "zoom": 1},
+      "wires": {}
+    },
+    "observations": {"targets": [], "start_slot": null, "xingqi": null},
+    "run_defaults": {
+      "mode": "sample",
+      "warmup_slots": 0,
+      "acquisition_slots": 8,
+      "history": "bounded",
+      "budget_bytes": 67108864,
+      "seed": 0,
+      "repeat": 0,
+      "gate_impl": "local",
+      "check_policy": "slot",
+      "quadratures": ["x"]
+    }
+  },
+  "engineering": {
+    "version": "engineering_v1",
+    "time_base": {
+      "slot_period_s": 4e-08,
+      "sample_rate_hz": 1000000000.0,
+      "source": "synthetic",
+      "version": "clock_v1"
+    },
+    "delays": {
+      "dly": {
+        "nominal_slots": 3,
+        "deviation_s": 1e-10,
+        "unit": "s",
+        "source": "synthetic",
+        "reference_plane": "delay_out",
+        "version": "v1"
+      }
+    },
+    "lo": {
+      "power_w": 0.001,
+      "wavelength_m": 1.55e-06,
+      "phase": 0.0,
+      "matched": true,
+      "source": "synthetic",
+      "reference_plane": "optical_input"
+    },
+    "receivers": {
+      "hd": {
+        "beam_splitter": {"T": 0.5, "phi": 0.0, "port_order": "signal_to_diff"},
+        "pd_minus": {"responsivity_a_per_w": 2e-08, "polarity": 1, "reference_plane": "pd_output"},
+        "pd_plus": {"responsivity_a_per_w": 2e-08, "polarity": 1, "reference_plane": "pd_output"},
+        "electronic": {"transimpedance_ohm": 1000.0, "bandwidth_hz": 100000000.0},
+        "reference_plane": "optical_input",
+        "calibration_version": "synthetic-v1",
+        "source": "synthetic",
+        "unit": "V",
+        "adc": {
+          "bits": 8,
+          "vmin": -5.0,
+          "vmax": 5.0,
+          "encoding": "synthetic_equal_width",
+          "saturation": true,
+          "delivery_latency_s": 2e-09,
+          "source": "synthetic"
+        }
+      }
+    },
+    "windows": [
+      {"name": "full", "start_s": 0.0, "stop_s": 4e-08, "integration": "rectangular"},
+      {"name": "inner", "start_s": 1e-08, "stop_s": 3e-08, "integration": "rectangular"}
+    ],
+    "delivery": {"latency_s": 3e-09, "source": "synthetic"},
+    "storage": {"retain_waveforms": true, "history": "windowed"}
+  }
+}

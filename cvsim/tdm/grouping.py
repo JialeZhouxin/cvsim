@@ -13,8 +13,8 @@ measurement.
 from __future__ import annotations
 
 import time
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -29,6 +29,7 @@ from cvsim.gaussian.observables import (
 )
 from cvsim.gaussian.state import GaussianState
 from cvsim.tdm._gates import apply_local_gate, apply_optical_gate
+from cvsim.tdm.budget import enforce_grouping_budget, estimate_grouping_memory
 from cvsim.tdm.compiler import Plan
 from cvsim.tdm.config import (
     RunConfig,
@@ -37,6 +38,7 @@ from cvsim.tdm.config import (
     validate_config,
 )
 from cvsim.tdm.errors import (
+    BudgetError,
     DuplicateEventError,
     MissingReadoutError,
     RunError,
@@ -157,6 +159,34 @@ class GroupedState:
         self.peak_mode_count = 0
         self.peak_grouped_bytes = 0
         self.peak_single_bytes = 0
+
+    def footprint_bytes(self) -> dict[str, int]:
+        """Estimate live grouped state bytes, including queues and diagnostics."""
+
+        covariance = sum(int(g.state.V.nbytes) for g in self.groups.values())
+        mean = sum(int(g.state.rbar.nbytes) for g in self.groups.values())
+        bookkeeping = (
+            len(self._mode_group) * 64
+            + len(self._status) * 48
+            + sum(
+                len(entries) * 128
+                for by_slot in self._queues.values()
+                for entries in by_slot.values()
+            )
+            + sum(len(group.modes) for group in self.groups.values()) * 64
+        )
+        diagnostics = (
+            len(self.merge_events) * 160
+            + len(self.split_attempts) * 320
+        )
+        total = covariance + mean + bookkeeping + diagnostics
+        return {
+            "covariance_bytes": int(covariance),
+            "mean_bytes": int(mean),
+            "bookkeeping_bytes": int(bookkeeping),
+            "diagnostics_bytes": int(diagnostics),
+            "state_bytes": int(total),
+        }
 
     # -- construction ------------------------------------------------------
 
@@ -861,6 +891,8 @@ class GroupedRunResult:
     slices: dict[tuple[int, str], Slice]
     metrics: dict[str, Any]
     cost: dict[str, Any]
+    snapshots: dict[int, GroupedState] = field(default_factory=dict)
+    accounting: dict[str, Any] = field(default_factory=dict)
 
 
 def run_grouped(
@@ -869,8 +901,24 @@ def run_grouped(
     *,
     slots: int,
     auto_split: bool = False,
+    record_batch_size: int | None = None,
+    record_consumer: Callable[[list[MeasurementRecord]], None] | None = None,
+    event_batch_size: int | None = None,
+    event_consumer: Callable[[list[dict[str, Any]]], None] | None = None,
+    snapshot_slots: Iterable[int] | None = None,
+    snapshot_budget_bytes: int | None = None,
+    snapshot_policy: str = "latest",
 ) -> GroupedRunResult:
-    """Execute ``slots`` slots with strict grouped state storage."""
+    """Execute ``slots`` slots with strict grouped state storage.
+
+    The legacy call (no consumers) retains and returns the full record tuple
+    and internal event/readout containers.  Long runs can pass
+    ``record_consumer`` and/or ``event_consumer`` to receive every item in
+    batches without archiving it; no record is silently dropped.  Requested
+    snapshots are copied under ``snapshot_budget_bytes`` (latest or earliest
+    retention with explicit eviction accounting) and all growing archives are
+    priced by the preflight budget before the vacuum state is allocated.
+    """
 
     if not isinstance(plan, Plan):
         raise GroupingError("plan must be a compiled Plan")
@@ -897,6 +945,55 @@ def run_grouped(
             code="unsupported_check_policy",
         )
     validate_config(plan, config)
+    if record_batch_size is not None and (
+        isinstance(record_batch_size, bool)
+        or not isinstance(record_batch_size, int)
+        or record_batch_size < 1
+    ):
+        raise GroupingError("record_batch_size must be a positive integer")
+    if event_batch_size is not None and (
+        isinstance(event_batch_size, bool)
+        or not isinstance(event_batch_size, int)
+        or event_batch_size < 1
+    ):
+        raise GroupingError("event_batch_size must be a positive integer")
+    if record_consumer is not None and not callable(record_consumer):
+        raise GroupingError("record_consumer must be callable")
+    if event_consumer is not None and not callable(event_consumer):
+        raise GroupingError("event_consumer must be callable")
+    if event_batch_size is not None and event_consumer is None:
+        raise GroupingError(
+            "event_batch_size requires event_consumer; events are never silently dropped",
+            code="event_consumer_required",
+        )
+    if snapshot_budget_bytes is not None and (
+        isinstance(snapshot_budget_bytes, bool)
+        or not isinstance(snapshot_budget_bytes, int)
+        or snapshot_budget_bytes < 0
+    ):
+        raise GroupingError("snapshot_budget_bytes must be a non-negative integer")
+    if snapshot_policy not in {"latest", "earliest"}:
+        raise GroupingError("snapshot_policy must be 'latest' or 'earliest'")
+    requested_snapshots: set[int] = set()
+    if snapshot_slots is not None:
+        for item in snapshot_slots:
+            if isinstance(item, bool) or not isinstance(item, int) or item < 0 or item > slots:
+                raise GroupingError("snapshot_slots must be integers in [0, slots]")
+            requested_snapshots.add(item)
+    retain_events = event_consumer is None and event_batch_size is None
+    preflight = estimate_grouping_memory(
+        plan,
+        config,
+        slots=slots,
+        snapshot_slots=sorted(requested_snapshots),
+        snapshot_budget_bytes=snapshot_budget_bytes,
+        snapshot_policy=snapshot_policy,
+        retain_records=record_consumer is None,
+        event_batch_size=event_batch_size if not retain_events else None,
+        record_batch_size=record_batch_size,
+        auto_split=auto_split,
+    )
+    enforce_grouping_budget(preflight, config.budget_bytes)
     state = GroupedState.with_initial_vacuum(plan.delays)
     named_outputs: dict[EventKey, ModeId] = {}
     readouts: dict[EventKey, float | complex] = {}
@@ -905,6 +1002,77 @@ def run_grouped(
     all_records: list[MeasurementRecord] = []
     events: list[dict[str, Any]] = []
     delay_available: dict[str, ModeId] = {}
+    record_buffer: list[MeasurementRecord] = []
+    record_batch = (
+        int(record_batch_size)
+        if record_batch_size is not None
+        else 1
+    )
+    record_delivered = 0
+    record_batches = 0
+    event_delivered = 0
+    event_batches = 0
+    snapshots: dict[int, GroupedState] = {}
+    snapshot_sizes: dict[int, int] = {}
+    snapshot_bytes_retained = 0
+    snapshots_evicted: set[int] = set()
+
+    def flush_records(*, force: bool = False) -> None:
+        nonlocal record_delivered, record_batches
+        if record_consumer is None:
+            return
+        if not record_buffer:
+            return
+        if not force and len(record_buffer) < record_batch:
+            return
+        batch = list(record_buffer)
+        record_buffer.clear()
+        record_consumer(batch)
+        record_delivered += len(batch)
+        record_batches += 1
+
+    def flush_events() -> None:
+        nonlocal event_delivered, event_batches
+        if not events:
+            return
+        if event_consumer is not None:
+            batch = list(events)
+            events.clear()
+            event_consumer(batch)
+            event_delivered += len(batch)
+            event_batches += 1
+        else:
+            event_delivered += len(events)
+            event_batches += 1
+            events.clear()
+
+    def retain_snapshot(slot: int) -> None:
+        nonlocal snapshot_bytes_retained
+        if slot not in requested_snapshots:
+            return
+        footprint = state.footprint_bytes()["state_bytes"]
+        if snapshot_budget_bytes is not None:
+            if footprint > snapshot_budget_bytes:
+                raise BudgetError(
+                    f"grouped snapshot at slot {slot} needs {footprint} bytes > "
+                    f"snapshot budget {snapshot_budget_bytes} bytes"
+                )
+            if snapshot_policy == "earliest":
+                if snapshot_bytes_retained + footprint > snapshot_budget_bytes:
+                    snapshots_evicted.add(slot)
+                    return
+            else:
+                while (
+                    snapshots
+                    and snapshot_bytes_retained + footprint > snapshot_budget_bytes
+                ):
+                    victim = min(snapshots)
+                    snapshot_bytes_retained -= snapshot_sizes.pop(victim)
+                    snapshots.pop(victim)
+                    snapshots_evicted.add(victim)
+        snapshots[slot] = state.copy()
+        snapshot_sizes[slot] = int(footprint)
+        snapshot_bytes_retained += int(footprint)
 
     def capture(slot: int, stage: str) -> None:
         if stage not in config.observe:
@@ -940,6 +1108,7 @@ def run_grouped(
         return named_outputs[key]
 
     for slot in range(slots):
+        retain_snapshot(slot)
         delay_available = {}
         for delay_id in sorted(plan.delays):
             due = state.pop_due(delay_id, slot)
@@ -1039,7 +1208,11 @@ def run_grouped(
                 readouts[readout_key] = value
                 consumed.add(readout_key)
                 record = MeasurementRecord(key=readout_key, value=value)
-                all_records.append(record)
+                if record_consumer is not None:
+                    record_buffer.append(record)
+                    flush_records()
+                else:
+                    all_records.append(record)
                 events.append(
                     {
                         "action": "measure",
@@ -1099,6 +1272,17 @@ def run_grouped(
             slices.clear()
             state.compact_removed(slot + 1)
         state._note_peaks()
+        if (
+            event_consumer is not None or event_batch_size is not None
+        ) and (
+            event_batch_size is None or (slot + 1) % int(event_batch_size) == 0
+        ):
+            flush_events()
+
+    retain_snapshot(slots)
+    flush_records(force=True)
+    if event_consumer is not None or event_batch_size is not None:
+        flush_events()
 
     cost = state.cost_report()
     metrics = {
@@ -1109,7 +1293,24 @@ def run_grouped(
         "peak_mode_count": state.peak_mode_count,
         "peak_grouped_covariance_bytes": state.peak_grouped_bytes,
         "peak_single_covariance_bytes": state.peak_single_bytes,
-        "records": len(all_records),
+        "records": len(all_records) if record_consumer is None else record_delivered,
+    }
+    accounting = {
+        "legacy_full_return": record_consumer is None and retain_events,
+        "records_delivered": (
+            record_delivered if record_consumer is not None else len(all_records)
+        ),
+        "records_retained": len(all_records),
+        "record_batches": record_batches,
+        "events_delivered": event_delivered,
+        "events_retained": len(events),
+        "event_batches": event_batches,
+        "snapshots_requested": sorted(requested_snapshots),
+        "snapshots_retained": sorted(snapshots),
+        "snapshots_evicted": sorted(snapshots_evicted),
+        "snapshots_bytes": int(snapshot_bytes_retained),
+        "snapshot_policy": snapshot_policy,
+        "budget_preflight": preflight,
     }
     return GroupedRunResult(
         state=state,
@@ -1119,4 +1320,6 @@ def run_grouped(
         slices=slices,
         metrics=metrics,
         cost=cost,
+        snapshots=snapshots,
+        accounting=accounting,
     )

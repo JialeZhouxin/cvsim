@@ -1,0 +1,695 @@
+{
+  "schema": "engineering_project_v2",
+  "note": "合成参数，仅用于软件验证；六路夹具 P8：hd_a 保留旧快捷接收链，hd_b 展开为独立工程器件并由拓扑解析 dly 延时，无反馈控制",
+  "project": {
+    "schema": "optical_network_v1",
+    "design_id": "p8-six-path-40ns",
+    "revision": 0,
+    "library_version": "1",
+    "network": {
+      "clock_period_s": 4e-08,
+      "bases": [
+        {
+          "name": "discrete_orthogonal",
+          "kind": "discrete",
+          "orthogonal": true,
+          "windows": [
+            [
+              0,
+              1
+            ]
+          ],
+          "period_s": null
+        }
+      ],
+      "instances": [
+        {
+          "id": "s0",
+          "kind": "coherent",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "alpha": [
+              0.31,
+              0.11
+            ]
+          }
+        },
+        {
+          "id": "s1",
+          "kind": "coherent",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "alpha": [
+              -0.27,
+              0.19
+            ]
+          }
+        },
+        {
+          "id": "s2",
+          "kind": "coherent",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "alpha": [
+              0.23,
+              -0.29
+            ]
+          }
+        },
+        {
+          "id": "s3",
+          "kind": "coherent",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "alpha": [
+              0.41,
+              0.07
+            ]
+          }
+        },
+        {
+          "id": "s4",
+          "kind": "coherent",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "alpha": [
+              -0.17,
+              -0.23
+            ]
+          }
+        },
+        {
+          "id": "s5",
+          "kind": "coherent",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "alpha": [
+              0.29,
+              -0.13
+            ]
+          }
+        },
+        {
+          "id": "bs01",
+          "kind": "beamsplitter",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "theta": -0.7853981633974483,
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "bs23",
+          "kind": "beamsplitter",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "theta": -0.7853981633974483,
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "bs45",
+          "kind": "beamsplitter",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "theta": -0.7853981633974483,
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "mix",
+          "kind": "beamsplitter",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "theta": -0.7853981633974483,
+            "phi": 0.3
+          }
+        },
+        {
+          "id": "dly",
+          "kind": "delay",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "d": 2
+          }
+        },
+        {
+          "id": "ph",
+          "kind": "phase",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "theta": 0.37
+          }
+        },
+        {
+          "id": "hd_a",
+          "kind": "homodyne",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "phi": 0.2
+          }
+        },
+        {
+          "id": "hd_b",
+          "kind": "homodyne",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "phi": -0.15
+          }
+        },
+        {
+          "id": "dis_a",
+          "kind": "discard",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {}
+        },
+        {
+          "id": "dis_b",
+          "kind": "discard",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {}
+        },
+        {
+          "id": "keep_a",
+          "kind": "keep",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {}
+        },
+        {
+          "id": "keep_b",
+          "kind": "keep",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {}
+        }
+      ],
+      "connections": [
+        {
+          "id": "w0",
+          "source": [
+            "s0",
+            "out"
+          ],
+          "target": [
+            "bs01",
+            "in0"
+          ]
+        },
+        {
+          "id": "w1",
+          "source": [
+            "s1",
+            "out"
+          ],
+          "target": [
+            "bs01",
+            "in1"
+          ]
+        },
+        {
+          "id": "w2",
+          "source": [
+            "s2",
+            "out"
+          ],
+          "target": [
+            "bs23",
+            "in0"
+          ]
+        },
+        {
+          "id": "w3",
+          "source": [
+            "s3",
+            "out"
+          ],
+          "target": [
+            "bs23",
+            "in1"
+          ]
+        },
+        {
+          "id": "w4",
+          "source": [
+            "s4",
+            "out"
+          ],
+          "target": [
+            "bs45",
+            "in0"
+          ]
+        },
+        {
+          "id": "w5",
+          "source": [
+            "s5",
+            "out"
+          ],
+          "target": [
+            "bs45",
+            "in1"
+          ]
+        },
+        {
+          "id": "w6",
+          "source": [
+            "bs01",
+            "out0"
+          ],
+          "target": [
+            "mix",
+            "in0"
+          ]
+        },
+        {
+          "id": "w7",
+          "source": [
+            "bs23",
+            "out0"
+          ],
+          "target": [
+            "mix",
+            "in1"
+          ]
+        },
+        {
+          "id": "w8",
+          "source": [
+            "bs01",
+            "out1"
+          ],
+          "target": [
+            "hd_a",
+            "in"
+          ]
+        },
+        {
+          "id": "w9",
+          "source": [
+            "bs23",
+            "out1"
+          ],
+          "target": [
+            "dis_a",
+            "in"
+          ]
+        },
+        {
+          "id": "w10",
+          "source": [
+            "bs45",
+            "out0"
+          ],
+          "target": [
+            "dly",
+            "in"
+          ]
+        },
+        {
+          "id": "w11",
+          "source": [
+            "bs45",
+            "out1"
+          ],
+          "target": [
+            "ph",
+            "in"
+          ]
+        },
+        {
+          "id": "w12",
+          "source": [
+            "dly",
+            "out"
+          ],
+          "target": [
+            "hd_b",
+            "in"
+          ]
+        },
+        {
+          "id": "w13",
+          "source": [
+            "ph",
+            "out"
+          ],
+          "target": [
+            "keep_b",
+            "in"
+          ]
+        },
+        {
+          "id": "w14",
+          "source": [
+            "mix",
+            "out0"
+          ],
+          "target": [
+            "dis_b",
+            "in"
+          ]
+        },
+        {
+          "id": "w15",
+          "source": [
+            "mix",
+            "out1"
+          ],
+          "target": [
+            "keep_a",
+            "in"
+          ]
+        }
+      ],
+      "external_ports": []
+    },
+    "layout": {
+      "title": "",
+      "nodes": {},
+      "view": {
+        "x": 0,
+        "y": 0,
+        "zoom": 1
+      },
+      "wires": {}
+    },
+    "observations": {
+      "targets": [],
+      "start_slot": null,
+      "xingqi": null
+    },
+    "run_defaults": {
+      "mode": "sample",
+      "warmup_slots": 0,
+      "acquisition_slots": 4,
+      "history": "full",
+      "budget_bytes": 67108864,
+      "seed": 3,
+      "repeat": 0,
+      "gate_impl": "local",
+      "check_policy": "slot",
+      "quadratures": [
+        "x"
+      ]
+    }
+  },
+  "engineering": {
+    "version": "engineering_v2",
+    "time_base": {
+      "slot_period_s": 4e-08,
+      "sample_rate_hz": 1000000000.0,
+      "source": "synthetic",
+      "version": "clock_v1"
+    },
+    "delays": {
+      "dly": {
+        "nominal_slots": 2,
+        "deviation_s": 0.0,
+        "unit": "s",
+        "source": "synthetic",
+        "reference_plane": "delay_out",
+        "version": "v1"
+      }
+    },
+    "lo": {
+      "power_w": 0.001,
+      "wavelength_m": 1.55e-06,
+      "phase": 0.0,
+      "matched": true,
+      "source": "synthetic",
+      "reference_plane": "optical_input"
+    },
+    "receivers": {
+      "hd_a": {
+        "beam_splitter": {
+          "T": 0.5,
+          "phi": 0.0,
+          "port_order": "signal_to_diff"
+        },
+        "pd_minus": {
+          "responsivity_a_per_w": 2e-08,
+          "polarity": 1,
+          "reference_plane": "pd_output"
+        },
+        "pd_plus": {
+          "responsivity_a_per_w": 2e-08,
+          "polarity": 1,
+          "reference_plane": "pd_output"
+        },
+        "electronic": {
+          "transimpedance_ohm": 1000.0,
+          "bandwidth_hz": 100000000.0
+        },
+        "reference_plane": "optical_input",
+        "calibration_version": "synthetic-v1",
+        "source": "synthetic",
+        "unit": "V",
+        "adc": {
+          "bits": 8,
+          "vmin": -5.0,
+          "vmax": 5.0,
+          "encoding": "synthetic_equal_width",
+          "saturation": true,
+          "delivery_latency_s": 2e-09,
+          "source": "synthetic"
+        }
+      }
+    },
+    "windows": [
+      {
+        "name": "full",
+        "start_s": 0.0,
+        "stop_s": 4e-08,
+        "integration": "rectangular"
+      }
+    ],
+    "delivery": {
+      "latency_s": 3e-09,
+      "source": "synthetic"
+    },
+    "storage": {
+      "retain_waveforms": true,
+      "history": "windowed"
+    }
+  },
+  "signal_graph": {
+    "version": "signal_graph_v1",
+    "clock_period_s": 4e-08,
+    "note": "六路夹具：det_hb 对应物理 hd_b，工程延时 dly 由拓扑解析，不硬编码；无反馈配置",
+    "devices": [
+      {
+        "id": "lo",
+        "kind": "lo_source",
+        "params": {}
+      },
+      {
+        "id": "mix",
+        "kind": "mixer_beamsplitter",
+        "physical_ref": "hd_b",
+        "params": {
+          "T": 0.5,
+          "phi": 0.0,
+          "port_order": "signal_to_diff"
+        },
+        "source": "synthetic",
+        "calibration_version": "synthetic-v1",
+        "reference_plane": "optical_input"
+      },
+      {
+        "id": "pd_minus",
+        "kind": "photodiode",
+        "params": {
+          "responsivity_a_per_w": 2e-08,
+          "polarity": 1,
+          "reference_plane": "pd_output"
+        }
+      },
+      {
+        "id": "pd_plus",
+        "kind": "photodiode",
+        "params": {
+          "responsivity_a_per_w": 2e-08,
+          "polarity": 1,
+          "reference_plane": "pd_output"
+        }
+      },
+      {
+        "id": "diff",
+        "kind": "differential_amplifier",
+        "params": {
+          "gain": 1.0
+        }
+      },
+      {
+        "id": "tia",
+        "kind": "transimpedance",
+        "params": {
+          "transimpedance_ohm": 1000.0
+        }
+      },
+      {
+        "id": "filt",
+        "kind": "linear_filter",
+        "params": {
+          "model": "single_pole",
+          "fc_hz": 100000000.0,
+          "dc_gain": 1.0
+        }
+      },
+      {
+        "id": "adc",
+        "kind": "adc",
+        "params": {
+          "bits": 8,
+          "vmin": -5.0,
+          "vmax": 5.0,
+          "encoding": "synthetic_equal_width",
+          "saturation": true,
+          "delivery_latency_s": 2e-09,
+          "source": "synthetic"
+        }
+      },
+      {
+        "id": "integ",
+        "kind": "integrator",
+        "params": {
+          "windows": [
+            {
+              "name": "full",
+              "start_s": 0.0,
+              "stop_s": 4e-08,
+              "integration": "rectangular"
+            }
+          ]
+        }
+      }
+    ],
+    "connections": [
+      {
+        "id": "c_lo",
+        "source": [
+          "lo",
+          "out"
+        ],
+        "target": [
+          "mix",
+          "lo"
+        ]
+      },
+      {
+        "id": "c_diff",
+        "source": [
+          "mix",
+          "diff"
+        ],
+        "target": [
+          "pd_minus",
+          "in"
+        ]
+      },
+      {
+        "id": "c_sum",
+        "source": [
+          "mix",
+          "sum"
+        ],
+        "target": [
+          "pd_plus",
+          "in"
+        ]
+      },
+      {
+        "id": "c_pdm",
+        "source": [
+          "pd_minus",
+          "out"
+        ],
+        "target": [
+          "diff",
+          "minus"
+        ]
+      },
+      {
+        "id": "c_pdp",
+        "source": [
+          "pd_plus",
+          "out"
+        ],
+        "target": [
+          "diff",
+          "plus"
+        ]
+      },
+      {
+        "id": "c_diff_out",
+        "source": [
+          "diff",
+          "out"
+        ],
+        "target": [
+          "tia",
+          "in"
+        ]
+      },
+      {
+        "id": "c_tia",
+        "source": [
+          "tia",
+          "out"
+        ],
+        "target": [
+          "filt",
+          "in"
+        ]
+      },
+      {
+        "id": "c_filt",
+        "source": [
+          "filt",
+          "out"
+        ],
+        "target": [
+          "adc",
+          "in"
+        ]
+      },
+      {
+        "id": "c_adc",
+        "source": [
+          "adc",
+          "out"
+        ],
+        "target": [
+          "integ",
+          "in"
+        ]
+      }
+    ],
+    "bindings": [
+      {
+        "id": "b_sig",
+        "device": "mix",
+        "port": "signal",
+        "physical_instance": "hd_b",
+        "physical_port": "in"
+      }
+    ]
+  }
+}

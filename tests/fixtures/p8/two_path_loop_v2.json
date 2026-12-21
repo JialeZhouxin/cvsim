@@ -1,0 +1,457 @@
+{
+  "schema": "engineering_project_v2",
+  "note": "合成参数，仅用于软件验证；P8 两路循环：PM1 位于源支路，HD 窗口控制闭环，HD 输出经 3 槽延迟回路反馈",
+  "project": {
+    "schema": "optical_network_v1",
+    "design_id": "p8-two-path-loop-40ns",
+    "revision": 0,
+    "library_version": "1",
+    "network": {
+      "clock_period_s": 4e-08,
+      "bases": [
+        {
+          "name": "discrete_orthogonal",
+          "kind": "discrete",
+          "orthogonal": true,
+          "windows": [
+            [
+              0,
+              1
+            ]
+          ],
+          "period_s": null
+        }
+      ],
+      "instances": [
+        {
+          "id": "src",
+          "kind": "coherent",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "alpha": [
+              0.7,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "pm",
+          "kind": "phase",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "theta": 0.0
+          }
+        },
+        {
+          "id": "bs",
+          "kind": "beamsplitter",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "theta": -0.7853981633974483,
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "hd",
+          "kind": "homodyne",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "phi": 0.0
+          }
+        },
+        {
+          "id": "dly",
+          "kind": "delay",
+          "version": 1,
+          "basis": "discrete_orthogonal",
+          "params": {
+            "d": 3
+          }
+        }
+      ],
+      "connections": [
+        {
+          "id": "w0",
+          "source": [
+            "src",
+            "out"
+          ],
+          "target": [
+            "pm",
+            "in"
+          ]
+        },
+        {
+          "id": "w1",
+          "source": [
+            "pm",
+            "out"
+          ],
+          "target": [
+            "bs",
+            "in0"
+          ]
+        },
+        {
+          "id": "w2",
+          "source": [
+            "bs",
+            "out0"
+          ],
+          "target": [
+            "hd",
+            "in"
+          ]
+        },
+        {
+          "id": "w3",
+          "source": [
+            "bs",
+            "out1"
+          ],
+          "target": [
+            "dly",
+            "in"
+          ]
+        },
+        {
+          "id": "w4",
+          "source": [
+            "dly",
+            "out"
+          ],
+          "target": [
+            "bs",
+            "in1"
+          ]
+        }
+      ],
+      "external_ports": []
+    },
+    "layout": {
+      "title": "P8 two-path loop",
+      "nodes": {},
+      "view": {
+        "x": 0,
+        "y": 0,
+        "zoom": 1
+      },
+      "wires": {}
+    },
+    "observations": {
+      "targets": [],
+      "start_slot": null,
+      "xingqi": null
+    },
+    "run_defaults": {
+      "mode": "sample",
+      "warmup_slots": 0,
+      "acquisition_slots": 8,
+      "history": "bounded",
+      "budget_bytes": 67108864,
+      "seed": 0,
+      "repeat": 0,
+      "gate_impl": "local",
+      "check_policy": "slot",
+      "quadratures": [
+        "x"
+      ]
+    }
+  },
+  "engineering": {
+    "version": "engineering_v2",
+    "time_base": {
+      "slot_period_s": 4e-08,
+      "sample_rate_hz": 1000000000.0,
+      "source": "synthetic",
+      "version": "clock_v1"
+    },
+    "delays": {
+      "dly": {
+        "nominal_slots": 3,
+        "deviation_s": 1e-10,
+        "unit": "s",
+        "source": "synthetic",
+        "reference_plane": "delay_out",
+        "version": "v1"
+      }
+    },
+    "lo": {
+      "power_w": 0.001,
+      "wavelength_m": 1.55e-06,
+      "phase": 0.0,
+      "matched": true,
+      "source": "synthetic",
+      "reference_plane": "optical_input"
+    },
+    "receivers": {},
+    "windows": [
+      {
+        "name": "full",
+        "start_s": 0.0,
+        "stop_s": 4e-08,
+        "integration": "rectangular"
+      }
+    ],
+    "delivery": {
+      "latency_s": 3e-09,
+      "source": "synthetic"
+    },
+    "storage": {
+      "retain_waveforms": true,
+      "history": "windowed"
+    }
+  },
+  "signal_graph": {
+    "version": "signal_graph_v1",
+    "clock_period_s": 4e-08,
+    "note": "两路循环工程：PM1 位于输入支路并由 HD 窗口线性控制；全部为合成参数",
+    "devices": [
+      {
+        "id": "lo",
+        "kind": "lo_source",
+        "params": {}
+      },
+      {
+        "id": "mix",
+        "kind": "mixer_beamsplitter",
+        "physical_ref": "hd",
+        "params": {
+          "T": 0.5,
+          "phi": 0.0,
+          "port_order": "signal_to_diff"
+        },
+        "source": "synthetic",
+        "calibration_version": "synthetic-v1",
+        "reference_plane": "optical_input"
+      },
+      {
+        "id": "pd_minus",
+        "kind": "photodiode",
+        "params": {
+          "responsivity_a_per_w": 2e-08,
+          "polarity": 1,
+          "reference_plane": "pd_output"
+        }
+      },
+      {
+        "id": "pd_plus",
+        "kind": "photodiode",
+        "params": {
+          "responsivity_a_per_w": 2e-08,
+          "polarity": 1,
+          "reference_plane": "pd_output"
+        }
+      },
+      {
+        "id": "diff",
+        "kind": "differential_amplifier",
+        "params": {
+          "gain": 1.0
+        }
+      },
+      {
+        "id": "tia",
+        "kind": "transimpedance",
+        "params": {
+          "transimpedance_ohm": 1000.0
+        }
+      },
+      {
+        "id": "filt",
+        "kind": "linear_filter",
+        "params": {
+          "model": "single_pole",
+          "fc_hz": 100000000.0,
+          "dc_gain": 1.0
+        }
+      },
+      {
+        "id": "adc",
+        "kind": "adc",
+        "params": {
+          "bits": 8,
+          "vmin": -5.0,
+          "vmax": 5.0,
+          "encoding": "synthetic_equal_width",
+          "saturation": true,
+          "delivery_latency_s": 2e-09,
+          "source": "synthetic"
+        }
+      },
+      {
+        "id": "integ",
+        "kind": "integrator",
+        "params": {
+          "windows": [
+            {
+              "name": "full",
+              "start_s": 0.0,
+              "stop_s": 4e-08,
+              "integration": "rectangular"
+            }
+          ]
+        }
+      },
+      {
+        "id": "ctrl",
+        "kind": "linear_controller",
+        "params": {
+          "gain": 2.0,
+          "offset": 0.1
+        }
+      },
+      {
+        "id": "drv",
+        "kind": "phase_driver",
+        "params": {
+          "delay_s": 0.0,
+          "hold": "slot_hold"
+        }
+      }
+    ],
+    "connections": [
+      {
+        "id": "c_lo",
+        "source": [
+          "lo",
+          "out"
+        ],
+        "target": [
+          "mix",
+          "lo"
+        ]
+      },
+      {
+        "id": "c_diff",
+        "source": [
+          "mix",
+          "diff"
+        ],
+        "target": [
+          "pd_minus",
+          "in"
+        ]
+      },
+      {
+        "id": "c_sum",
+        "source": [
+          "mix",
+          "sum"
+        ],
+        "target": [
+          "pd_plus",
+          "in"
+        ]
+      },
+      {
+        "id": "c_pdm",
+        "source": [
+          "pd_minus",
+          "out"
+        ],
+        "target": [
+          "diff",
+          "minus"
+        ]
+      },
+      {
+        "id": "c_pdp",
+        "source": [
+          "pd_plus",
+          "out"
+        ],
+        "target": [
+          "diff",
+          "plus"
+        ]
+      },
+      {
+        "id": "c_diff_out",
+        "source": [
+          "diff",
+          "out"
+        ],
+        "target": [
+          "tia",
+          "in"
+        ]
+      },
+      {
+        "id": "c_tia",
+        "source": [
+          "tia",
+          "out"
+        ],
+        "target": [
+          "filt",
+          "in"
+        ]
+      },
+      {
+        "id": "c_filt",
+        "source": [
+          "filt",
+          "out"
+        ],
+        "target": [
+          "adc",
+          "in"
+        ]
+      },
+      {
+        "id": "c_adc",
+        "source": [
+          "adc",
+          "out"
+        ],
+        "target": [
+          "integ",
+          "in"
+        ]
+      },
+      {
+        "id": "c_integ",
+        "source": [
+          "integ",
+          "out"
+        ],
+        "target": [
+          "ctrl",
+          "in"
+        ]
+      },
+      {
+        "id": "c_ctrl",
+        "source": [
+          "ctrl",
+          "out"
+        ],
+        "target": [
+          "drv",
+          "in"
+        ]
+      }
+    ],
+    "bindings": [
+      {
+        "id": "b_sig",
+        "device": "mix",
+        "port": "signal",
+        "physical_instance": "hd",
+        "physical_port": "in"
+      },
+      {
+        "id": "b_phase",
+        "device": "drv",
+        "port": "out",
+        "physical_instance": "pm",
+        "physical_port": "theta"
+      }
+    ]
+  }
+}

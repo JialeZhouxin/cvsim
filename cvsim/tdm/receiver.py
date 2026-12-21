@@ -344,6 +344,8 @@ def resolve_receiver(
     power = _finite(lo.get("power_w"), "lo.power_w")
     if power < 0.0:
         raise ReceiverError("lo.power_w 不能为负", code="invalid_value")
+    if power <= 0.0:
+        raise ReceiverError("本振功率为零，拒绝归一化输出", code="zero_lo")
     freq = lo.get("frequency_hz")
     wavelength = lo.get("wavelength_m")
     if freq is None and wavelength is None:
@@ -388,6 +390,12 @@ def resolve_receiver(
                 if old is not None and new is not None and abs(float(old) - float(new)) > 1e-12:
                     calibration_status = "review_required"
                     warnings.append(f"{port_name} 响应度已改变，原标定待复核")
+        if claim.get("pd_polarity") is not None:
+            for port_name, port in (("pd_minus", pd_minus), ("pd_plus", pd_plus)):
+                old_pol = claim["pd_polarity"].get(port_name)
+                if old_pol is not None and int(old_pol) != int(port.polarity):
+                    calibration_status = "review_required"
+                    warnings.append(f"{port_name} 极性已改变，原标定待复核")
         if calibration_status == "review_required":
             # Explicit linear model can proceed with full parameters; otherwise
             # reject when asked for a calibrated quantitative output.
@@ -423,7 +431,13 @@ def resolve_receiver(
     if requested_outputs is not None:
         requested = list(requested_outputs)
     else:
-        requested = ["normalized_quadrature", "photocurrent", "voltage", "waveform"]
+        requested = [
+            "normalized_quadrature",
+            "photocurrent",
+            "voltage",
+            "waveform",
+            "internal_photodiode_current",
+        ]
     outputs: dict[str, dict[str, Any]] = {}
     for name in requested:
         if name == "normalized_quadrature":
@@ -649,6 +663,8 @@ def linearize_receiver(
     power = _finite(lo_map.get("power_w"), "lo.power_w")
     if power < 0.0:
         raise ReceiverError("lo.power_w must be >= 0", code="invalid_value")
+    if power <= 0.0:
+        raise ReceiverError("本振功率为零，拒绝归一化输出", code="zero_lo")
     freq = _lo_frequency(lo_map)
     phase = _finite(lo_map.get("phase", 0.0), "lo.phase")
     if hasattr(time_basis, "width_s"):

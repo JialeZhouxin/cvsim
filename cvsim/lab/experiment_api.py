@@ -14,6 +14,11 @@ from cvsim.lab.engineering_run import (
     prepare_engineering_run,
     summarize_engineering_run,
 )
+from cvsim.lab.experiment_analysis import (
+    AnalysisError,
+    analyze_windows,
+    resolve_analysis_source,
+)
 from cvsim.lab.experiment_branch import BranchError, fork_branch
 from cvsim.lab.experiment_commands import (
     TRANSPORT_KEYS,
@@ -21,7 +26,16 @@ from cvsim.lab.experiment_commands import (
     default_service,
     request_digest,
 )
-from cvsim.lab.experiment_export import ExportError, export_branch, export_to_csv
+from cvsim.lab.experiment_compat import assess_report_compatibility
+from cvsim.lab.experiment_export import (
+    ExportError,
+    analysis_report_to_csv,
+    compare_branch_results,
+    export_analysis_report,
+    export_branch,
+    export_to_csv,
+)
+from cvsim.lab.experiment_recompute import RecomputeError, plan_digest, plan_recompute
 from cvsim.lab.experiment_session import SessionError, open_session
 from cvsim.lab.experiment_store import ExperimentStore, StoreError
 from cvsim.lab.network_run import NetworkRunError
@@ -35,7 +49,7 @@ from cvsim.tdm.machine import (
     realize_machine,
     resolve_parameters,
 )
-from cvsim.tdm.network_io import diagnostic
+from cvsim.tdm.network_io import diagnostic, dump_design
 from cvsim.tdm.policy import PolicyError
 from cvsim.tdm.processes import ProcessError
 from cvsim.tdm.project_io import ProjectDesignError, ProjectFlattenError, parse_project
@@ -89,6 +103,7 @@ _CONFLICT_CODES = frozenset(
         "head_conflict",
         "cursor_conflict",
         "command_conflict",
+        "stale_preview",
         "stale_cursor",
         "branch_busy",
         "compute_busy",
@@ -208,6 +223,8 @@ def _raise_from(exc: BaseException) -> HTTPException:
             ProcessError,
             ExportError,
             EngineeringError,
+            AnalysisError,
+            RecomputeError,
             ReceiverError,
             EngineeringRuntimeError,
             CausalityError,
@@ -278,6 +295,24 @@ def _json_safe(value: Any) -> Any:
     if isinstance(value, complex):
         return {"re": float(value.real), "im": float(value.imag)}
     return value
+
+
+def _content_disposition(filename: str) -> str:
+    """Build a safe attachment header with ASCII fallback and RFC 5987 name."""
+
+    cleaned = "".join(
+        ch if (ord(ch) >= 32 and ch not in '"\\/' and ch != "\x7f") else "_"
+        for ch in str(filename)
+    )
+    fallback = "".join(
+        ch if (ch.isascii() and (ch.isalnum() or ch in "._-")) else "_"
+        for ch in cleaned
+    ).strip("._-") or "download"
+    fallback = fallback[:120]
+    from urllib.parse import quote
+
+    encoded = quote(cleaned, safe="")
+    return f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{encoded}'
 
 
 def _store() -> ExperimentStore:
@@ -531,6 +566,9 @@ def _branch_state(
         }
         if session.engineering_run is not None and session.engineering_state is not None:
             eng_state = session.engineering_state
+            frozen = eng_state.frozen_slot_inputs if isinstance(
+                eng_state.frozen_slot_inputs, Mapping
+            ) else None
             status["engineering"] = {
                 "engineering_slot": int(eng_state.state.slot),
                 "primary": session.engineering_run.primary,
@@ -544,6 +582,36 @@ def _branch_state(
                 },
                 "pending_delivery": len(eng_state.state.pending_delivery),
                 "pending_controls": len(eng_state.state.pending_controls),
+                # Additive public control timeline detail for the P8 canvas.
+                # These are backend-produced public records; hidden samples
+                # and reference field objects are deliberately not exposed.
+                "pending_windows": _json_safe(list(eng_state.pending_windows)),
+                "pending_controls_items": _json_safe(list(eng_state.pending_controls)),
+                "applied_controls": _json_safe(list(eng_state.applied_controls)),
+                "overridden_controls": _json_safe(list(eng_state.overridden_controls)),
+                "control_log": _json_safe(list(eng_state.control_log)),
+                "held_phase_increments": {
+                    str(key): float(value)
+                    for key, value in sorted(eng_state.held_phase_increments.items())
+                },
+                "frozen_slot_inputs": (
+                    None
+                    if frozen is None
+                    else _json_safe(
+                        {
+                            "slot": int(frozen.get("slot", -1)),
+                            "phase_increments": dict(frozen.get("phase_increments", {}) or {}),
+                            "held": dict(frozen.get("held", {}) or {}),
+                            "lo_phases": dict(frozen.get("lo_phases", {}) or {}),
+                            "applied_control_ids": list(
+                                frozen.get("applied_control_ids", []) or []
+                            ),
+                            "overridden_control_ids": list(
+                                frozen.get("overridden_control_ids", []) or []
+                            ),
+                        }
+                    )
+                ),
                 "visible": (
                     {
                         "status": eng_state.state.visible.status,
@@ -686,6 +754,28 @@ def _create_one(
         raise _ApiError("invalid_engineering", "engineering 必须是对象")
     if engineering_raw == {}:
         engineering_raw = None
+    signal_graph_raw = merged.get("signal_graph")
+    if signal_graph_raw is not None and not isinstance(signal_graph_raw, Mapping):
+        raise _ApiError("invalid_signal_graph", "signal_graph 必须是对象")
+    if signal_graph_raw == {}:
+        signal_graph_raw = None
+    if isinstance(raw, Mapping) and raw.get("schema") == "engineering_project_v2":
+        from cvsim.tdm.engineering import unpack_signal_project
+
+        if engineering_raw is not None or signal_graph_raw is not None:
+            raise _ApiError(
+                "duplicate_definition",
+                "engineering_project_v2 已内含 engineering 与 signal_graph，"
+                "不能同时重复提供",
+            )
+        raw, embedded_engineering, embedded_graph = unpack_signal_project(raw)
+        engineering_raw = embedded_engineering
+        signal_graph_raw = embedded_graph
+    if signal_graph_raw is not None and engineering_raw is None:
+        raise _ApiError(
+            "missing_field",
+            "提供 signal_graph 时必须同时提供 engineering 配置",
+        )
     # The base project is prepared once to resolve/realize machines; the
     # engineering path below reuses the same override payload exactly once
     # inside prepare_engineering_run.
@@ -706,6 +796,7 @@ def _create_one(
             engineering_raw,
             overrides=dict(overrides or {}),
             model_choices=dict(model_choices or {}),
+            signal_graph=signal_graph_raw,
         )
         if engineering_run.requires_review:
             diags = [
@@ -777,6 +868,7 @@ def experiment_create(body: Any = _BODY) -> JSONResponse:
                 "metadata",
                 "tasks",
                 "engineering",
+                "signal_graph",
             },
         )
         store = _store()
@@ -995,6 +1087,326 @@ def branch_create(experiment_id: str, body: Any = _BODY) -> JSONResponse:
     return _run_route(execute)
 
 
+@router.post("/experiments/{experiment_id}/branches/{branch}/analysis/windows")
+def analysis_windows(experiment_id: str, branch: str, body: Any = _BODY) -> JSONResponse:
+    """Read-only offline window re-extraction from archived waveforms."""
+
+    def execute() -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, Mapping):
+            raise _ApiError("invalid_request", "分析请求必须是 JSON 对象")
+        _reject_forbidden(body, skip_design=True)
+        payload = dict(body)
+        allowed = {
+            "detector",
+            "device",
+            "slot_start",
+            "slot_stop",
+            "setting",
+            "repeat",
+            "commit_id",
+            "windows",
+            "page_size",
+            "max_blocks",
+            "format",
+        }
+        unknown = sorted(set(payload) - allowed)
+        if unknown:
+            raise _ApiError(
+                "unsupported_field",
+                f"分析请求包含未知字段 {unknown[0]!r}",
+                details={"fields": unknown},
+            )
+        windows = payload.get("windows")
+        request = {k: v for k, v in payload.items() if k not in {"windows", "format"}}
+        store = _store()
+        source = resolve_analysis_source(store, experiment_id, branch, request)
+        report = analyze_windows(store, source, windows)
+        data = report.to_dict()
+        fmt = payload.get("format", "json")
+        if fmt == "csv":
+            return 200, {"format": "csv", "csv": report.to_csv(), "report_id": report.report_id}
+        if fmt != "json":
+            raise _ApiError("invalid_request", "format 只能是 json 或 csv")
+        return 200, data
+
+    return _run_route(execute)
+
+
+@router.post("/experiments/{experiment_id}/branches/{branch}/recompute/preview")
+def recompute_preview(experiment_id: str, branch: str, body: Any = _BODY) -> JSONResponse:
+    """Pure recompute invalidation/checkpoint/budget preview (no physics)."""
+
+    def execute() -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, Mapping):
+            raise _ApiError("invalid_request", "预览请求必须是 JSON 对象")
+        _reject_forbidden(body, skip_design=True)
+        payload = dict(body)
+        change = payload.get("change")
+        if not isinstance(change, Mapping):
+            raise _ApiError("invalid_request", "预览请求需要 change 对象")
+        if "source" in payload:
+            source_req = payload.get("source")
+            if not isinstance(source_req, Mapping):
+                raise _ApiError("invalid_request", "source 必须是对象")
+            request = dict(source_req)
+        else:
+            allowed_source = {
+                "detector",
+                "device",
+                "slot_start",
+                "slot_stop",
+                "setting",
+                "repeat",
+                "commit_id",
+            }
+            unknown = sorted(set(payload) - allowed_source - {"change", "source"})
+            if unknown:
+                raise _ApiError(
+                    "unsupported_field",
+                    f"预览请求包含未知字段 {unknown[0]!r}",
+                    details={"fields": unknown},
+                )
+            request = {k: v for k, v in payload.items() if k in allowed_source}
+        store = _store()
+        source_request = {
+            **request,
+            "experiment_id": experiment_id,
+            "branch": branch,
+        }
+        plan = plan_recompute(store, source_request, change)
+        data = plan.to_dict()
+        data["preview_digest"] = plan_digest(plan)
+        return 200, data
+
+    return _run_route(execute)
+
+
+@router.post("/experiments/{experiment_id}/branches/{branch}/recompute/execute")
+def recompute_execute(experiment_id: str, branch: str, body: Any = _BODY) -> JSONResponse:
+    """Execute a previewed recompute through the idempotent command service."""
+
+    def execute() -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, Mapping):
+            raise _ApiError("invalid_command", "重算执行命令必须是 JSON 对象")
+        _reject_forbidden(body, skip_design=True)
+        payload = dict(body)
+        allowed = (
+            {
+                "command_id",
+                "op",
+                "change",
+                "source",
+                "windows",
+                "branch_name",
+                "preview_digest",
+                "expected_head",
+                "expected_commit_id",
+                "expected_commit",
+                "expected_version",
+                "expected_cursor",
+            }
+            | {
+                "detector",
+                "device",
+                "slot_start",
+                "slot_stop",
+                "setting",
+                "repeat",
+                "commit_id",
+            }
+            | set(TRANSPORT_KEYS)
+        )
+        unknown = sorted(set(payload) - allowed)
+        if unknown:
+            raise _ApiError(
+                "invalid_request",
+                f"重算执行请求包含未知字段 {unknown[0]!r}",
+                details={"fields": unknown},
+            )
+        command_id = payload.get("command_id")
+        if not isinstance(command_id, str) or not command_id:
+            raise _ApiError("invalid_command", "重算执行需要非空 command_id")
+        op = payload.get("op")
+        if op is not None and str(op).lower() != "recompute":
+            raise _ApiError("invalid_command", "recompute/execute 只接受 op=recompute")
+        payload["op"] = "recompute"
+        receipt = default_service().submit_command(experiment_id, branch, payload)
+        status = (
+            202
+            if receipt.status in {"accepted", "running", "pause_requested"}
+            else 200
+        )
+        return status, receipt.to_dict()
+
+    return _run_route(execute)
+
+
+@router.get("/experiments/{experiment_id}/branches/{branch}/recompute/reports")
+def recompute_reports_list(experiment_id: str, branch: str) -> JSONResponse:
+    def execute() -> tuple[int, dict[str, Any]]:
+        store = _store()
+        branch_row = store.get_branch(branch, experiment_id)
+        items = store.list_reports(experiment_id, branch_row["branch_id"])
+        return 200, {
+            "experiment_id": experiment_id,
+            "branch_id": branch_row["branch_id"],
+            "branch": branch_row["branch"],
+            "reports": items,
+        }
+
+    return _run_route(execute)
+
+
+@router.get("/experiments/{experiment_id}/branches/{branch}/recompute/reports/{report_id}")
+def recompute_report_get(
+    experiment_id: str, branch: str, report_id: str
+) -> JSONResponse:
+    def execute() -> tuple[int, dict[str, Any]]:
+        store = _store()
+        branch_row = store.get_branch(branch, experiment_id)
+        item = store.get_report(experiment_id, branch_row["branch_id"], report_id)
+        if item is None:
+            raise _ApiError(
+                "unknown_report",
+                f"未知报告 {report_id!r}",
+                status=404,
+                details={"report_id": report_id},
+            )
+        return 200, {
+            "experiment_id": experiment_id,
+            "branch_id": item["branch_id"],
+            "branch": branch_row["branch"],
+            "report_id": item["report_id"],
+            "kind": item["kind"],
+            "created_at": item["created_at"],
+            "report": item["payload"],
+            "compatibility": item.get("compatibility"),
+            "needs_recompute": bool(item.get("needs_recompute", False)),
+            "recompute_reasons": item.get("recompute_reasons", []),
+        }
+
+    return _run_route(execute)
+
+
+@router.get(
+    "/experiments/{experiment_id}/branches/{branch}/recompute/reports/{report_id}/export"
+)
+def recompute_report_export(
+    experiment_id: str,
+    branch: str,
+    report_id: str,
+    format: str = Query(default="json"),
+) -> Response:
+    try:
+        store = _store()
+        branch_row = store.get_branch(branch, experiment_id)
+        item = store.get_report(experiment_id, branch_row["branch_id"], report_id)
+        if item is None:
+            raise _ApiError(
+                "unknown_report",
+                f"未知报告 {report_id!r}",
+                status=404,
+                details={"report_id": report_id},
+            )
+        report = item["payload"]
+        if format == "json":
+            payload = export_analysis_report(report)
+            return JSONResponse(status_code=200, content=_json_safe(payload))
+        if format == "csv":
+            compatibility = assess_report_compatibility(item["payload"])
+            headers = {
+                "Content-Disposition": _content_disposition(
+                    f"{experiment_id}-{branch_row['branch']}-{report_id}.csv"
+                )
+            }
+            if compatibility.get("needs_recompute"):
+                headers["X-Report-Needs-Recompute"] = "true"
+            return Response(
+                content=analysis_report_to_csv(report),
+                media_type="text/csv",
+                headers=headers,
+            )
+        raise _ApiError("invalid_request", "format 只能是 json 或 csv")
+    except HTTPException as exc:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    except Exception as exc:  # noqa: BLE001
+        err = _raise_from(exc)
+        return JSONResponse(status_code=err.status_code, content={"detail": err.detail})
+
+
+@router.get("/experiments/{experiment_id}/branches/{branch}/compare")
+def branch_compare(
+    experiment_id: str,
+    branch: str,
+    right_branch: str | None = Query(default=None),
+    other_branch: str | None = Query(default=None),
+    left_branch: str | None = Query(default=None),
+    left_commit_id: str | None = Query(default=None),
+    right_commit_id: str | None = Query(default=None),
+    channel: str | None = Query(default=None),
+    start_slot: int | None = Query(default=None),
+    end_slot: int | None = Query(default=None),
+    paired: bool | None = Query(default=None),
+    pairing_reason: str | None = Query(default=None),
+    random_policy: str | None = Query(default=None),
+) -> JSONResponse:
+    """Side-by-side comparison of persisted window results for two branches."""
+
+    def execute() -> tuple[int, dict[str, Any]]:
+        store = _store()
+        left_name = left_branch or branch
+        right_name = right_branch or other_branch
+        if not right_name:
+            raise _ApiError(
+                "invalid_request", "分支结果对比需要 right_branch（或 other_branch）"
+            )
+        left_row = store.get_branch(left_name, experiment_id)
+        right_row = store.get_branch(right_name, experiment_id)
+        period: float | None = None
+        run = store.get_engineering_prepared(experiment_id)
+        if run is not None:
+            if channel and channel in run.channels:
+                period = float(run.channels[channel].run_plan.slot_period_s)
+            elif run.channels:
+                period = float(next(iter(run.channels.values())).run_plan.slot_period_s)
+        if period is None:
+            try:
+                prepared = store.get_prepared(experiment_id)
+                raw = dump_design(prepared.design)
+                period = float(
+                    ((raw.get("network") or {}).get("clock_period_s")) or 40e-9
+                )
+            except Exception:  # noqa: BLE001
+                period = 40e-9
+        pairing: dict[str, Any] | None = None
+        if paired is not None or pairing_reason or random_policy:
+            pairing = {
+                "paired": True if paired is None else bool(paired),
+                "reason": pairing_reason or random_policy or "explicit_pairing",
+            }
+            if random_policy:
+                pairing["random_policy"] = random_policy
+        comparison = compare_branch_results(
+            store,
+            experiment_id,
+            left_branch=left_row["branch_id"],
+            right_branch=right_row["branch_id"],
+            left_commit_id=left_commit_id,
+            right_commit_id=right_commit_id,
+            channel=channel,
+            start_slot=start_slot,
+            end_slot=end_slot,
+            pairing=pairing,
+            slot_period_s=period,
+        )
+        comparison["experiment_id"] = experiment_id
+        comparison["left"]["branch"] = left_row["branch"]
+        comparison["right"]["branch"] = right_row["branch"]
+        return 200, comparison
+
+    return _run_route(execute)
+
+
 # -- results and export ---------------------------------------------------
 def _augment_row(
     row: Mapping[str, Any],
@@ -1198,8 +1610,8 @@ def export_get(
                 content=export_to_csv(payload),
                 media_type="text/csv",
                 headers={
-                    "Content-Disposition": (
-                        f'attachment; filename="{experiment_id}-{branch_name}.csv"'
+                    "Content-Disposition": _content_disposition(
+                        f"{experiment_id}-{branch_name}.csv"
                     )
                 },
             )

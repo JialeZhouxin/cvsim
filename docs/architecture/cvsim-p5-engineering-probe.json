@@ -10,11 +10,11 @@
   },
   "export": {
     "schema": "cvsim_export_v1",
-    "bound_commit_id": "8bd3a1457c6741e2887b3dd6b0adcb39",
+    "bound_commit_id": "91fd00a01f644df787e63fbbee45e67e",
     "row_count": 11,
     "waveform_count": 3,
     "invalid_values": 0,
-    "checksum": "835bb167486de2b4"
+    "checksum": "6f2e53251200ed2c"
   },
   "xingqi": {
     "options": [
@@ -109,7 +109,7 @@
     {
       "name": "restart: 重启服务并刷新后恢复已暂停工程实验",
       "ok": true,
-      "detail": "实验 eng-probe · 分支 main · 版本 v3\n提交 db47efbe5a1d4432a684efaf4297d8d1\n阶段 已暂停（paused）· 已提交 finalized=false · 可恢复=true\n设置 default · 已完成槽 2 · 最后完成槽 1\n下一事件 slot 1 · 在途 0 · 记录 3 · 矩 0\n检查点 0 个\n阶段显示 已暂停"
+      "detail": "实验 eng-probe · 分支 main · 版本 v3\n提交 bbf7b6c9f14c4f24a7e28d6827a91fed\n阶段 已暂停（paused）· 已提交 finalized=false · 可恢复=true\n设置 default · 已完成槽 2 · 最后完成槽 1\n下一事件 slot 1 · 在途 0 · 记录 3 · 矩 0\n检查点 0 个\n阶段显示 已暂停"
     },
     {
       "name": "resume: 恢复并运行至完成，提交头包含工程状态",
@@ -119,7 +119,7 @@
     {
       "name": "export: JSON 固定提交上界、checksum、波形块与公开读数",
       "ok": true,
-      "detail": "{\"rows\":{\"schema\":\"cvsim_export_v1\",\"bound_commit_id\":\"8bd3a1457c6741e2887b3dd6b0adcb39\",\"row_count\":11,\"waveform_count\":3,\"invalid_values\":0,\"checksum\":\"835bb167486de2b4\"}}"
+      "detail": "{\"rows\":{\"schema\":\"cvsim_export_v1\",\"bound_commit_id\":\"91fd00a01f644df787e63fbbee45e67e\",\"row_count\":11,\"waveform_count\":3,\"invalid_values\":0,\"checksum\":\"6f2e53251200ed2c\"}}"
     },
     {
       "name": "export: CSV 下载含工程行与波形行",
@@ -163,5 +163,5 @@
     }
   ],
   "status": "passed",
-  "generated_at": "2026-12-18T03:56:23.880Z"
+  "generated_at": "2026-12-19T05:35:24.841Z"
 }

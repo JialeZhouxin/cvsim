@@ -42,6 +42,7 @@ import {
 import { renderComponentPanel } from "./network_component_panel.js";
 import { initExperimentPanel } from "./experiment_panel.js";
 import { initEngineeringPanel } from "./engineering_panel.js";
+import { initSignalPanel } from "./signal_panel.js";
 import { createSeqGuard, makeRefCountedBusy, requestLab } from "./request.js";
 
 const POLL_MS = 120;
@@ -136,6 +137,7 @@ let dom = {};
 let canvas = null;
 let experimentPanel = null;
 let engineeringPanel = null;
+let signalPanel = null;
 const validationGuard = createSeqGuard();
 const runGuard = createSeqGuard();
 let validateTimer = null;
@@ -2944,10 +2946,11 @@ export function normalizeLoadedDesign(parsed, devices = state.devices) {
   };
 }
 
-async function openDesignFile(file, preloadedEngineering = null) {
+async function openDesignFile(file, preloadedEngineering = null, preloadedSignalGraph = null) {
   if (!file) return;
   let parsed;
   let pendingEngineering = preloadedEngineering;
+  let pendingSignalGraph = preloadedSignalGraph;
   try {
     const text = await file.text();
     parsed = JSON.parse(text);
@@ -2960,12 +2963,15 @@ async function openDesignFile(file, preloadedEngineering = null) {
     setStatus("文件内容不是对象，已保留当前画布和撤销栈", "error");
     return;
   }
-  if (parsed.schema === "engineering_project_v1") {
+  if (parsed.schema === "engineering_project_v1" || parsed.schema === "engineering_project_v2") {
     if (!parsed.project || typeof parsed.project !== "object") {
       setStatus("工程文件缺少 project 字段；当前画布未改变。", "error");
       return;
     }
     pendingEngineering = parsed.engineering || null;
+    pendingSignalGraph = parsed.schema === "engineering_project_v2"
+      ? (parsed.signal_graph || null)
+      : null;
     parsed = parsed.project;
   }
   if (parsed.schema === "circuit_v1") {
@@ -3005,7 +3011,7 @@ async function openDesignFile(file, preloadedEngineering = null) {
     renderAll();
     setStatus(`已打开组合项目 ${file.name}`);
     scheduleValidate(0);
-    if (pendingEngineering && engineeringPanel) engineeringPanel.loadConfig(pendingEngineering);
+    if (pendingEngineering && engineeringPanel) engineeringPanel.loadConfig(pendingEngineering, pendingSignalGraph);
     return;
   }
   if (parsed.schema !== "optical_network_v1") {
@@ -3048,7 +3054,7 @@ async function openDesignFile(file, preloadedEngineering = null) {
   renderAll();
   setStatus(`已打开 ${file.name}`);
   scheduleValidate(0);
-  if (pendingEngineering && engineeringPanel) engineeringPanel.loadConfig(pendingEngineering);
+  if (pendingEngineering && engineeringPanel) engineeringPanel.loadConfig(pendingEngineering, pendingSignalGraph);
 }
 
 function bindEvents() {
@@ -3313,13 +3319,35 @@ async function init() {
       getDesign: () => clone(projectForRun()),
       getSettings: () => collectSettings(false, false).settings,
       experimentPanel,
+      onLocateInstance: (instanceId) => {
+        if (!instanceId) return;
+        if (state.design.network.instances.some((inst) => inst.id === instanceId)) {
+          state.scope = null;
+          state.selection = new Set([instanceId]);
+          state.pendingPort = null;
+          renderInspector();
+          updateToolbar();
+          canvas?.render();
+          setStatus(`已定位受控器件 ${instanceId}`);
+        }
+      },
     });
+  }
+  const signalRoot = document.getElementById("signal-body");
+  if (signalRoot && engineeringPanel) {
+    signalPanel = initSignalPanel({
+      root: signalRoot,
+      h,
+      getDesign: () => clone(projectForRun()),
+      engineeringPanel,
+    });
+    engineeringPanel.attachSignalPanel?.(signalPanel);
   }
   window.addEventListener("cvsim-engineering-open", (ev) => {
     const doc = ev.detail;
     if (!doc || !doc.project) return;
     const file = new File([JSON.stringify(doc.project)], "engineering-project.json", { type: "application/json" });
-    openDesignFile(file, doc.engineering);
+    openDesignFile(file, doc.engineering, doc.signal_graph || null);
   });
   setStatus("空白画布就绪：从左侧器件库添加器件，点击输出端口再点输入端口接线");
   scheduleValidate(0);

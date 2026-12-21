@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from collections.abc import Mapping
@@ -604,13 +605,69 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
     eng_waveforms_all: list[dict[str, Any]] = []
     eng_controls_all: list[dict[str, Any]] = []
     eng_events_all: list[dict[str, Any]] = []
+    eng_windows_delivered_all: list[dict[str, Any]] = []
+    eng_window_controls_all: list[dict[str, Any]] = []
     eng_visible: dict[str, Any] | None = None
     eng_seen = False
+    period_s = (
+        engine_run.channels[engine_run.primary].run_plan.slot_period_s
+        if engine_run is not None
+        else 0.0
+    )
     for single in units:
         if settled:
             raise SessionError("session_settled", "当前设置已结算")
+        # Before opening a new slot, deliver old public window events whose
+        # available_s has been reached, schedule their whole-slot controls and
+        # freeze this slot's inputs.  This boundary runs before the step's
+        # optical events so an old window never waits for the target slot end.
+        slot_inputs = None
+        if engine_run is not None and setting.mode == "sample" and engine_state is not None:
+            next_slot_start: float | None = None
+            opening_slot: int | None = None
+            if not state.slot_open:
+                if state.event_index == len(plan.events):
+                    opening_slot = int(state.slot) + 1
+                    next_slot_start = opening_slot * float(period_s)
+                elif int(state.slot) == 0 and int(state.event_index) == 0:
+                    opening_slot = 0
+                    next_slot_start = 0.0
+            if opening_slot is not None and next_slot_start is not None:
+                from cvsim.lab.engineering_run import (
+                    deliver_due_window_events,
+                    freeze_slot_inputs,
+                )
+
+                log_cursor = len(engine_state.control_log)
+                engine_state, newly_delivered_windows = deliver_due_window_events(
+                    engine_state,
+                    next_slot_start,
+                    run=engine_run,
+                    control_policy=state.control_policy,
+                    issuance_slot=opening_slot,
+                )
+                eng_windows_delivered_all.extend(newly_delivered_windows)
+                engine_state, slot_inputs = freeze_slot_inputs(
+                    engine_run,
+                    engine_state,
+                    opening_slot,
+                    process_state=state.process_state,
+                )
+                eng_window_controls_all.extend(
+                    copy.deepcopy(engine_state.control_log[log_cursor:])
+                )
+                if newly_delivered_windows or len(engine_state.control_log) > log_cursor:
+                    eng_seen = True
+            else:
+                from cvsim.lab.engineering_run import slot_inputs_from_state
+
+                slot_inputs = slot_inputs_from_state(engine_state, int(state.slot))
         was_open = state.slot_open
-        step = step_event(plan, state) if single == "event" else step_slot(plan, state)
+        step = (
+            step_event(plan, state, slot_inputs=slot_inputs)
+            if single == "event"
+            else step_slot(plan, state, slot_inputs=slot_inputs)
+        )
         state = step.state
         if engine_run is not None and setting.mode == "sample":
             for record in step.records:
@@ -656,15 +713,24 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
                 (closed_slot + 1)
                 * engine_run.channels[engine_run.primary].run_plan.slot_period_s
             )
+            log_cursor_close = len(engine_state.control_log)
             eng_step = advance_lab_engineering(
                 engine_run,
                 engine_state,
                 closed_slot,
                 ideal_samples,
                 slot_end_s=slot_end_s,
+                experiment_source={
+                    "session_identity": session.identity,
+                    "setting": session.setting_name,
+                },
+                control_policy=state.control_policy,
             )
             engine_state = eng_step.state
             engine_state.pending_ideal = dict(slot_ideal)
+            eng_window_controls_all.extend(
+                copy.deepcopy(engine_state.control_log[log_cursor_close:])
+            )
             eng_seen = True
             for eng_record in eng_step.records:
                 produced_records.append(eng_record)
@@ -673,6 +739,8 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
             eng_waveforms_all.extend(dict(item) for item in eng_step.waveforms)
             eng_controls_all.extend(dict(item) for item in eng_step.controls)
             eng_events_all.extend(dict(item) for item in eng_step.events)
+            eng_windows_delivered_all.extend(dict(item) for item in eng_step.delivered_windows)
+            eng_seen = True
             if eng_step.visible is not None:
                 eng_visible = dict(eng_step.visible)
         if setting.mode == "sample":
@@ -741,6 +809,8 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
             "waveforms": eng_waveforms_all,
             "controls": eng_controls_all,
             "events": eng_events_all,
+            "delivered_windows": eng_windows_delivered_all,
+            "window_controls": eng_window_controls_all,
             "visible": eng_visible,
             "summary": {
                 "slot": int(session.run_state.slot),
@@ -748,6 +818,8 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
                 "windows": len(eng_windows_all),
                 "waveforms": len(eng_waveforms_all),
                 "controls": len(eng_controls_all),
+                "delivered_windows": len(eng_windows_delivered_all),
+                "window_controls": len(eng_window_controls_all),
                 "visible": eng_visible,
             },
         }

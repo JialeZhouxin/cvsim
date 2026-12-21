@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
 import hashlib
@@ -185,6 +186,29 @@ def fork_branch(
     if policy_patch is None:
         policy = copy.deepcopy(state.control_policy) if state.control_policy is not None else None
     else:
+        if "effective_from_slot" in policy_patch:
+            raw_effective = policy_patch.get("effective_from_slot")
+            if (
+                isinstance(raw_effective, bool)
+                or not isinstance(raw_effective, int)
+                or raw_effective < 0
+            ):
+                raise BranchError(
+                    "invalid_policy",
+                    "effective_from_slot 必须是非负整数",
+                    details={"effective_from_slot": raw_effective},
+                )
+            if raw_effective < effective_from_slot:
+                raise BranchError(
+                    "policy_in_past",
+                    f"生效槽 {raw_effective} 早于分支检查点之后的下一个未执行槽 "
+                    f"{effective_from_slot}；不得改写已发生历史或已排队指令",
+                    details={
+                        "effective_from_slot": raw_effective,
+                        "next_unexecuted_slot": effective_from_slot,
+                    },
+                )
+            effective_from_slot = raw_effective
         base_patch: dict[str, Any] = {}
         if state.control_policy is not None:
             for target, setting_raw in state.control_policy.get("controls", {}).items():
@@ -227,6 +251,7 @@ def fork_branch(
                 plan,
                 effective_from_slot=effective_from_slot,
                 parent_commit_id=parent_commit_id,
+                engineering_run=parent_session.engineering_run,
             )
         except PolicyError as exc:
             raise BranchError(exc.code, exc.message, details=exc.details) from exc
@@ -241,8 +266,6 @@ def fork_branch(
                 branch_name = candidate
                 break
             counter += 1
-    elif branch_name in existing_names:
-        raise BranchError("branch_exists", f"分支 {branch_name!r} 已存在")
     child_branch_key = f"{experiment_id}/{branch_name}"
     try:
         if policy is not None:
@@ -263,6 +286,9 @@ def fork_branch(
     fork_start["fork"] = {
         "parent_branch_id": parent_branch_key,
         "parent_commit_id": parent_commit_id,
+        "parent_policy_version": parent_session.run_state.policy_version,
+        "parent_random_policy": parent_session.run_state.random_policy,
+        "parent_random_tag": parent_session.run_state.random_tag,
         "policy_version": state.policy_version,
         "random_policy": random_kind,
     }
@@ -270,6 +296,7 @@ def fork_branch(
         {
             "parent_identity": parent_session.identity,
             "parent_commit_id": parent_commit_id,
+            "parent_policy_version": parent_session.run_state.policy_version,
             "branch_id": child_branch_key,
             "policy_version": state.policy_version,
             "random_policy": random_kind,
@@ -285,6 +312,9 @@ def fork_branch(
     branch_metadata = {
         "parent_branch_id": parent_branch_key,
         "parent_commit_id": parent_commit_id,
+        "parent_policy_version": parent_session.run_state.policy_version,
+        "parent_random_policy": parent_session.run_state.random_policy,
+        "parent_random_tag": parent_session.run_state.random_tag,
         "policy": copy.deepcopy(policy),
         "policy_version": state.policy_version,
         "random_policy": random_kind,
@@ -293,12 +323,36 @@ def fork_branch(
     if metadata:
         branch_metadata.update(dict(metadata))
     try:
-        child_branch = active_store.create_branch(
-            experiment_id,
-            branch_name,
-            parent_commit_id,
-            metadata=branch_metadata,
-        )
+        try:
+            child_branch = active_store.create_branch(
+                experiment_id,
+                branch_name,
+                parent_commit_id,
+                metadata=branch_metadata,
+            )
+        except StoreError as exc:
+            if exc.code != "branch_exists":
+                raise
+            # A crash between create_branch and its first commit leaves a
+            # version-0 branch pointing at the parent with no commits.  Reuse
+            # exactly that row if it matches this fork request, otherwise the
+            # name is a real conflict.
+            existing_branch = active_store.get_branch(child_branch_key, experiment_id)
+            existing_meta = existing_branch.get("metadata") or {}
+            if (
+                existing_branch.get("commit_id") != parent_commit_id
+                or int(existing_branch.get("version", -1)) != 0
+                or existing_meta.get("parent_commit_id") != parent_commit_id
+                or existing_meta.get("parent_branch_id") != parent_branch_key
+                or existing_meta.get("policy_version") != state.policy_version
+                or existing_meta.get("random_policy") != random_kind
+                or existing_meta.get("random_tag") != state.random_tag
+                or active_store.branch_commit_count(experiment_id, child_branch_key) != 0
+            ):
+                raise BranchError(
+                    "branch_exists", f"分支 {branch_name!r} 已存在", details=exc.details
+                ) from exc
+            child_branch = existing_branch
         transition = Transition(
             session=child_session,
             kind="fork",
@@ -323,6 +377,13 @@ def fork_branch(
             transition,
         )
     except StoreError as exc:
+        # Roll back a branch row created by this attempt if its first commit
+        # failed, so clients can safely retry the same fork request.
+        if "child_branch" in locals():
+            with contextlib.suppress(StoreError):
+                active_store.discard_uncommitted_branch(
+                    experiment_id, branch_name, parent_commit_id
+                )
         raise BranchError(exc.code, exc.message, details=exc.details) from exc
     return BranchHead(
         experiment_id=experiment_id,

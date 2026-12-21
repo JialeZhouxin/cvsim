@@ -441,3 +441,249 @@ def test_svd_failure_is_wrapped_as_approximation_error(
         cross_block_bound(state.V, GROUPS, W_SUM)
     with pytest.raises(ApproximationError, match="SVD"):
         decouple_state(state, GROUPS, W_SUM, policy=policy)
+
+
+def test_v12_scan_records_bounds_evidence_and_direct_strict_reference() -> None:
+    # Independent strict reference: full covariance propagation then direct
+    # projection w_final^T V_final w_final, not a stored report value.
+    policy = ApproximationPolicy(tolerance=50.0, domain={"max_coupling": 1.0})
+    records = []
+    for theta in (0.05, 0.15, 0.3, 0.45):
+        state = _correlated_state(theta, r=0.25)
+        w_final = np.asarray([0.4, -0.3, 0.2, 0.1], dtype=float)
+        gate = S_beamsplitter(2, 0, 1, 0.2, 0.05)
+        gates = [gate, gate]
+        total = np.eye(4)
+        for item in gates:
+            total = item @ total
+        strict_V = total @ state.V @ total.T
+        strict_ref = float(w_final @ strict_V @ w_final)
+        outcome = decouple_with_gates(
+            state,
+            GROUPS,
+            gates,
+            w_final,
+            policy=policy,
+            context={"coupling": theta},
+        )
+        report = outcome.report
+        assert report.status in {"approximated", "fallback_strict"}
+        if report.status == "approximated":
+            approx_ref = float(w_final @ outcome.final_state.V @ w_final)
+            actual = abs(strict_ref - approx_ref)
+            assert report.evidence == EVIDENCE_BOUNDED
+            assert report.candidate_evidence == EVIDENCE_BOUNDED
+            assert report.proven_bound is not None
+            assert report.actual_error == pytest.approx(actual, abs=1e-10)
+            assert actual <= report.proven_bound + 1e-10
+            assert report.target_before == pytest.approx(strict_ref, abs=1e-10)
+            assert report.target_after == pytest.approx(approx_ref, abs=1e-10)
+            records.append(
+                {
+                    "theta": theta,
+                    "actual": actual,
+                    "bound": report.proven_bound,
+                    "evidence": report.evidence,
+                    "action": report.status,
+                }
+            )
+    assert len(records) >= 1
+    assert all(item["actual"] <= item["bound"] + 1e-12 for item in records)
+    assert all(item["evidence"] == EVIDENCE_BOUNDED for item in records)
+
+    # Squeezing and gain scans also record actual error <= proven bound and
+    # never promote numerical agreement to a proven bound.
+    state = _correlated_state(0.2, r=0.3)
+    scan_policy = ApproximationPolicy(tolerance=100.0)
+    for r in (0.05, 0.2, 0.35):
+        scanned_state = _correlated_state(0.2, r=r)
+        outcome = decouple_state(
+            scanned_state, GROUPS, W_SUM, policy=scan_policy, context={"squeezing": r}
+        )
+        report = outcome.report
+        assert report.status == "approximated"
+        w = np.asarray(W_SUM)
+        strict = float(w @ scanned_state.V @ w)
+        approx = float(w @ outcome.final_state.V @ w)
+        assert abs(strict - approx) <= report.proven_bound + 1e-12
+        assert report.actual_error == pytest.approx(abs(strict - approx), abs=1e-12)
+    numerical = evaluate_numerical(1.0, 1.0002)
+    assert numerical.evidence == EVIDENCE_NUMERICAL
+    assert numerical.proven_bound is None
+    assert not evidence_sufficient(numerical.evidence, EVIDENCE_BOUNDED)
+
+    # Strict feedforward gain sensitivity check (no approximation executed
+    # here; the real feedforward approximation comparison is a separate test
+    # below).
+    from cvsim.tdm import runtime as tdm_runtime
+    from cvsim.tdm.compiler import compile_network
+    from cvsim.tdm.config import RunConfig
+    from tests.tdm_helpers import feedforward_kept_network
+
+    variances = []
+    for gain in (0.5, 1.5):
+        network = feedforward_kept_network(visible_after=0, control_delay=0)
+        instances = []
+        for inst in network.instances:
+            if inst.id == "disp":
+                ref = inst.params.get("alpha")
+                if hasattr(ref, "gain"):
+                    from dataclasses import replace as dc_replace
+
+                    ref = dc_replace(ref, gain=gain)
+                    params = dict(inst.params)
+                    params["alpha"] = ref
+                    inst = dc_replace(inst, params=params)
+            instances.append(inst)
+        network = type(network)(
+            instances=tuple(instances),
+            connections=network.connections,
+            name=network.name,
+        )
+        plan = compile_network(network)
+        config = RunConfig(
+            measurement_mode="sample",
+            observe=(),
+            gate_impl="local",
+            check_policy="slot",
+            history="full",
+            seed=0,
+            repeat=0,
+        )
+        run_state = tdm_runtime.initialize(plan, config)
+        step = tdm_runtime.step_slot(plan, run_state)
+        variances.append(float(step.state.tdm.state.V[0, 0]))
+        assert math.isfinite(variances[-1])
+    ff_numeric = evaluate_numerical(variances[0], variances[1])
+    assert ff_numeric.evidence == EVIDENCE_NUMERICAL
+    assert ff_numeric.proven_bound is None
+
+    # Conditional update / feedback propagation requests are refused unless a
+    # proof covering them exists; a linear weight scan is not such a proof.
+    for flag in ("conditional_update", "feedback_propagation"):
+        with pytest.raises(ApproximationRefused) as exc:
+            decouple_state(
+                state,
+                GROUPS,
+                W_SUM,
+                policy=ApproximationPolicy(tolerance=1e9),
+                context={flag: True},
+            )
+        assert exc.value.code == "conditional_feedback_unsupported"
+        assert flag in exc.value.details["flags"]
+
+
+def test_v12_real_feedforward_network_approximation_actual_error_and_bound() -> None:
+    """Execute decouple_state/decouple_with_gates on a real feedforward TDM state.
+
+    The network has two correlated kept modes plus a same-slot feedforward
+    phase shifter driven by a homodyne readout.  The strict TDM step yields the
+    reference covariance; the controlled approximation is applied to that
+    actual network state and its reported actual_error/proven_bound are
+    checked against an independent strict reference and unitary propagation.
+    """
+    from cvsim.gaussian.state import GaussianState
+    from cvsim.symplectic import S_beamsplitter
+    from cvsim.tdm import runtime
+    from cvsim.tdm.compiler import compile_network
+    from cvsim.tdm.config import RunConfig
+    from cvsim.tdm.network import (
+        Network,
+        ReadoutRef,
+        beamsplitter,
+        homodyne,
+        keep,
+        phase_shifter,
+        squeezed_source,
+        vacuum_source,
+    )
+    from tests.tdm_helpers import wire
+
+    def _network(gain: float) -> Network:
+        instances = (
+            squeezed_source("s0", 0.5, 0.0),
+            squeezed_source("s1", 0.25, 0.3),
+            beamsplitter("bs", 0.35, 0.1),
+            vacuum_source("ysrc"),
+            homodyne("hy", 0.0),
+            phase_shifter(
+                "ph",
+                ReadoutRef(
+                    instance="hy",
+                    port="out",
+                    gain=gain,
+                    visible_after=0,
+                    control_delay=0,
+                    initial=0.2,
+                ),
+            ),
+            keep("k0"),
+            keep("k1"),
+        )
+        connections = (
+            wire(("s0", "out"), ("bs", "in0")),
+            wire(("s1", "out"), ("bs", "in1")),
+            wire(("ysrc", "out"), ("hy", "in")),
+            wire(("bs", "out0"), ("ph", "in")),
+            wire(("ph", "out"), ("k0", "in")),
+            wire(("bs", "out1"), ("k1", "in")),
+        )
+        return Network(instances=instances, connections=connections, name="ff-correlated")
+
+    config = RunConfig(
+        measurement_mode="sample",
+        observe=(),
+        gate_impl="local",
+        check_policy="slot",
+        history="full",
+        seed=0,
+        repeat=0,
+    )
+    plan = compile_network(_network(0.3))
+    assert plan.feedforward, "network must contain a compiled feedforward binding"
+    run_state = runtime.initialize(plan, config)
+    state = runtime.step_slot(plan, run_state).state
+    assert state.tdm.nmode == 2
+    V = np.asarray(state.tdm.state.V, dtype=float)
+    assert V.shape == (4, 4)
+    assert abs(float(V[0, 2])) > 1e-3, "feedforward network state must have cross covariance"
+
+    # Feedforward control actually affects the strict covariance.
+    plan_zero = compile_network(_network(0.0))
+    zero_state = runtime.step_slot(plan_zero, runtime.initialize(plan_zero, config)).state
+    assert float(state.tdm.state.V[0, 0]) != pytest.approx(
+        float(zero_state.tdm.state.V[0, 0]), abs=1e-9
+    )
+
+    gaussian = GaussianState(V=V.copy(), rbar=state.tdm.state.rbar.copy())
+    policy = ApproximationPolicy(tolerance=1e9)
+    weights = np.asarray([1.0, 0.5, 0.2, 0.1])
+    outcome = decouple_state(gaussian, [[0], [1]], weights, policy=policy)
+    report = outcome.report
+    assert report.status == "approximated"
+    assert report.evidence == EVIDENCE_BOUNDED
+    assert report.nonzero_cross_blocks == 1
+    strict_value = float(weights @ V @ weights)
+    approx_value = float(weights @ outcome.final_state.V @ weights)
+    actual_error = abs(strict_value - approx_value)
+    assert actual_error > 0.0
+    assert report.actual_error == pytest.approx(actual_error, abs=1e-12)
+    assert report.proven_bound is not None
+    assert actual_error <= report.proven_bound + 1e-12
+    assert report.target_before == pytest.approx(strict_value, abs=1e-12)
+    assert report.target_after == pytest.approx(approx_value, abs=1e-12)
+
+    # Propagate the cut through an independent symplectic gate and check the
+    # final target error against a strict reference.
+    gate = S_beamsplitter(2, 0, 1, 0.2, 0.05)
+    final_weights = np.asarray([0.4, -0.3, 0.2, 0.1])
+    gated = decouple_with_gates(gaussian, [[0], [1]], [gate], final_weights, policy=policy)
+    gated_report = gated.report
+    strict_final = float(final_weights @ (gate @ V @ gate.T) @ final_weights)
+    approx_final = float(final_weights @ gated.final_state.V @ final_weights)
+    final_error = abs(strict_final - approx_final)
+    assert gated_report.status == "approximated"
+    assert gated_report.actual_error == pytest.approx(final_error, abs=1e-12)
+    assert gated_report.proven_bound is not None
+    assert final_error <= gated_report.proven_bound + 1e-12
+    assert final_error > 0.0

@@ -188,6 +188,22 @@ export function patchReceiver(config, receiverId, patch) {
   return next;
 }
 
+export function patchAdc(config, receiverId, adc) {
+  // ADC codes represent volts: enabling the ADC switches the chain output
+  // unit to V so the backend's voltage-calibration check sees a valid chain.
+  const next = cloneConfig(config);
+  next.receivers = next.receivers || {};
+  const chain = next.receivers[receiverId] || defaultReceiverChain(next.time_base?.slot_period_s ?? 40e-9);
+  next.receivers[receiverId] = chain;
+  if (adc === null) {
+    delete chain.adc;
+  } else {
+    chain.adc = { ...(chain.adc || {}), ...adc };
+    chain.unit = "V";
+  }
+  return next;
+}
+
 export function patchLo(config, patch) {
   const next = cloneConfig(config);
   next.lo = { ...(next.lo || {}), ...patch };
@@ -207,13 +223,31 @@ export function patchStorage(config, patch) {
   return next;
 }
 
+function snapshotFor(view) {
+  return {
+    config: cloneConfig(view.config),
+    signalGraph: view.signalGraph ? cloneConfig(view.signalGraph) : null,
+  };
+}
+
+function restoreSnapshot(snapshot) {
+  if (snapshot && typeof snapshot === "object" && snapshot.config && typeof snapshot.config === "object") {
+    return {
+      config: cloneConfig(snapshot.config),
+      signalGraph: snapshot.signalGraph ? cloneConfig(snapshot.signalGraph) : null,
+    };
+  }
+  return { config: cloneConfig(snapshot), signalGraph: undefined };
+}
+
 /** Editable view with separate engineering undo/redo stacks. */
-export function createEngineeringView(design, config = null) {
+export function createEngineeringView(design, config = null, signalGraph = null) {
   const resolved = config ? cloneConfig(config) : defaultEngineeringConfig(design);
   const devices = deviceOptions(design);
   const first = devices[0]?.id || null;
   return {
     config: resolved,
+    signalGraph: signalGraph ? cloneConfig(signalGraph) : null,
     designSignature: JSON.stringify(design?.network?.instances || []),
     selectedId: first,
     history: [],
@@ -238,21 +272,55 @@ export function updateConfig(view, nextConfig, { pushHistory = true, selectedId 
     previewError: null,
   };
   if (pushHistory) {
-    next.history = [...view.history, cloneConfig(view.config)].slice(-80);
+    next.history = [...view.history, snapshotFor(view)].slice(-80);
   }
   next.redoStack = pushHistory ? [] : [...view.redoStack];
   if (selectedId !== undefined) next.selectedId = selectedId;
   return next;
 }
 
+/** Replace the signal graph while sharing the same undo/redo stack as config. */
+export function updateSignalGraph(view, nextGraph, { pushHistory = true } = {}) {
+  if (!view) return view;
+  const next = {
+    ...view,
+    signalGraph: nextGraph ? cloneConfig(nextGraph) : null,
+    validationState: "dirty",
+    preview: null,
+    previewError: null,
+  };
+  if (pushHistory) next.history = [...view.history, snapshotFor(view)].slice(-80);
+  next.redoStack = pushHistory ? [] : [...view.redoStack];
+  return next;
+}
+
+/** Atomically update engineering config and/or signal graph with one history entry. */
+export function updateWorkspace(view, patch = {}, { pushHistory = true } = {}) {
+  if (!view) return view;
+  const next = {
+    ...view,
+    config: patch.config !== undefined ? cloneConfig(patch.config) : view.config,
+    signalGraph: patch.signalGraph !== undefined
+      ? (patch.signalGraph ? cloneConfig(patch.signalGraph) : null)
+      : (view.signalGraph || null),
+    validationState: "dirty",
+    preview: null,
+    previewError: null,
+  };
+  if (pushHistory) next.history = [...view.history, snapshotFor(view)].slice(-80);
+  next.redoStack = pushHistory ? [] : [...view.redoStack];
+  return next;
+}
+
 export function undoConfig(view) {
   if (!view || view.history.length === 0) return view;
-  const previous = view.history[view.history.length - 1];
+  const previous = restoreSnapshot(view.history[view.history.length - 1]);
   return {
     ...view,
-    config: cloneConfig(previous),
+    config: previous.config,
+    signalGraph: previous.signalGraph !== undefined ? previous.signalGraph : (view.signalGraph || null),
     history: view.history.slice(0, -1),
-    redoStack: [...view.redoStack, cloneConfig(view.config)].slice(-80),
+    redoStack: [...view.redoStack, snapshotFor(view)].slice(-80),
     validationState: "dirty",
     preview: null,
     previewError: null,
@@ -261,11 +329,12 @@ export function undoConfig(view) {
 
 export function redoConfig(view) {
   if (!view || view.redoStack.length === 0) return view;
-  const restored = view.redoStack[view.redoStack.length - 1];
+  const restored = restoreSnapshot(view.redoStack[view.redoStack.length - 1]);
   return {
     ...view,
-    config: cloneConfig(restored),
-    history: [...view.history, cloneConfig(view.config)].slice(-80),
+    config: restored.config,
+    signalGraph: restored.signalGraph !== undefined ? restored.signalGraph : (view.signalGraph || null),
+    history: [...view.history, snapshotFor(view)].slice(-80),
     redoStack: view.redoStack.slice(0, -1),
     validationState: "dirty",
     preview: null,
@@ -278,18 +347,119 @@ export function selectDevice(view, deviceId) {
   return { ...view, selectedId: deviceId };
 }
 
-export function configToProject(design, config) {
+export const SIGNAL_KINDS = Object.freeze(["optical", "analog", "digital", "control"]);
+export const SIGNAL_GRAPH_VERSION = "signal_graph_v1";
+export const ENGINEERING_PROJECT_SCHEMA_V1 = "engineering_project_v1";
+export const ENGINEERING_PROJECT_SCHEMA_V2 = "engineering_project_v2";
+
+export function hasActiveSignalGraph(graph) {
+  return Boolean(graph && Array.isArray(graph.devices) && graph.devices.length > 0);
+}
+
+export function effectiveEngineeringConfig(config, signalGraph = null) {
+  const next = cloneConfig(config || {});
+  if (hasActiveSignalGraph(signalGraph)) next.version = "engineering_v2";
+  return next;
+}
+
+export function configToProject(design, config, signalGraph = null) {
+  if (signalGraph) {
+    const engineering = cloneConfig(config);
+    engineering.version = "engineering_v2";
+    return {
+      schema: ENGINEERING_PROJECT_SCHEMA_V2,
+      project: JSON.parse(JSON.stringify(design)),
+      engineering,
+      signal_graph: cloneConfig(signalGraph),
+    };
+  }
   return {
-    schema: "engineering_project_v1",
+    schema: ENGINEERING_PROJECT_SCHEMA_V1,
     project: JSON.parse(JSON.stringify(design)),
     engineering: cloneConfig(config),
   };
 }
 
 export function configFromProject(document) {
-  if (!document || document.schema !== "engineering_project_v1") return null;
+  if (!document || typeof document !== "object") return null;
+  if (
+    document.schema !== ENGINEERING_PROJECT_SCHEMA_V1 &&
+    document.schema !== ENGINEERING_PROJECT_SCHEMA_V2
+  ) {
+    return null;
+  }
   if (!document.engineering || typeof document.engineering !== "object") return null;
   return cloneConfig(document.engineering);
+}
+
+export function signalGraphFromProject(document) {
+  if (!document || document.schema !== ENGINEERING_PROJECT_SCHEMA_V2) return null;
+  if (!document.signal_graph || typeof document.signal_graph !== "object") return null;
+  return cloneConfig(document.signal_graph);
+}
+
+/** Pure structural checks for a signal graph draft; physics lives in Python. */
+export function validateSignalGraphShape(graph) {
+  const errors = [];
+  if (!graph || typeof graph !== "object") {
+    return { valid: false, errors: ["signal_graph 必须是对象"] };
+  }
+  if (graph.version !== SIGNAL_GRAPH_VERSION) {
+    errors.push(`未知信号图版本 ${String(graph.version)}`);
+  }
+  const devices = Array.isArray(graph.devices) ? graph.devices : [];
+  const ids = new Set();
+  for (const dev of devices) {
+    if (!dev || typeof dev.id !== "string" || !dev.id) {
+      errors.push("器件缺少稳定 ID");
+      continue;
+    }
+    if (ids.has(dev.id)) errors.push(`重复的器件 ID ${dev.id}`);
+    ids.add(dev.id);
+    if (dev.params && typeof dev.params === "object") {
+      for (const [name, value] of Object.entries(dev.params)) {
+        if (typeof value === "boolean" && name !== "saturation" && name !== "sub_slot") {
+          errors.push(`${dev.id}.params.${name} 不能使用布尔值冒充数值`);
+        } else if (typeof value === "number" && !Number.isFinite(value)) {
+          errors.push(`${dev.id}.params.${name} 必须是有限数值`);
+        }
+      }
+    }
+    if (typeof dev.params?.delay_s === "number" && dev.params.delay_s < 0) {
+      errors.push(`${dev.id}.params.delay_s 不能为负`);
+    }
+  }
+  const connections = Array.isArray(graph.connections) ? graph.connections : [];
+  const connIds = new Set();
+  for (const conn of connections) {
+    if (!conn || typeof conn.id !== "string" || !conn.id) {
+      errors.push("连线缺少 ID");
+      continue;
+    }
+    if (connIds.has(conn.id)) errors.push(`重复的连线 ID ${conn.id}`);
+    connIds.add(conn.id);
+    for (const key of ["source", "target"]) {
+      const end = conn[key];
+      if (!Array.isArray(end) || end.length !== 2 || !ids.has(end[0])) {
+        errors.push(`连线 ${conn.id}.${key} 引用了不存在的实例`);
+      }
+    }
+  }
+  const bindings = Array.isArray(graph.bindings) ? graph.bindings : [];
+  const bindIds = new Set();
+  for (const binding of bindings) {
+    if (!binding || typeof binding.id !== "string" || !binding.id) {
+      errors.push("外部绑定缺少 ID");
+      continue;
+    }
+    if (bindIds.has(binding.id)) errors.push(`重复的外部绑定 ID ${binding.id}`);
+    bindIds.add(binding.id);
+    if (!ids.has(binding.device)) errors.push(`外部绑定 ${binding.id} 引用了不存在的器件`);
+    if (!binding.physical_instance || !binding.physical_port) {
+      errors.push(`外部绑定 ${binding.id} 缺少物理叶引用`);
+    }
+  }
+  return { valid: errors.length === 0, errors };
 }
 
 export function configFingerprint(config) {
@@ -353,27 +523,50 @@ export function acceptBranchResult(view, request, response) {
   return { accepted: true, reason: null, view: { ...view, lastBranchResult: response } };
 }
 
+export function engineeringDiagnostics(view) {
+  const preview = view?.preview || null;
+  const err = preview?.error || view?.previewError || null;
+  const out = [];
+  const seen = new Set();
+  const add = (diag) => {
+    if (!diag || typeof diag !== "object") return;
+    const key = [diag.code, diag.message, diag.source_instance, diag.source_port, diag.target_instance, diag.target_port, diag.instance, diag.port].join("|");
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(diag);
+  };
+  for (const d of Array.isArray(preview?.diagnostics) ? preview.diagnostics : []) add(d);
+  for (const d of Array.isArray(err?.diagnostics) ? err.diagnostics : []) add(d);
+  for (const d of Array.isArray(view?.previewError?.diagnostics) ? view.previewError.diagnostics : []) add(d);
+  return out;
+}
+
 export function describeEngineeringView(view) {
   if (!view) {
-    return { model: "未检查", source: "-", domain: "-", review: [], missing: [], capabilities: {}, canRun: false };
+    return {
+      model: "未检查", source: "-", domain: "-", review: [], missing: [],
+      capabilities: {}, canRun: false, diagnostics: [], signalPlan: null, signalCapabilities: {},
+    };
   }
   const preview = view.preview;
   const eng = preview?.engineering || null;
   const err = preview?.error || view.previewError || null;
   const review = [];
   const missing = [];
-  if (err) {
-    for (const d of err.diagnostics || []) {
-      if (d.code === "calibration_review_required") review.push(d.message || "标定待复核");
-      else if (d.code === "missing_field" || d.code === "unknown_pd_current") missing.push(d.message || d.code);
-    }
-    if (!review.length && err.code === "calibration_review_required") review.push(err.message || "标定待复核");
+  const diagnostics = engineeringDiagnostics(view);
+  for (const d of diagnostics) {
+    if (d.code === "calibration_review_required") review.push(d.message || "标定待复核");
+    else if (d.code === "missing_field" || d.code === "unknown_pd_current") missing.push(d.message || d.code);
+  }
+  if (err && !review.length && err.code === "calibration_review_required") {
+    review.push(err.message || "标定待复核");
   }
   const channels = eng?.channels || {};
   const modelLines = Object.entries(channels).map(([id, ch]) => `${id}: ${ch.model || "未解析"} · ${ch.unit || "-"} · ${ch.calibration_status || "-"}`);
   const source = eng?.assumptions?.find((item) => String(item).includes("合成")) || eng?.assumptions?.[0] || "-";
   const domain = eng?.delay_schedule?.assumptions?.join("；") || eng?.assumptions?.slice(1).join("；") || "-";
-  const capabilities = eng?.capabilities || {};
+  const signalCapabilities = preview?.signal_capabilities || eng?.signal_capabilities || {};
+  const capabilities = { ...(eng?.capabilities || {}), ...(signalCapabilities || {}) };
   const canRun = Boolean(preview?.can_run) && !err;
   return {
     model: modelLines.length ? modelLines.join(" | ") : "未检查",
@@ -381,7 +574,10 @@ export function describeEngineeringView(view) {
     domain,
     review,
     missing,
+    diagnostics,
     capabilities,
+    signalCapabilities,
+    signalPlan: preview?.signal_plan || eng?.signal_plan || null,
     canRun,
     fingerprint: eng?.plan_fingerprint || null,
     configHash: eng?.config_hash || null,

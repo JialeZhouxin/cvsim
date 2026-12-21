@@ -652,3 +652,127 @@ def test_four_path_unfinished_window_same_model_branch(tmp_path: Path) -> None:
             branch_name="bad-model",
         )
     assert exc.value.code == "changed_topology_requires_new_experiment"
+
+
+def test_fork_branch_commit_failure_rolls_back_and_retry_succeeds(tmp_path: Path) -> None:
+    """P7 review: uncommitted fork branch is rolled back for clean retry."""
+    from cvsim.lab.experiment_store import StoreError
+
+    store, prepared, parent_receipt = _setup_parent(tmp_path)
+    original_commit = store.commit
+    state = {"failed": False}
+
+    def flaky_commit(expected, transition, command=None):
+        if not state["failed"]:
+            state["failed"] = True
+            raise StoreError("storage_failure", "simulated fork commit failure")
+        return original_commit(expected, transition, command)
+
+    store.commit = flaky_commit  # type: ignore[method-assign]
+    with pytest.raises(BranchError) as failed:
+        fork_branch(
+            {"experiment_id": "exp", "branch": "main", "commit_id": parent_receipt.commit_id},
+            policy_patch=None,
+            random_policy="same",
+            store=store,
+            branch_name="child-retry",
+        )
+    assert failed.value.code == "storage_failure"
+    store.commit = original_commit  # type: ignore[method-assign]
+    assert [b["branch"] for b in store.list_branches("exp")] == ["main"]
+    assert store.get_branch("exp/main")["commit_id"] == parent_receipt.commit_id
+
+    # Retrying the same fork name creates exactly one committed child branch.
+    child = fork_branch(
+        {"experiment_id": "exp", "branch": "main", "commit_id": parent_receipt.commit_id},
+        policy_patch=None,
+        random_policy="same",
+        store=store,
+        branch_name="child-retry",
+    )
+    assert child.commit_id != parent_receipt.commit_id
+    assert child.version == 1
+    branch = store.get_branch(child.branch_id)
+    assert branch["commit_id"] == child.commit_id
+    assert branch["version"] == 1
+    assert sorted(b["branch"] for b in store.list_branches("exp")) == ["child-retry", "main"]
+
+
+def test_branch_tx_retry_recovers_uncommitted_branch_row(tmp_path: Path) -> None:
+    """A crash after branch creation but before first commit can be retried."""
+    store, _prepared_branch, parent_receipt = _setup_parent(tmp_path)
+    # Simulate the crash window: branch row exists at parent with version 0.
+    store.create_branch(
+        "exp",
+        "crash-child",
+        parent_receipt.commit_id,
+        metadata={
+            "parent_branch_id": "exp/main",
+            "parent_commit_id": parent_receipt.commit_id,
+            "policy_version": "",
+            "random_policy": "same",
+            "random_tag": "exp/crash-child",
+        },
+    )
+    child = fork_branch(
+        {"experiment_id": "exp", "branch": "main", "commit_id": parent_receipt.commit_id},
+        policy_patch=None,
+        random_policy="same",
+        store=store,
+        branch_name="crash-child",
+    )
+    assert child.branch == "crash-child"
+    assert child.version == 1
+    assert store.get_branch(child.branch_id)["commit_id"] == child.commit_id
+
+
+def test_no_head_branch_rejects_explicit_commit_and_raw_payload_errors(tmp_path: Path) -> None:
+    """P7 review: ancestry checks need HEAD; malformed payload filters don't leak ValueError."""
+    from cvsim.lab.experiment_store import StoreError
+
+    store, _prepared_branch, parent_receipt = _setup_parent(tmp_path)
+    fork_branch(
+        {"experiment_id": "exp", "branch": "main", "commit_id": parent_receipt.commit_id},
+        policy_patch=None,
+        store=store,
+        branch_name="side",
+    )
+    # Simulate a branch row with no HEAD (e.g. an empty main before commits):
+    # an explicit commit from a sibling branch must not be accepted.
+    store._execute(
+        "UPDATE branches SET head_commit_id=NULL, head_version=0 WHERE branch_key='exp/side'"
+    )
+    with pytest.raises(StoreError) as no_head:
+        store.resolve_lineage("exp", "side", commit_id=parent_receipt.commit_id)
+    assert no_head.value.code == "no_commit"
+    with pytest.raises(StoreError) as no_head_query:
+        store.query_results("exp", "side", commit_id=parent_receipt.commit_id)
+    assert no_head_query.value.code == "no_commit"
+
+    # Malformed non-numeric payload fields are skipped under time/window
+    # filters rather than surfacing a raw ValueError.
+    row = store._execute(
+        "SELECT commit_id, row_index, payload_json FROM results WHERE commit_id=? LIMIT 1",
+        (parent_receipt.commit_id,),
+    ).fetchone()
+    assert row is not None
+    import json as _json
+
+    payload = _json.loads(row["payload_json"])
+    payload["measured_s"] = "not-a-number"
+    payload["window"] = ["bad", None]
+    store._execute(
+        "UPDATE results SET payload_json=? WHERE commit_id=? AND row_index=?",
+        (_json.dumps(payload), row["commit_id"], row["row_index"]),
+    )
+    filtered = store.query_results(
+        "exp",
+        "main",
+        commit_id=parent_receipt.commit_id,
+        time_start_s=0.0,
+        time_end_s=1.0,
+        info_start_s=0.0,
+        info_end_s=1.0,
+        limit=1000,
+    )
+    assert isinstance(filtered["rows"], list)

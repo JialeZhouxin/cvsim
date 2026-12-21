@@ -20,6 +20,42 @@ MODE_BASIS_VERSION = "temporal_basis_v1"
 DEFAULT_RCOND = 1e-12
 DEFAULT_MAX_CONDITION = 1e12
 
+# Confirmed basis names shared by signal-graph wiring, project preview and
+# reference propagation.  A container is a family, not a concrete mode.
+BASIS_CONTAINERS = {"discrete_orthogonal": "discrete_orthogonal"}
+MODE_FUNCTION_ALIASES = {
+    "slot_rect": "slot_rect",
+    "rectangular": "slot_rect",
+    "fourier_mode": "fourier_mode",
+}
+CONTAINER_MEMBERS = {"discrete_orthogonal": {"slot_rect"}}
+
+
+def canonical_mode_identity(value: Any) -> tuple[str, str]:
+    raw = str(value or "").strip()
+    if not raw:
+        return "missing", ""
+    key = raw.lower()
+    if key in BASIS_CONTAINERS:
+        return "container", BASIS_CONTAINERS[key]
+    if key in MODE_FUNCTION_ALIASES:
+        return "mode", MODE_FUNCTION_ALIASES[key]
+    return "other", raw
+
+
+def mode_identity_matches(a: Any, b: Any) -> bool:
+    ka, ca = canonical_mode_identity(a)
+    kb, cb = canonical_mode_identity(b)
+    if ka == "missing" or kb == "missing":
+        return False
+    if ca == cb:
+        return True
+    if ka == "container" and kb == "mode":
+        return cb in CONTAINER_MEMBERS.get(ca, set())
+    if kb == "container" and ka == "mode":
+        return ca in CONTAINER_MEMBERS.get(cb, set())
+    return False
+
 
 class TemporalModeError(TdmError):
     """Raised for invalid mode functions or weights."""

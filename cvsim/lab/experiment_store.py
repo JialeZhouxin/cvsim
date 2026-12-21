@@ -31,6 +31,7 @@ from cvsim.lab.engineering_run import (
     rebuild_engineering_run,
     summarize_engineering_run,
 )
+from cvsim.lab.experiment_compat import assess_report_compatibility
 from cvsim.lab.experiment_session import (
     Session,
     Transition,
@@ -57,7 +58,7 @@ __all__ = [
     "ExperimentStore",
 ]
 
-STORE_SCHEMA_VERSION = 1
+STORE_SCHEMA_VERSION = 2
 
 
 class StoreError(TdmError):
@@ -248,6 +249,11 @@ class ExperimentStore:
                     " PRIMARY KEY (commit_id, block_id))",
                     "CREATE INDEX IF NOT EXISTS idx_waveform_branch"
                     " ON waveform_blocks (branch_key, slot)",
+                    "CREATE TABLE IF NOT EXISTS reports ("
+                    " experiment_id TEXT NOT NULL, branch_key TEXT NOT NULL,"
+                    " report_id TEXT NOT NULL, kind TEXT NOT NULL,"
+                    " payload_json TEXT NOT NULL, created_at REAL NOT NULL,"
+                    " PRIMARY KEY (experiment_id, branch_key, report_id))",
                     "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', ?)",
                 ]
                 for sql in statements:
@@ -256,10 +262,19 @@ class ExperimentStore:
                     else:
                         self._execute(sql)
                 row = self._execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-                if int(row["value"]) > STORE_SCHEMA_VERSION:
+                stored_version = int(row["value"])
+                if stored_version > STORE_SCHEMA_VERSION:
                     raise StoreError(
                         "unsupported_store_version",
-                        f"实验库版本 {row['value']} 高于当前支持的 {STORE_SCHEMA_VERSION}",
+                        f"实验库版本 {stored_version} 高于当前支持的 {STORE_SCHEMA_VERSION}",
+                    )
+                if stored_version < STORE_SCHEMA_VERSION:
+                    # v1 stores predate the P7 derived reports table; the
+                    # CREATE TABLE IF NOT EXISTS above is idempotent and the
+                    # version bump records that the schema now includes it.
+                    self._execute(
+                        "UPDATE meta SET value=? WHERE key='schema_version'",
+                        (str(STORE_SCHEMA_VERSION),),
                     )
                 self._execute("COMMIT")
             except Exception:
@@ -721,6 +736,59 @@ class ExperimentStore:
                 ) from exc
         return self.get_branch(key)
 
+    def branch_commit_count(self, experiment_id: str, branch_id: str) -> int:
+        """Return how many commits belong directly to one branch row."""
+
+        with self._lock:
+            self._require_open()
+            row = self._resolve_branch_conn(branch_id, experiment_id)
+            if row["experiment_id"] != experiment_id:
+                raise StoreError("unknown_branch", "分支不属于当前实验")
+            count = self._execute(
+                "SELECT COUNT(*) AS c FROM commits WHERE branch_key=?",
+                (row["branch_key"],),
+            ).fetchone()
+            return int(count["c"]) if count is not None else 0
+
+    def discard_uncommitted_branch(
+        self, experiment_id: str, branch_name: str, parent_commit_id: str
+    ) -> bool:
+        """Remove a half-created fork branch that has no commits yet.
+
+        Used to roll back the crash window between ``create_branch`` and the
+        first fork commit so a client retry with the same branch name starts
+        clean instead of hitting ``branch_exists``.
+        """
+
+        key = branch_key(experiment_id, branch_name)
+        with self._lock:
+            self._require_open()
+            self._execute("BEGIN IMMEDIATE")
+            try:
+                row = self._execute(
+                    "SELECT * FROM branches WHERE branch_key=?", (key,)
+                ).fetchone()
+                if row is None:
+                    self._execute("COMMIT")
+                    return False
+                commits = self._execute(
+                    "SELECT COUNT(*) AS c FROM commits WHERE branch_key=?", (key,)
+                ).fetchone()
+                if (
+                    int(commits["c"]) > 0
+                    or row["experiment_id"] != experiment_id
+                    or row["head_commit_id"] != parent_commit_id
+                    or int(row["head_version"]) != 0
+                ):
+                    self._execute("ROLLBACK")
+                    return False
+                self._execute("DELETE FROM branches WHERE branch_key=?", (key,))
+                self._execute("COMMIT")
+                return True
+            except Exception:
+                self._execute("ROLLBACK")
+                raise
+
     # -- integrity helpers ------------------------------------------------
     def _verify_integrity_conn(self, commit_row: sqlite3.Row) -> None:
         meta_raw = commit_row["checkpoint_meta_json"]
@@ -955,6 +1023,23 @@ class ExperimentStore:
         for window in eng_block.get("windows", []) or []:
             payload = _json_safe(dict(window))
             detector = str(payload.get("detector", ""))
+            window_slot = payload.get("slot")
+            if window_slot is None:
+                start_s = payload.get("start_s")
+                period = None
+                if getattr(session, "engineering_run", None) is not None:
+                    channel = session.engineering_run.channels.get(detector)
+                    if channel is not None:
+                        period = float(channel.run_plan.slot_period_s)
+                if period is None:
+                    period = float(
+                        getattr(session.prepared_effective.design, "clock_period_s", 0.0)
+                        or 0.0
+                    )
+                if period > 0 and isinstance(start_s, (int, float)) and math.isfinite(
+                    float(start_s)
+                ):
+                    window_slot = int(math.floor(float(start_s) / period + 1e-9))
             rows_to_insert.append(
                 (
                     commit_id,
@@ -962,7 +1047,7 @@ class ExperimentStore:
                     session.setting_name,
                     "window",
                     f"{detector}.window",
-                    payload.get("slot"),
+                    window_slot,
                     None,
                     None,
                     _dumps(payload),
@@ -1401,6 +1486,164 @@ class ExperimentStore:
             ).fetchall()
             return [json.loads(row["record_json"]) for row in rows]
 
+    # -- derived reports --------------------------------------------------
+    def put_report(
+        self,
+        experiment_id: str,
+        branch_id: str,
+        report_id: str,
+        payload: Mapping[str, Any],
+        *,
+        kind: str = "recompute",
+    ) -> dict[str, Any]:
+        """Store an immutable derived report.
+
+        Repeating the same id, kind and payload returns the first stored row;
+        reusing an id for a different payload or kind is rejected as
+        ``report_conflict`` and never overwrites the first report.  Payloads
+        are serialized before the transaction starts so an unserializable
+        value leaves no partial row behind.
+        """
+        if not isinstance(report_id, str) or not report_id:
+            raise StoreError("invalid_argument", "report_id 必须是非空字符串")
+        if not isinstance(kind, str) or not kind:
+            raise StoreError("invalid_argument", "报告 kind 必须是非空字符串")
+        if not isinstance(payload, Mapping):
+            raise StoreError("invalid_argument", "报告 payload 必须是对象")
+        try:
+            payload_json = _dumps(dict(payload))
+        except (TypeError, ValueError) as exc:
+            raise StoreError(
+                "invalid_report_payload",
+                f"派生报告无法序列化为 JSON：{exc}",
+                details={"error": str(exc)},
+            ) from exc
+        with self._lock:
+            self._require_open()
+            branch_row = self._resolve_branch_conn(branch_id, experiment_id)
+            key = branch_row["branch_key"]
+            now = time.time()
+            self._execute("BEGIN IMMEDIATE")
+            try:
+                existing = self._execute(
+                    "SELECT * FROM reports WHERE experiment_id=? AND branch_key=?"
+                    " AND report_id=?",
+                    (branch_row["experiment_id"], key, report_id),
+                ).fetchone()
+                if existing is not None:
+                    if existing["kind"] != kind or existing["payload_json"] != payload_json:
+                        self._execute("ROLLBACK")
+                        raise StoreError(
+                            "report_conflict",
+                            f"报告 {report_id!r} 已存在且内容或类型不同",
+                            details={
+                                "report_id": report_id,
+                                "stored_kind": existing["kind"],
+                                "requested_kind": kind,
+                            },
+                        )
+                    self._execute("COMMIT")
+                    row = existing
+                else:
+                    self._execute(
+                        "INSERT INTO reports (experiment_id, branch_key,"
+                        " report_id, kind, payload_json, created_at) VALUES (?,?,?,?,?,?)",
+                        (
+                            branch_row["experiment_id"],
+                            key,
+                            report_id,
+                            kind,
+                            payload_json,
+                            now,
+                        ),
+                    )
+                    self._execute("COMMIT")
+                    row = self._execute(
+                        "SELECT * FROM reports WHERE experiment_id=? AND branch_key=?"
+                        " AND report_id=?",
+                        (branch_row["experiment_id"], key, report_id),
+                    ).fetchone()
+                    assert row is not None
+            except StoreError:
+                raise
+            except sqlite3.Error as exc:
+                self._execute("ROLLBACK")
+                raise StoreError(
+                    "storage_failure", "保存派生报告失败", details={"error": str(exc)}
+                ) from exc
+            return {
+                "experiment_id": row["experiment_id"],
+                "branch_id": row["branch_key"],
+                "report_id": row["report_id"],
+                "kind": row["kind"],
+                "created_at": row["created_at"],
+                "payload": json.loads(row["payload_json"]),
+            }
+
+    def get_report(
+        self, experiment_id: str, branch_id: str, report_id: str
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            self._require_open()
+            branch_row = self._resolve_branch_conn(branch_id, experiment_id)
+            row = self._execute(
+                "SELECT * FROM reports WHERE experiment_id=? AND branch_key=? AND report_id=?",
+                (branch_row["experiment_id"], branch_row["branch_key"], report_id),
+            ).fetchone()
+            if row is None:
+                return None
+            payload = json.loads(row["payload_json"])
+            compatibility = assess_report_compatibility(payload)
+            return {
+                "experiment_id": row["experiment_id"],
+                "branch_id": row["branch_key"],
+                "report_id": row["report_id"],
+                "kind": row["kind"],
+                "created_at": row["created_at"],
+                "payload": payload,
+                "compatibility": compatibility,
+                "needs_recompute": compatibility["needs_recompute"],
+                "recompute_reasons": compatibility["reasons"],
+            }
+
+    def list_reports(
+        self,
+        experiment_id: str,
+        branch_id: str,
+        *,
+        include_payload: bool = False,
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            self._require_open()
+            branch_row = self._resolve_branch_conn(branch_id, experiment_id)
+            rows = self._execute(
+                "SELECT * FROM reports WHERE experiment_id=? AND branch_key=?"
+                " ORDER BY created_at, rowid",
+                (branch_row["experiment_id"], branch_row["branch_key"]),
+            ).fetchall()
+            items: list[dict[str, Any]] = []
+            for row in rows:
+                payload = json.loads(row["payload_json"])
+                compatibility = assess_report_compatibility(payload)
+                item: dict[str, Any] = {
+                    "report_id": row["report_id"],
+                    "kind": row["kind"],
+                    "created_at": row["created_at"],
+                    "source": payload.get("source") if isinstance(payload, Mapping) else None,
+                    "summary": payload.get("summary") if isinstance(payload, Mapping) else None,
+                    "version": payload.get("version") if isinstance(payload, Mapping) else None,
+                    "execution": (
+                        payload.get("execution") if isinstance(payload, Mapping) else None
+                    ),
+                    "compatibility": compatibility,
+                    "needs_recompute": compatibility["needs_recompute"],
+                    "recompute_reasons": compatibility["reasons"],
+                }
+                if include_payload:
+                    item["payload"] = payload
+                items.append(item)
+            return items
+
     # -- results query ----------------------------------------------------
     def _lineage(self, commit_row: sqlite3.Row) -> list[sqlite3.Row]:
         chain: list[sqlite3.Row] = []
@@ -1486,23 +1729,20 @@ class ExperimentStore:
         with self._lock:
             self._require_open()
             branch_row = self._resolve_branch_conn(branch_id, experiment_id)
+            if branch_row["head_commit_id"] is None:
+                raise StoreError(
+                    "no_commit",
+                    "分支还没有任何提交",
+                    details={"branch_id": branch_row["branch_key"]},
+                )
             bound_row = self._resolve_commit_ref(branch_row, commit_id)
             if bound_row["experiment_id"] != experiment_id:
                 raise StoreError("unknown_commit", "提交不属于当前实验")
             # The bound commit must be on this branch's lineage (or shared
             # ancestor); walk from head back to verify.
-            head_chain = self._lineage(
-                self._resolve_commit_ref(branch_row, "HEAD")
-                if branch_row["head_commit_id"] is not None
-                else bound_row
-            )
-            # For a branch with head, allow commits on head lineage; a fork's
-            # parent commits are included by parent links.
+            head_chain = self._lineage(self._resolve_commit_ref(branch_row, "HEAD"))
             allowed_ids = {row["commit_id"] for row in head_chain}
-            if (
-                bound_row["commit_id"] not in allowed_ids
-                and branch_row["head_commit_id"] is not None
-            ):
+            if bound_row["commit_id"] not in allowed_ids:
                 raise StoreError(
                     "commit_not_on_branch",
                     "提交不在该分支历史中",
@@ -1557,6 +1797,23 @@ class ExperimentStore:
             if kind is not None:
                 sql += " AND kind=?"
                 params.append(kind)
+            if start_slot is not None:
+                # Push slot-overlap filtering into SQL for both record/window
+                # rows (slot column) and moment rows (start_slot/end_slot).
+                sql += (
+                    " AND ((kind IN ('record','window') AND slot IS NOT NULL AND slot >= ?)"
+                    " OR (kind IN ('record','window') AND slot IS NULL AND ? < 1)"
+                    " OR (kind NOT IN ('record','window')"
+                    " AND COALESCE(end_slot, COALESCE(start_slot,0)) > ?))"
+                )
+                params.extend([start_slot, start_slot, start_slot])
+            if end_slot is not None:
+                sql += (
+                    " AND ((kind IN ('record','window') AND slot IS NOT NULL AND slot < ?)"
+                    " OR (kind IN ('record','window') AND slot IS NULL AND 0 < ?)"
+                    " OR (kind NOT IN ('record','window') AND COALESCE(start_slot,0) < ?))"
+                )
+                params.extend([end_slot, end_slot, end_slot])
             sql += " AND (order_index > ? OR (order_index = ? AND row_index > ?))"
             params.extend([after_order, after_order, after_row])
             sql += " ORDER BY order_index, row_index"
@@ -1591,7 +1848,12 @@ class ExperimentStore:
                             stamp = payload.get("measured_s")
                         if stamp is None:
                             continue
-                        stamp_value = float(stamp)
+                        try:
+                            stamp_value = float(stamp)
+                        except (TypeError, ValueError):
+                            continue
+                        if not math.isfinite(stamp_value):
+                            continue
                         if time_start_s is not None and stamp_value < float(time_start_s):
                             continue
                         if time_end_s is not None and stamp_value > float(time_end_s):
@@ -1600,21 +1862,30 @@ class ExperimentStore:
                         window = payload.get("window")
                         start_value: float | None = None
                         end_value: float | None = None
-                        if isinstance(window, (list, tuple)) and len(window) == 2:
-                            start_value, end_value = float(window[0]), float(window[1])
-                        elif (
-                            payload.get("start_s") is not None
-                            and payload.get("stop_s") is not None
+                        try:
+                            if isinstance(window, (list, tuple)) and len(window) == 2:
+                                start_value = float(window[0])
+                                end_value = float(window[1])
+                            elif (
+                                payload.get("start_s") is not None
+                                and payload.get("stop_s") is not None
+                            ):
+                                start_value = float(payload["start_s"])
+                                end_value = float(payload["stop_s"])
+                            elif (
+                                payload.get("start_slot") is not None
+                                and payload.get("end_slot") is not None
+                            ):
+                                start_value = float(payload["start_slot"])
+                                end_value = float(payload["end_slot"])
+                        except (TypeError, ValueError):
+                            continue
+                        if (
+                            start_value is None
+                            or end_value is None
+                            or not math.isfinite(start_value)
+                            or not math.isfinite(end_value)
                         ):
-                            start_value = float(payload["start_s"])
-                            end_value = float(payload["stop_s"])
-                        elif (
-                            payload.get("start_slot") is not None
-                            and payload.get("end_slot") is not None
-                        ):
-                            start_value = float(payload["start_slot"])
-                            end_value = float(payload["end_slot"])
-                        if start_value is None or end_value is None:
                             continue
                         if info_start_s is not None and end_value < float(info_start_s):
                             continue
@@ -1652,6 +1923,219 @@ class ExperimentStore:
                 "bound_commit_id": bound_row["commit_id"],
                 "count": len(page),
                 "has_more": has_more,
+            }
+
+    def resolve_lineage(
+        self,
+        experiment_id: str,
+        branch_id: str,
+        *,
+        commit_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Resolve a commit bound once and return its ancestry snapshot.
+
+        The returned commit must lie on the branch head's lineage; the head is
+        read inside the same lock so a single call yields a consistent bound.
+        """
+        with self._lock:
+            self._require_open()
+            branch_row = self._resolve_branch_conn(branch_id, experiment_id)
+            if branch_row["head_commit_id"] is None:
+                raise StoreError(
+                    "no_commit",
+                    "分支还没有任何提交",
+                    details={"branch_id": branch_row["branch_key"]},
+                )
+            bound_row = self._resolve_commit_ref(branch_row, commit_id)
+            if bound_row["experiment_id"] != experiment_id:
+                raise StoreError("unknown_commit", "提交不属于当前实验")
+            head_row = self._resolve_commit_ref(branch_row, "HEAD")
+            head_ids = {row["commit_id"] for row in self._lineage(head_row)}
+            if bound_row["commit_id"] not in head_ids:
+                raise StoreError(
+                    "commit_not_on_branch",
+                    "提交不在该分支历史中",
+                    details={"commit_id": bound_row["commit_id"]},
+                )
+            lineage = self._lineage(bound_row)
+            return {
+                "experiment_id": experiment_id,
+                "branch_id": branch_row["branch_key"],
+                "branch": branch_row["branch_name"],
+                "commit_id": bound_row["commit_id"],
+                "version": int(bound_row["version"]),
+                "commit_order_index": int(bound_row["order_index"]),
+                "lineage": [
+                    {
+                        "commit_id": row["commit_id"],
+                        "version": int(row["version"]),
+                        "parent_commit_id": row["parent_commit_id"],
+                        "order_index": int(row["order_index"]),
+                        "command_id": row["command_id"],
+                        "created_at": float(row["created_at"]),
+                        "session_summary": json.loads(row["session_summary_json"]),
+                    }
+                    for row in lineage
+                ],
+                "session_summary": json.loads(bound_row["session_summary_json"]),
+            }
+
+    def query_waveforms_bounded(
+        self,
+        experiment_id: str,
+        branch_id: str,
+        *,
+        commit_id: str | None = None,
+        device: str | None = None,
+        slot_start: int | None = None,
+        slot_stop: int | None = None,
+        setting: str | None = None,
+        limit: int = 200,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """Keyset-paginated waveform read over a bounded commit lineage.
+
+        Rows are filtered in SQL by slot/detector/setting and bounded by
+        ``limit``; no full-table materialization happens.  Each block keeps its
+        full source (commit, setting, detector, slot, block id) so repeated
+        block names across settings or commits stay distinguishable.
+        """
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
+            raise StoreError("invalid_limit", "limit 必须在 1 到 1000 之间")
+        for name, value in (("slot_start", slot_start), ("slot_stop", slot_stop)):
+            if value is not None and (
+                not isinstance(value, int) or isinstance(value, bool) or value < 0
+            ):
+                raise StoreError("invalid_range", f"{name} 必须是非负整数")
+        if slot_start is not None and slot_stop is not None and slot_stop < slot_start:
+            raise StoreError("invalid_range", "slot_stop 不能小于 slot_start")
+        filters: dict[str, Any] = {
+            "experiment_id": experiment_id,
+            "bound_commit_id": None,
+            "device": device,
+            "slot_start": slot_start,
+            "slot_stop": slot_stop,
+            "setting": setting,
+        }
+        after: tuple[int, str, str, int] | None = None
+        with self._lock:
+            self._require_open()
+            snapshot = self.resolve_lineage(experiment_id, branch_id, commit_id=commit_id)
+            filters["bound_commit_id"] = snapshot["commit_id"]
+            lineage_ids = [item["commit_id"] for item in snapshot["lineage"]]
+            if cursor is not None:
+                cur = self._decode_cursor(cursor)
+                for key, value in filters.items():
+                    if cur.get(key) != value:
+                        raise StoreError(
+                            "stale_cursor",
+                            "分页游标与当前查询范围不匹配",
+                            details={"field": key},
+                        )
+                raw_after = cur.get("after")
+                if not isinstance(raw_after, list) or len(raw_after) != 4:
+                    raise StoreError("invalid_cursor", "分页游标格式无效")
+                after = (
+                    int(raw_after[0]),
+                    str(raw_after[1]),
+                    str(raw_after[2]),
+                    int(raw_after[3]),
+                )
+            if not lineage_ids:
+                return {
+                    "blocks": [],
+                    "bound_commit_id": snapshot["commit_id"],
+                    "count": 0,
+                    "has_more": False,
+                    "next_cursor": None,
+                }
+            order_map = {
+                item["commit_id"]: index for index, item in enumerate(snapshot["lineage"])
+            }
+            placeholders = ",".join("?" for _ in lineage_ids)
+            sql = (
+                "SELECT w.*, c.order_index AS commit_order_index FROM waveform_blocks w "
+                "JOIN commits c ON c.commit_id = w.commit_id "
+                f"WHERE w.commit_id IN ({placeholders})"
+            )
+            params: list[Any] = list(lineage_ids)
+            if device is not None:
+                sql += " AND w.detector=?"
+                params.append(device)
+            if setting is not None:
+                sql += " AND w.setting=?"
+                params.append(setting)
+            if slot_start is not None:
+                sql += " AND w.slot>=?"
+                params.append(int(slot_start))
+            if slot_stop is not None:
+                sql += " AND w.slot<?"
+                params.append(int(slot_stop))
+            if after is not None:
+                sql += (
+                    " AND (w.slot > ? OR (w.slot = ? AND (w.detector > ? OR"
+                    " (w.detector = ? AND (w.block_id > ? OR"
+                    " (w.block_id = ? AND c.order_index > ?))))))"
+                )
+                params.extend(
+                    [after[0], after[0], after[1], after[1], after[2], after[2], after[3]]
+                )
+            sql += " ORDER BY w.slot, w.detector, w.block_id, c.order_index LIMIT ?"
+            params.append(limit + 1)
+            rows = self._execute(sql, tuple(params)).fetchall()
+            has_more = len(rows) > limit
+            kept = rows[:limit]
+            blocks: list[dict[str, Any]] = []
+            last: sqlite3.Row | None = None
+            for row in kept:
+                last = row
+                payload = json.loads(row["payload_json"])
+                commit_id_value = str(row["commit_id"])
+                blocks.append(
+                    {
+                        "commit_id": commit_id_value,
+                        "block_id": str(row["block_id"]),
+                        "setting": row["setting"],
+                        "detector": row["detector"],
+                        "slot": int(row["slot"]),
+                        "payload": payload,
+                        "source": {
+                            "commit_id": commit_id_value,
+                            "commit_index": order_map.get(commit_id_value, -1),
+                            "commit_version": next(
+                                (
+                                    item["version"]
+                                    for item in snapshot["lineage"]
+                                    if item["commit_id"] == commit_id_value
+                                ),
+                                None,
+                            ),
+                            "setting": row["setting"],
+                            "detector": row["detector"],
+                            "slot": int(row["slot"]),
+                            "block_id": str(row["block_id"]),
+                        },
+                    }
+                )
+            next_cursor = None
+            if has_more and last is not None:
+                next_cursor = self._encode_cursor(
+                    {
+                        **filters,
+                        "after": [
+                            int(last["slot"]),
+                            str(last["detector"]),
+                            str(last["block_id"]),
+                            int(last["commit_order_index"]),
+                        ],
+                    }
+                )
+            return {
+                "blocks": blocks,
+                "bound_commit_id": snapshot["commit_id"],
+                "count": len(blocks),
+                "has_more": has_more,
+                "next_cursor": next_cursor,
             }
 
     def query_waveforms(

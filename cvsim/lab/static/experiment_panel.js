@@ -55,6 +55,11 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
   let lastFailedCommandId = null;
   let pollTimer = null;
   let pollCount = 0;
+  let pollToken = 0;
+  let pollBusy = false;
+  let activeCommandId = null;
+  let detailSeq = 0;
+  let resultsSeq = 0;
 
   const el = (id) => root.querySelector(`#${id}`);
   const notice = (text, kind = "") => {
@@ -183,14 +188,17 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
     expRefresh.addEventListener("click", () => refreshAll(true));
     machineSelect.addEventListener("change", () => renderMachineDetail());
     expSelect.addEventListener("change", () => {
+      stopPolling();
+      activeCommandId = null;
+      lastFailedCommandId = null;
       selectedExperimentId = expSelect.value || null;
       view = applyExperimentDetail(null, null);
-      loadSelectedExperiment();
+      loadSelectedExperiment().catch(() => {});
     });
     branchSelect.addEventListener("change", () => {
       view = selectBranch(view, branchSelect.value);
       renderStatus();
-      loadResults();
+      loadResults().catch(() => {});
     });
     for (const [id, op, extra] of [
       ["exp-run-btn", "run", {}],
@@ -331,8 +339,17 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
   async function loadResults() {
     const branch = currentBranch(view);
     if (!branch || !view.experimentId) return;
+    const expId = view.experimentId;
+    const branchId = branch.branch_id;
+    const branchName = branch.branch;
+    const token = ++resultsSeq;
     const query = new URLSearchParams({ limit: "20" });
-    const result = await api("GET", `/network/experiments/${encodeURIComponent(view.experimentId)}/branches/${encodeURIComponent(branch.branch)}/results?${query}`);
+    const result = await api("GET", `/network/experiments/${encodeURIComponent(expId)}/branches/${encodeURIComponent(branchName)}/results?${query}`);
+    if (
+      token !== resultsSeq
+      || view.experimentId !== expId
+      || currentBranch(view)?.branch_id !== branchId
+    ) return;
     const box = el("exp-results");
     const summaryNode = el("exp-results-summary");
     if (!result.ok) {
@@ -361,15 +378,21 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
 
   async function loadSelectedExperiment() {
     if (!selectedExperimentId) {
+      detailSeq += 1;
+      resultsSeq += 1;
       renderStatus();
       return;
     }
-    const result = await api("GET", `/network/experiments/${encodeURIComponent(selectedExperimentId)}`);
+    const expId = selectedExperimentId;
+    const token = ++detailSeq;
+    const result = await api("GET", `/network/experiments/${encodeURIComponent(expId)}`);
+    if (token !== detailSeq || selectedExperimentId !== expId) return;
     if (!result.ok) {
       notice(`读取实验失败：${errorText(result)}`, "error");
       return;
     }
     const detail = result.body;
+    if (!detail || detail.experiment_id !== expId) return;
     // Keep an existing branch selection in the view; drop branches from other experiments.
     if (view.experimentId !== detail.experiment_id) view = applyExperimentDetail(null, null);
     view = applyExperimentDetail(view, detail);
@@ -460,31 +483,86 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
   }
 
   function stopPolling() {
-    if (pollTimer) clearInterval(pollTimer);
+    pollToken += 1;
+    if (pollTimer) clearTimeout(pollTimer);
     pollTimer = null;
+    pollBusy = false;
     pollCount = 0;
   }
 
   function startPolling() {
-    if (pollTimer) return;
-    pollTimer = setInterval(async () => {
-      pollCount += 1;
-      if (!selectedExperimentId || pollCount > 600) {
-        stopPolling();
-        return;
-      }
-      const result = await api("GET", `/network/experiments/${encodeURIComponent(selectedExperimentId)}`);
-      if (result.ok) {
-        view = applyExperimentDetail(view, result.body);
-        renderStatus();
-        const branch = currentBranch(view);
-        const cmd = branch?.status?.last_command;
-        if (!cmd || !["accepted", "running", "pause_requested"].includes(cmd.status)) {
-          stopPolling();
-          await loadResults();
+    if (pollTimer || pollBusy) return;
+    const token = ++pollToken;
+    pollCount = 0;
+    const tick = async () => {
+      pollTimer = null;
+      pollBusy = true;
+      try {
+        if (token !== pollToken) return;
+        pollCount += 1;
+        const expId = selectedExperimentId;
+        if (!expId || pollCount > 600) {
+          if (token === pollToken) stopPolling();
+          return;
         }
+        const result = await api("GET", `/network/experiments/${encodeURIComponent(expId)}`);
+        if (token !== pollToken || selectedExperimentId !== expId) return;
+        if (result.ok) {
+          view = applyExperimentDetail(view, result.body);
+          renderStatus();
+        }
+        const activeId = activeCommandId;
+        let commandActive = false;
+        if (activeId) {
+          const branch = currentBranch(view);
+          const branchName = branch?.branch || "main";
+          const cmdResp = await api(
+            "GET",
+            `/network/experiments/${encodeURIComponent(expId)}/branches/${encodeURIComponent(branchName)}/commands/${encodeURIComponent(activeId)}`,
+          );
+          if (token !== pollToken || selectedExperimentId !== expId) return;
+          if (cmdResp.ok) {
+            const status = cmdResp.body?.status;
+            commandActive = ["accepted", "running", "pause_requested"].includes(status);
+            if (!commandActive) {
+              const applied = applyCommandReceipt(view, { branchId: branch?.branch_id, commandId: activeId }, cmdResp.body);
+              if (applied.accepted) {
+                view = applied.view;
+                renderStatus();
+              }
+              activeCommandId = null;
+            }
+          } else if (cmdResp.network || cmdResp.status === 0 || cmdResp.status >= 500) {
+            // Transient failure: keep the active command and retry instead of
+            // stopping while work is still running on the server.
+            commandActive = true;
+            notice(`轮询暂时失败：${errorText(cmdResp)}；保留命令 ${activeId} 并继续重试`, "warn");
+          } else {
+            activeCommandId = null;
+            commandActive = false;
+            notice(`命令状态读取失败：${errorText(cmdResp)}`, "error");
+          }
+        } else if (result.ok) {
+          const branch = currentBranch(view);
+          const cmd = branch?.status?.last_command;
+          commandActive = Boolean(cmd && ["accepted", "running", "pause_requested"].includes(cmd.status));
+        }
+        if (!commandActive) {
+          if (token !== pollToken) return;
+          stopPolling();
+          // Re-fetch the detail after the command is terminal instead of
+          // re-applying the stale snapshot fetched at tick start.
+          await loadSelectedExperiment();
+          await loadResults();
+          return;
+        }
+        if (token === pollToken) pollTimer = setTimeout(tick, 180);
+      } finally {
+        pollBusy = false;
       }
-    }, 180);
+    };
+    pollBusy = true;
+    tick();
   }
 
   async function submitOp(op, extra = {}, command = null, commandId = null) {
@@ -530,8 +608,13 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
     view = applied.view;
     renderStatus();
     notice(`命令 ${id} → ${commandStatusLabel(receipt.status)}（v${receipt.version ?? "-"}）`, "ok");
-    if (["accepted", "running", "pause_requested"].includes(receipt.status)) startPolling();
-    else await Promise.all([loadSelectedExperiment(), loadResults()]);
+    if (["accepted", "running", "pause_requested"].includes(receipt.status)) {
+      activeCommandId = id;
+      startPolling();
+    } else {
+      activeCommandId = null;
+      await Promise.all([loadSelectedExperiment(), loadResults()]);
+    }
     return receipt;
   }
 
@@ -550,7 +633,8 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
 
   async function onFork() {
     const branch = currentBranch(view);
-    if (!view.experimentId || !branch) {
+    const expId = view.experimentId;
+    if (!expId || !branch) {
       notice("请先选择实验与分支", "warn");
       return;
     }
@@ -583,7 +667,7 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
       notice(`创建分支 ${payload.command_id}…`);
       const result = await api(
         "POST",
-        `/network/experiments/${encodeURIComponent(view.experimentId)}/branches`,
+        `/network/experiments/${encodeURIComponent(expId)}/branches`,
         payload,
       );
       if (!result.ok) {
@@ -592,7 +676,9 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
       }
       const head = result.body;
       pendingFork = null;
-      const detail = await api("GET", `/network/experiments/${encodeURIComponent(view.experimentId)}`);
+      if (selectedExperimentId !== expId) return;
+      const detail = await api("GET", `/network/experiments/${encodeURIComponent(expId)}`);
+      if (selectedExperimentId !== expId) return;
       if (detail.ok) {
         view = applyExperimentDetail(view, detail.body);
         view = selectBranch(view, head.branch_id);
@@ -659,6 +745,9 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
     createExperimentWith,
     runCommand: submitOp,
     selectExperiment: async (experimentId) => {
+      stopPolling();
+      activeCommandId = null;
+      lastFailedCommandId = null;
       selectedExperimentId = experimentId;
       view = applyExperimentDetail(null, null);
       await loadSelectedExperiment();

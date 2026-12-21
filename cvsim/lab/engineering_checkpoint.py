@@ -32,9 +32,24 @@ from cvsim.tdm.checkpoint import (
 LAB_ENGINEERING_SESSION_KIND = "lab_engineering_session"
 
 
+def _signal_graph_fingerprint(graph: Mapping[str, Any] | None) -> str | None:
+    if graph is None:
+        return None
+    blob = json.dumps(
+        graph, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
+    )
+    import hashlib
+
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
 def encode_engineering_session_checkpoint(session: Any) -> CheckpointBundle:
     """Encode a Lab Session that carries engineering state."""
-    from cvsim.lab.engineering_run import serialize_lab_state
+    from cvsim.lab.engineering_run import (
+        LAB_STATE_VERSION,
+        _random_process_position,
+        serialize_lab_state,
+    )
 
     if _kernel._SESSION_CLS is None or not isinstance(session, _kernel._SESSION_CLS):
         raise TypeError("encode_engineering_session_checkpoint expects a Session")
@@ -46,7 +61,18 @@ def encode_engineering_session_checkpoint(session: Any) -> CheckpointBundle:
     inner_session = encode_checkpoint(inner_source)
     eng_state = session.engineering_state
     run = session.engineering_run
-    lab_extra = serialize_lab_state(eng_state)
+    lab_extra = serialize_lab_state(eng_state, run=run, session=session)
+    if (
+        lab_extra.get("version") == LAB_STATE_VERSION
+        and lab_extra.get("random_process_position")
+        != _random_process_position(session.run_state, eng_state.state)
+    ):
+        raise CheckpointError("invalid_checkpoint", "随机过程位置编码不一致")
+    signal_plan = getattr(run, "signal_plan", None)
+    signal_fp = (
+        str(signal_plan.fingerprint) if signal_plan is not None else None
+    )
+    graph_fp = _signal_graph_fingerprint(lab_extra.get("signal_graph"))
     eng_bundle = encode_engineering_checkpoint(
         eng_state.state,
         config_fingerprint=str(run.engineering_fingerprint),
@@ -56,6 +82,9 @@ def encode_engineering_session_checkpoint(session: Any) -> CheckpointBundle:
             "lab": lab_extra,
             "primary": str(run.primary),
             "stored_config_hash": str(run.stored_config_hash),
+            "signal_plan_fingerprint": signal_fp,
+            "signal_graph_fingerprint": graph_fp,
+            "engineering_version": str(run.spec.version),
         },
     )
     inner_arrays = dict(inner_session.arrays)
@@ -76,6 +105,10 @@ def encode_engineering_session_checkpoint(session: Any) -> CheckpointBundle:
         "config_fingerprint": str(run.engineering_fingerprint),
         "plan_version": "engineering_run_v1",
         "design_id": str(session.prepared_effective.design_id),
+        "lab_state_version": str(lab_extra.get("version", LAB_STATE_VERSION)),
+        "signal_plan_fingerprint": signal_fp,
+        "signal_graph_fingerprint": graph_fp,
+        "engineering_version": str(run.spec.version),
         "array_specs": specs,
         "session": _thaw_mapping(inner_session.meta),
         "engineering": _thaw_mapping(eng_bundle.meta),
@@ -165,7 +198,85 @@ def decode_engineering_session_checkpoint(
     extra = decoded_eng["extra"]
     if extra.get("stored_config_hash") != str(engineering_run.stored_config_hash):
         raise CheckpointError("incompatible_checkpoint", "工程配置内容摘要不匹配")
-    lab_state = deserialize_lab_state(decoded_eng["state"], extra.get("lab", {}))
+    signal_plan = getattr(engineering_run, "signal_plan", None)
+    expected_signal_fp = (
+        str(signal_plan.fingerprint) if signal_plan is not None else None
+    )
+    if (
+        "signal_plan_fingerprint" in meta
+        and meta.get("signal_plan_fingerprint") != expected_signal_fp
+    ):
+        raise CheckpointError(
+            "incompatible_checkpoint",
+            "工程检查点信号计划指纹与当前配置不一致",
+            details={
+                "stored": meta.get("signal_plan_fingerprint"),
+                "expected": expected_signal_fp,
+            },
+        )
+    if "signal_plan_fingerprint" in extra and extra.get(
+        "signal_plan_fingerprint"
+    ) != expected_signal_fp:
+        raise CheckpointError(
+            "incompatible_checkpoint",
+            "工程检查点信号计划指纹与当前配置不一致",
+            details={
+                "stored": extra.get("signal_plan_fingerprint"),
+                "expected": expected_signal_fp,
+            },
+        )
+    lab_extra = extra.get("lab", {})
+    if not isinstance(lab_extra, Mapping):
+        raise CheckpointError("invalid_checkpoint", "工程检查点缺少 lab 状态")
+    expected_graph_fp = _signal_graph_fingerprint(lab_extra.get("signal_graph"))
+    if (
+        "signal_graph_fingerprint" in meta
+        and meta.get("signal_graph_fingerprint") != expected_graph_fp
+    ):
+        raise CheckpointError(
+            "incompatible_checkpoint",
+            "工程检查点信号图摘要不一致",
+            details={
+                "stored": meta.get("signal_graph_fingerprint"),
+                "computed": expected_graph_fp,
+            },
+        )
+    if (
+        "signal_graph_fingerprint" in extra
+        and extra.get("signal_graph_fingerprint") != expected_graph_fp
+    ):
+        raise CheckpointError(
+            "incompatible_checkpoint",
+            "工程检查点信号图摘要不一致",
+            details={
+                "stored": extra.get("signal_graph_fingerprint"),
+                "computed": expected_graph_fp,
+            },
+        )
+    try:
+        lab_state = deserialize_lab_state(
+            decoded_eng["state"], lab_extra, run=engineering_run
+        )
+    except Exception as exc:  # noqa: BLE001
+        code = getattr(exc, "code", "invalid_checkpoint")
+        raise CheckpointError(
+            code if code in {"signal_fingerprint_mismatch", "signal_graph_mismatch"}
+            else "invalid_checkpoint",
+            f"工程会话状态解码失败：{exc}",
+            details={"reason": code},
+        ) from exc
+    from cvsim.lab.engineering_run import _random_process_position
+
+    stored_position = lab_state.random_process_position
+    actual_position = _random_process_position(
+        base_session.run_state, decoded_eng["state"]
+    )
+    if stored_position is not None and stored_position != actual_position:
+        raise CheckpointError(
+            "checkpoint_inconsistent",
+            "工程检查点随机过程位置与内嵌会话不一致",
+            details={"stored": stored_position, "actual": actual_position},
+        )
     if extra.get("primary") != engineering_run.primary:
         raise CheckpointError("incompatible_checkpoint", "主接收链与当前工程配置不一致")
     return replace(

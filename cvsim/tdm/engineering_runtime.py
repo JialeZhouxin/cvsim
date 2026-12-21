@@ -685,38 +685,59 @@ def _apply_control_to_slot(
             )
         return result, effects
     # Controls effective at/before slot start apply to the entire slot.
-    due_whole = [c for c in state.pending_controls if c["effective_s"] <= t_start]
+    # Duplicate control ids (for example a retried legacy flip_phase delivery)
+    # are applied once; the same guard is used when scheduling new controls.
+    seen_whole: set[str] = set()
+    due_whole: list[dict[str, Any]] = []
+    for c in state.pending_controls:
+        if c["effective_s"] <= t_start:
+            cid = str(c.get("id"))
+            if cid in seen_whole:
+                continue
+            seen_whole.add(cid)
+            due_whole.append(c)
     for ctrl in due_whole:
         theta = float(ctrl["value"])
-        c = complex(math.cos(theta), math.sin(theta))
-        result = _apply_complex_overlap(result, c)
+        coeff_whole = complex(math.cos(theta), math.sin(theta))
+        result = _apply_complex_overlap(result, coeff_whole)
         effects.append(
             {
                 "control_id": ctrl["id"],
                 "whole_slot": True,
                 "theta": theta,
-                "original_coefficient": float(c.real),
+                "original_coefficient": float(coeff_whole.real),
                 "complement_coefficient": 0.0,
             }
         )
     # Controls effective strictly inside the slot split the rectangular mode.
-    due_partial = [c for c in state.pending_controls if t_start < c["effective_s"] < t_end]
+    seen_partial: set[str] = set()
+    due_partial: list[dict[str, Any]] = []
+    for c in state.pending_controls:
+        if t_start < c["effective_s"] < t_end:
+            cid = str(c.get("id"))
+            if cid in seen_partial:
+                continue
+            seen_partial.add(cid)
+            due_partial.append(c)
     for ctrl in due_partial:
         theta = float(ctrl["value"])
         coef = slot_control_overlap(t_start, t_end, ctrl["effective_s"])
         before = coef["before_fraction"]
         after = coef["after_fraction"]
-        c = before + after * complex(math.cos(theta), math.sin(theta))
-        mod_sq = min(1.0, c.real * c.real + c.imag * c.imag)
-        result = _apply_complex_overlap(result, c)
+        coeff_partial = before + after * complex(math.cos(theta), math.sin(theta))
+        mod_sq = min(
+            1.0,
+            coeff_partial.real * coeff_partial.real + coeff_partial.imag * coeff_partial.imag,
+        )
+        result = _apply_complex_overlap(result, coeff_partial)
         effects.append(
             {
                 "control_id": ctrl["id"],
                 "whole_slot": False,
                 "effective_s": ctrl["effective_s"],
                 "theta": theta,
-                "original_coefficient": float(c.real),
-                "complex_coefficient": [float(c.real), float(c.imag)],
+                "original_coefficient": float(coeff_partial.real),
+                "complex_coefficient": [float(coeff_partial.real), float(coeff_partial.imag)],
                 "complement_coefficient": math.sqrt(max(0.0, 1.0 - mod_sq)),
                 "before_fraction": before,
                 "after_fraction": after,
@@ -828,17 +849,21 @@ def advance_engineering(
                 "effective_s": effective_s,
                 "config_version": "engineering_v1",
             }
-            new_state.pending_controls.append(ctrl)
-            new_controls.append(ctrl)
-            step_events.append(
-                {
-                    "kind": "control_scheduled",
-                    "slot": slot,
-                    "time_s": avail,
-                    "effective_s": effective_s,
-                    "source_record": rec["id"],
-                }
-            )
+            known_control_ids = {
+                str(item.get("id")) for item in new_state.pending_controls
+            } | {str(item.get("id")) for item in new_state.effective_controls}
+            if ctrl["id"] not in known_control_ids:
+                new_state.pending_controls.append(ctrl)
+                new_controls.append(ctrl)
+                step_events.append(
+                    {
+                        "kind": "control_scheduled",
+                        "slot": slot,
+                        "time_s": avail,
+                        "effective_s": effective_s,
+                        "source_record": rec["id"],
+                    }
+                )
 
     # 1) Optical input for this slot (cold-start vacuum unless supplied).
     raw_input = plan.initial_inputs.get(slot)
@@ -992,23 +1017,28 @@ def advance_engineering(
                 "effective_s": effective_s,
                 "config_version": "engineering_v1",
             }
-            new_state.pending_controls.append(ctrl)
-            new_controls.append(ctrl)
-            step_events.append(
-                {
-                    "kind": "control_scheduled",
-                    "slot": slot,
-                    "time_s": avail,
-                    "effective_s": effective_s,
-                    "source_record": rec["id"],
-                }
-            )
+            known_control_ids = {
+                str(item.get("id")) for item in new_state.pending_controls
+            } | {str(item.get("id")) for item in new_state.effective_controls}
+            if ctrl["id"] not in known_control_ids:
+                new_state.pending_controls.append(ctrl)
+                new_controls.append(ctrl)
+                step_events.append(
+                    {
+                        "kind": "control_scheduled",
+                        "slot": slot,
+                        "time_s": avail,
+                        "effective_s": effective_s,
+                        "source_record": rec["id"],
+                    }
+                )
 
     # Controls whose effective time falls within this slot are applied to the
     # slot being processed (recorded here); remove them once effective <= t_end.
     newly_effective = [c for c in new_state.pending_controls if c["effective_s"] <= t_end]
     for ctrl in newly_effective:
-        new_state.effective_controls.append(dict(ctrl))
+        if not any(c.get("id") == ctrl["id"] for c in new_state.effective_controls):
+            new_state.effective_controls.append(dict(ctrl))
         new_state.pending_controls = [
             c for c in new_state.pending_controls if c["id"] != ctrl["id"]
         ]

@@ -10,6 +10,7 @@ the location and reason.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -17,12 +18,16 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from cvsim.tdm.digitizer import AdcSpec, DigitizerError
 from cvsim.tdm.errors import TdmError
 from cvsim.tdm.network_io import NetworkDesign
 from cvsim.tdm.receiver import ReceiverDecision, resolve_receiver
 
 ENGINEERING_VERSION = "engineering_v1"
+ENGINEERING_VERSION_V2 = "engineering_v2"
+_SUPPORTED_ENGINEERING_VERSIONS = (ENGINEERING_VERSION, ENGINEERING_VERSION_V2)
 PROJECT_SCHEMA = "engineering_project_v1"
+PROJECT_SCHEMA_V2 = "engineering_project_v2"
 _UNIT_SCALE = {"s": 1.0, "ms": 1e-3, "us": 1e-6, "ns": 1e-9, "ps": 1e-12}
 
 
@@ -63,6 +68,146 @@ def _reject_unknown(mapping: Mapping[str, Any], allowed: set[str], location: str
         raise EngineeringError(
             f"不支持的字段 {sorted(unknown)}", code="unsupported_field", location=location
         )
+
+
+_ADC_FIELDS = {
+    "bits",
+    "vmin",
+    "vmax",
+    "encoding",
+    "thresholds",
+    "saturation",
+    "delivery_latency_s",
+    "source",
+    "schema",
+    "note",
+}
+# Receiver binding keys consumed by the engineering/Lab layer, not by the
+# receiver resolver itself.
+_RECEIVER_ENGINEERING_ONLY_KEYS = frozenset({"unit", "adc", "waveform", "signal_kind"})
+
+
+def parse_receiver_adc(raw: Any, *, location: str = "engineering.receivers") -> dict[str, Any]:
+    """Strictly validate a receiver ADC spec before any coercion.
+
+    Returns the canonical mapping (defaults filled, thresholds as a list).
+    Booleans, fractional bit counts, invalid full-scale ranges, unknown fields
+    and non-boolean saturation flags are rejected instead of being coerced.
+    """
+    loc = f"{location}.adc"
+    if not isinstance(raw, Mapping):
+        raise EngineeringError("adc 必须是对象", code="invalid_type", location=loc)
+    unknown = set(raw) - _ADC_FIELDS
+    if unknown:
+        raise EngineeringError(
+            f"ADC 规格含未知字段 {sorted(unknown)}", code="unsupported_field", location=loc
+        )
+    for required in ("bits", "vmin", "vmax"):
+        if raw.get(required) is None:
+            raise EngineeringError(
+                f"ADC 规格缺少 {required}", code="missing_field", location=f"{loc}.{required}"
+            )
+    bits = raw["bits"]
+    if isinstance(bits, bool) or not isinstance(bits, int):
+        raise EngineeringError(
+            "bits 必须是整数（拒绝布尔与小数）", code="invalid_type", location=f"{loc}.bits"
+        )
+    if bits < 1:
+        raise EngineeringError("bits 必须为正整数", code="invalid_value", location=f"{loc}.bits")
+    vmin = _finite(raw["vmin"], f"{loc}.vmin")
+    vmax = _finite(raw["vmax"], f"{loc}.vmax")
+    if vmax <= vmin:
+        raise EngineeringError("ADC 量程要求 vmax > vmin", code="invalid_value", location=loc)
+    saturation = raw.get("saturation", True)
+    if not isinstance(saturation, bool):
+        raise EngineeringError(
+            "saturation 必须是布尔值", code="invalid_type", location=f"{loc}.saturation"
+        )
+    delivery_latency = _finite(
+        raw.get("delivery_latency_s", 0.0), f"{loc}.delivery_latency_s", nonneg=True
+    )
+    encoding = raw.get("encoding", "synthetic_equal_width")
+    if not isinstance(encoding, str):
+        raise EngineeringError(
+            "encoding 必须是字符串", code="invalid_type", location=f"{loc}.encoding"
+        )
+    raw_thresholds = raw.get("thresholds", ())
+    if isinstance(raw_thresholds, (str, bytes)) or not isinstance(raw_thresholds, (list, tuple)):
+        raise EngineeringError(
+            "thresholds 必须是数组", code="invalid_type", location=f"{loc}.thresholds"
+        )
+    thresholds = [_finite(item, f"{loc}.thresholds[{i}]") for i, item in enumerate(raw_thresholds)]
+    if encoding != "explicit_device_codebook" and thresholds:
+        raise EngineeringError(
+            "thresholds 仅用于 explicit_device_codebook 编码",
+            code="invalid_value",
+            location=f"{loc}.thresholds",
+        )
+    source = raw.get("source", "synthetic")
+    if not isinstance(source, str):
+        raise EngineeringError("source 必须是字符串", code="invalid_type", location=f"{loc}.source")
+    try:
+        spec = AdcSpec(
+            bits=bits,
+            vmin=vmin,
+            vmax=vmax,
+            encoding=encoding,
+            thresholds=tuple(thresholds),
+            saturation=saturation,
+            delivery_latency_s=delivery_latency,
+            source=source,
+        )
+    except DigitizerError as exc:
+        raise EngineeringError(str(exc), code="invalid_value", location=loc) from exc
+    return {
+        "bits": int(spec.bits),
+        "vmin": float(spec.vmin),
+        "vmax": float(spec.vmax),
+        "encoding": spec.encoding,
+        "thresholds": [float(v) for v in spec.thresholds],
+        "saturation": bool(spec.saturation),
+        "delivery_latency_s": float(spec.delivery_latency_s),
+        "source": spec.source,
+    }
+
+
+def _validate_voltage_calibration(chain: Mapping[str, Any], location: str) -> None:
+    """ADC codes represent volts; the chain must declare a voltage calibration."""
+    loc = f"{location}.adc"
+    if chain.get("unit") != "V":
+        raise EngineeringError(
+            "ADC 量化电压，接收链必须声明 unit=V 并提供单管响应度与跨阻增益（缺电压标定）",
+            code="missing_voltage_calibration",
+            location=f"{location}.unit",
+        )
+    electronic = chain.get("electronic", {})
+    has_gain = isinstance(electronic, Mapping) and (
+        electronic.get("transimpedance_ohm") is not None
+        or electronic.get("gain_v_per_a") is not None
+    )
+    if not has_gain:
+        raise EngineeringError(
+            "ADC 链路缺电压标定：需要 electronic.transimpedance_ohm 或 gain_v_per_a",
+            code="missing_voltage_calibration",
+            location=f"{location}.electronic",
+        )
+    for pd in ("pd_minus", "pd_plus"):
+        port = chain.get(pd, {})
+        if not isinstance(port, Mapping) or port.get("responsivity_a_per_w") is None:
+            raise EngineeringError(
+                f"ADC 链路缺电压标定：{pd} 需要绝对响应度 responsivity_a_per_w",
+                code="missing_voltage_calibration",
+                location=f"{location}.{pd}",
+            )
+        _finite(port["responsivity_a_per_w"], f"{location}.{pd}.responsivity_a_per_w", nonneg=True)
+    if electronic.get("transimpedance_ohm") is not None:
+        _finite(
+            electronic["transimpedance_ohm"],
+            f"{location}.electronic.transimpedance_ohm",
+            nonneg=True,
+        )
+    if electronic.get("gain_v_per_a") is not None:
+        _finite(electronic["gain_v_per_a"], f"{location}.electronic.gain_v_per_a", nonneg=True)
 
 
 @dataclass(frozen=True)
@@ -183,9 +328,9 @@ def parse_engineering(raw: Mapping[str, Any] | None) -> EngineeringSpec:
         "engineering",
     )
     version = raw.get("version", ENGINEERING_VERSION)
-    if version != ENGINEERING_VERSION:
+    if version not in _SUPPORTED_ENGINEERING_VERSIONS:
         raise EngineeringError(
-            f"未知工程版本 {version!r}，仅支持 {ENGINEERING_VERSION}",
+            f"未知工程版本 {version!r}，仅支持 {', '.join(_SUPPORTED_ENGINEERING_VERSIONS)}",
             code="unsupported_version",
             location="engineering.version",
         )
@@ -339,15 +484,25 @@ def parse_engineering(raw: Mapping[str, Any] | None) -> EngineeringSpec:
                     code="incompatible_chain",
                     location=f"{loc}.{required}",
                 )
-        if chain.get("signal_kind", "optical") != "optical":
+        signal_kind = chain.get("signal_kind", "optical")
+        if not isinstance(signal_kind, str):
+            raise EngineeringError(
+                "signal_kind 必须是字符串", code="invalid_type", location=f"{loc}.signal_kind"
+            )
+        if signal_kind != "optical":
             raise EngineeringError(
                 "接收链输入信号种类必须为 optical",
                 code="incompatible_chain",
                 location=f"{loc}.signal_kind",
             )
+        waveform_flag = chain.get("waveform", True)
+        if not isinstance(waveform_flag, bool):
+            raise EngineeringError(
+                "waveform 必须是布尔值", code="invalid_type", location=f"{loc}.waveform"
+            )
         # Missing frequency response: waveform/ADC chains must declare a 3 dB
         # bandwidth in the electronic or photodiode model.
-        wants_waveform = bool(chain.get("waveform", True)) or "adc" in chain
+        wants_waveform = waveform_flag or "adc" in chain
         if wants_waveform:
             electronic = chain.get("electronic", {})
             has_bw = isinstance(electronic, Mapping) and "bandwidth_hz" in electronic
@@ -367,6 +522,11 @@ def parse_engineering(raw: Mapping[str, Any] | None) -> EngineeringSpec:
                 code="invalid_unit",
                 location=f"{loc}.unit",
             )
+        if "adc" in chain and chain["adc"] is not None:
+            chain["adc"] = parse_receiver_adc(chain["adc"], location=loc)
+            _validate_voltage_calibration(chain, loc)
+        elif "adc" in chain:
+            del chain["adc"]
         receivers[str(recv_id)] = chain
 
     # --- windows / delivery / storage -------------------------------------
@@ -417,6 +577,17 @@ def parse_engineering(raw: Mapping[str, Any] | None) -> EngineeringSpec:
     for i, item in enumerate(slot_controls):
         if not isinstance(item, Mapping):
             raise EngineeringError("必须是对象", location=f"engineering.slot_controls[{i}]")
+        # P7B isolation: a delivered public window driving the optical network
+        # through a nonzero linear gain / arbitrary offset is not expressible
+        # by the current TDM slot scheduler; only the legacy fixed phase-flip
+        # engineering pipeline control remains available.
+        if any(key in item for key in ("gain", "offset", "linear_control")):
+            raise EngineeringError(
+                "工程读数闭环前馈（公开积分窗经非零线性增益驱动后续光学事件）"
+                "需要修改核心调度架构，当前已隔离，不在本版本开放",
+                code="engineering_feedback_unavailable",
+                location=f"engineering.slot_controls[{i}]",
+            )
         _reject_unknown(
             item, {"slot", "effective_s", "target", "flip_phase"}, f"engineering.slot_controls[{i}]"
         )
@@ -424,7 +595,7 @@ def parse_engineering(raw: Mapping[str, Any] | None) -> EngineeringSpec:
             _finite(item["effective_s"], f"engineering.slot_controls[{i}].effective_s")
 
     canonical = {
-        "version": ENGINEERING_VERSION,
+        "version": version,
         "time_base": time_base,
         "delays": delays,
         "lo": lo,
@@ -436,7 +607,7 @@ def parse_engineering(raw: Mapping[str, Any] | None) -> EngineeringSpec:
     if slot_controls:
         canonical["slot_controls"] = [dict(item) for item in slot_controls]
     return EngineeringSpec(
-        version=ENGINEERING_VERSION,
+        version=version,
         time_base=time_base,
         delays=delays,
         lo=lo,
@@ -454,6 +625,15 @@ def pack_engineering_project(
     """Wrap a v1/v2 optical project with an optional engineering config."""
     if engineering is None or engineering == {}:
         return dict(project)
+    if (
+        isinstance(engineering, Mapping)
+        and engineering.get("version", ENGINEERING_VERSION) != ENGINEERING_VERSION
+    ):
+        raise EngineeringError(
+            "engineering_v2 需要信号图项目入口 pack_signal_project",
+            code="unsupported_version",
+            location="engineering.version",
+        )
     # Validate the engineering block without touching the optical project.
     parse_engineering(engineering)
     return {
@@ -469,6 +649,12 @@ def unpack_engineering_project(
     """Split an engineering project back into the lossless optical project."""
     if not isinstance(document, Mapping):
         raise EngineeringError("document must be a mapping")
+    if document.get("schema") == PROJECT_SCHEMA_V2:
+        raise EngineeringError(
+            "engineering_project_v2 需要新入口 unpack_signal_project；旧入口拒绝且不修改原文件",
+            code="unsupported_version",
+            location="project.schema",
+        )
     if document.get("schema") != PROJECT_SCHEMA:
         return dict(document), None
     _reject_unknown(document, {"schema", "project", "engineering"}, "project")
@@ -479,6 +665,132 @@ def unpack_engineering_project(
     if engineering is not None:
         parse_engineering(engineering)
     return dict(project), (None if engineering is None else dict(engineering))
+
+
+def _graph_physical_refs(graph: Any) -> set[str]:
+    refs: set[str] = set()
+    for dev in graph.devices:
+        if dev.physical_ref:
+            refs.add(str(dev.physical_ref))
+        for value in dev.physical_map.values():
+            if isinstance(value, str) and value:
+                refs.add(value)
+    for definition in graph.definitions:
+        for dev in definition.devices:
+            if dev.physical_ref:
+                refs.add(str(dev.physical_ref))
+            for value in dev.physical_map.values():
+                if isinstance(value, str) and value:
+                    refs.add(value)
+        for value in definition.physical_map.values():
+            if isinstance(value, str) and value:
+                refs.add(value)
+    for binding in graph.bindings:
+        refs.add(str(binding.physical_instance))
+    return refs
+
+
+def pack_signal_project(
+    project: Mapping[str, Any],
+    engineering: Mapping[str, Any],
+    signal_graph: Any,
+) -> dict[str, Any]:
+    """Wrap a project, ``engineering_v2`` and a ``signal_graph_v1`` losslessly.
+
+    New graph devices and the old shortcut receiver configuration must not
+    define the same physical receiver chain twice.
+    """
+    from cvsim.tdm.signal_graph import SignalGraph, dump_signal_graph, parse_signal_graph
+
+    if not isinstance(engineering, Mapping):
+        raise EngineeringError("engineering 必须是对象", location="engineering")
+    if engineering.get("version") != ENGINEERING_VERSION_V2:
+        raise EngineeringError(
+            "信号图项目要求 engineering.version = engineering_v2",
+            code="unsupported_version",
+            location="engineering.version",
+        )
+    parse_engineering(engineering)
+    parsed = (
+        signal_graph
+        if isinstance(signal_graph, SignalGraph)
+        else parse_signal_graph(signal_graph)
+    )
+    shortcuts = set((engineering.get("receivers") or {}).keys())
+    overlap = sorted(shortcuts & _graph_physical_refs(parsed))
+    if overlap:
+        raise EngineeringError(
+            f"信号图与旧快捷配置重复定义物理接收链 {overlap}",
+            code="duplicate_chain_definition",
+            location="signal_graph",
+        )
+    return {
+        "schema": PROJECT_SCHEMA_V2,
+        "project": copy.deepcopy(dict(project)),
+        "engineering": copy.deepcopy(dict(engineering)),
+        "signal_graph": dump_signal_graph(parsed),
+    }
+
+
+def unpack_signal_project(
+    document: Mapping[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any] | None, Any | None]:
+    """Split a v1/v2 engineering project into project, config and graph.
+
+    v1 graph-less documents take the original path and return ``None`` for the
+    graph.  v2 documents validate both ``engineering_v2`` and ``signal_graph``
+    strictly; callers keep the original document unchanged on rejection.
+    """
+    from cvsim.tdm.signal_graph import SignalGraph, parse_signal_graph
+
+    if not isinstance(document, Mapping):
+        raise EngineeringError("document must be a mapping")
+    schema = document.get("schema")
+    if schema == PROJECT_SCHEMA:
+        project, engineering = unpack_engineering_project(document)
+        return project, engineering, None
+    if schema != PROJECT_SCHEMA_V2:
+        raise EngineeringError(
+            f"不支持的项目格式 {schema!r}，需要 {PROJECT_SCHEMA} 或 {PROJECT_SCHEMA_V2}",
+            code="unsupported_version",
+            location="project.schema",
+        )
+    allowed = {"schema", "project", "engineering", "signal_graph", "note"}
+    unknown = set(map(str, document)) - allowed
+    if unknown:
+        raise EngineeringError(
+            f"engineering_project_v2 含未知字段 {sorted(unknown)}",
+            code="unsupported_field",
+            location="project",
+        )
+    project_doc = document.get("project")
+    if not isinstance(project_doc, Mapping):
+        raise EngineeringError("缺少 project", location="project")
+    engineering_doc = document.get("engineering")
+    if not isinstance(engineering_doc, Mapping):
+        raise EngineeringError("缺少 engineering", location="engineering")
+    project_v2: dict[str, Any] = dict(project_doc)
+    engineering_v2: dict[str, Any] = dict(engineering_doc)
+    if engineering_v2.get("version") != ENGINEERING_VERSION_V2:
+        raise EngineeringError(
+            "engineering_project_v2 要求 engineering.version = engineering_v2",
+            code="unsupported_version",
+            location="engineering.version",
+        )
+    parse_engineering(engineering_v2)
+    raw_graph = document.get("signal_graph")
+    if not isinstance(raw_graph, Mapping):
+        raise EngineeringError("缺少 signal_graph", code="missing_field", location="signal_graph")
+    parsed_graph: SignalGraph = parse_signal_graph(raw_graph)
+    shortcuts = set((engineering_v2.get("receivers") or {}).keys())
+    overlap = sorted(shortcuts & _graph_physical_refs(parsed_graph))
+    if overlap:
+        raise EngineeringError(
+            f"信号图与旧快捷配置重复定义物理接收链 {overlap}",
+            code="duplicate_chain_definition",
+            location="signal_graph",
+        )
+    return copy.deepcopy(project_v2), copy.deepcopy(engineering_v2), parsed_graph
 
 
 def _source_path_for(
@@ -507,6 +819,9 @@ def _capabilities(
     has_abs = (
         all(
             d.available_outputs.get("photocurrent", {}).get("available", False)
+            and d.available_outputs.get("internal_photodiode_current", {}).get(
+                "available", False
+            )
             for d in decisions.values()
         )
         if has_receivers
@@ -631,9 +946,12 @@ def bind_engineering(
             "design_id": design.design_id,
             "revision": design.revision,
         }
-        # ``unit`` selects the requested engineering output in the Lab layer;
-        # the receiver resolver only accepts its own binding fields.
-        resolved_chain = {k: v for k, v in merged.items() if k != "unit"}
+        # ``unit``/``adc``/``waveform``/``signal_kind`` are validated here and
+        # consumed by the Lab layer; the receiver resolver only accepts its own
+        # binding fields.
+        resolved_chain = {
+            k: v for k, v in merged.items() if k not in _RECEIVER_ENGINEERING_ONLY_KEYS
+        }
         decision = resolve_receiver(resolved_chain, effective, requested_outputs=None)
         bound_receivers[recv_id] = decision
         source_paths[recv_id] = _source_path_for(recv_id, source_map, inst.get("source_path"))

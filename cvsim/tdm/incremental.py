@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -25,6 +25,11 @@ import numpy as np
 
 from cvsim.tdm import runtime
 from cvsim.tdm._validation import is_int
+from cvsim.tdm.budget import (
+    enforce_incremental_budget,
+    estimate_incremental_memory,
+    estimate_state_footprint,
+)
 from cvsim.tdm.compiler import Plan, PlannedEvent, compile_network
 from cvsim.tdm.config import (
     EventLog,
@@ -33,7 +38,7 @@ from cvsim.tdm.config import (
     config_fingerprint,
     validate_config,
 )
-from cvsim.tdm.errors import TdmError
+from cvsim.tdm.errors import BudgetError, TdmError
 from cvsim.tdm.measurement import MeasurementRecord
 from cvsim.tdm.moments import MomentResult
 from cvsim.tdm.network import Network, network_fingerprint
@@ -55,6 +60,8 @@ __all__ = [
     "IncrementalError",
     "IncrementalResult",
     "IncrementalRunner",
+    "IncrementalStreamResult",
+    "run_incremental_stream",
     "compare_runs",
     "compute_invalidation",
     "dependency_key",
@@ -639,6 +646,7 @@ class _Timeline:
     events: tuple[EventLog, ...]
     moment_results: tuple[MomentResult, ...]
     metrics: dict[str, Any]
+    snapshot_report: dict[str, Any] = field(default_factory=dict)
 
 
 def _resolve_checkpoint_slots(
@@ -678,11 +686,62 @@ def _run_timeline(
     checkpoint_slots: Iterable[int] | None = None,
     cache: IncrementalCache | None = None,
     snapshot_namespace: str | None = None,
+    snapshot_budget_bytes: int | None = None,
+    snapshot_policy: str = "latest",
 ) -> _Timeline:
     if isinstance(slots, bool) or not isinstance(slots, int) or slots < 0:
         raise IncrementalError("slots must be a non-negative integer")
+    if snapshot_budget_bytes is not None and (
+        isinstance(snapshot_budget_bytes, bool)
+        or not isinstance(snapshot_budget_bytes, int)
+        or snapshot_budget_bytes < 0
+    ):
+        raise IncrementalError("snapshot_budget_bytes must be a non-negative integer")
+    if snapshot_policy not in {"latest", "earliest"}:
+        raise IncrementalError("snapshot_policy must be 'latest' or 'earliest'")
     resolved_checkpoints = _resolve_checkpoint_slots(slots, checkpoint_slots)
     wanted = set(resolved_checkpoints)
+    preflight = estimate_incremental_memory(
+        plan,
+        config,
+        slots=slots,
+        checkpoint_slots=resolved_checkpoints,
+        snapshot_budget_bytes=snapshot_budget_bytes,
+        snapshot_policy=snapshot_policy,
+    )
+    enforce_incremental_budget(preflight, config.budget_bytes)
+    snapshot_sizes: dict[int, int] = {}
+    snapshots_evicted: set[int] = set()
+    snapshot_bytes_retained = 0
+
+    def remember(slot: int) -> None:
+        nonlocal snapshot_bytes_retained
+        if cache is None or snapshot_namespace is None:
+            return
+        footprint = estimate_state_footprint(state)["state_bytes"]
+        if snapshot_budget_bytes is not None:
+            if footprint > snapshot_budget_bytes:
+                raise BudgetError(
+                    f"incremental snapshot at slot {slot} needs {footprint} bytes > "
+                    f"snapshot budget {snapshot_budget_bytes} bytes"
+                )
+            if snapshot_policy == "earliest":
+                if snapshot_bytes_retained + footprint > snapshot_budget_bytes:
+                    snapshots_evicted.add(slot)
+                    return
+            else:
+                while (
+                    snapshot_sizes
+                    and snapshot_bytes_retained + footprint > snapshot_budget_bytes
+                ):
+                    victim = min(snapshot_sizes)
+                    snapshot_bytes_retained -= snapshot_sizes.pop(victim)
+                    cache.snapshots.pop((snapshot_namespace, victim), None)
+                    snapshots_evicted.add(victim)
+        cache.remember_snapshot((snapshot_namespace, slot), state)
+        snapshot_sizes[slot] = int(footprint)
+        snapshot_bytes_retained += int(footprint)
+
     state = runtime.initialize(plan, config)
     records_by_slot: dict[int, list[MeasurementRecord]] = {}
     events_by_slot: dict[int, list[EventLog]] = {}
@@ -694,8 +753,8 @@ def _run_timeline(
     readouts: dict[Any, float | complex] = {}
     metrics: dict[str, Any] = {}
     for slot in range(slots):
-        if slot in wanted and cache is not None and snapshot_namespace is not None:
-            cache.remember_snapshot((snapshot_namespace, slot), state)
+        if slot in wanted:
+            remember(slot)
         step = runtime.step_slot(plan, state)
         state = step.state
         records_by_slot[slot] = list(step.records)
@@ -709,8 +768,17 @@ def _run_timeline(
         for item in step.slices:
             slices[(item.slot, item.stage)] = item
         metrics = dict(step.metrics)
-    if slots in wanted and cache is not None and snapshot_namespace is not None:
-        cache.remember_snapshot((snapshot_namespace, slots), state)
+    if slots in wanted:
+        remember(slots)
+    snapshot_report = {
+        "requested_slots": sorted(resolved_checkpoints),
+        "retained_slots": sorted(snapshot_sizes),
+        "evicted_slots": sorted(snapshots_evicted),
+        "retained_bytes": int(snapshot_bytes_retained),
+        "snapshot_budget_bytes": snapshot_budget_bytes,
+        "snapshot_policy": snapshot_policy,
+        "budget_preflight": preflight,
+    }
     return _Timeline(
         plan=plan,
         config=config,
@@ -726,6 +794,7 @@ def _run_timeline(
         events=tuple(all_events),
         moment_results=tuple(all_moments),
         metrics=metrics,
+        snapshot_report=snapshot_report,
     )
 
 
@@ -1115,6 +1184,8 @@ class IncrementalRunner:
         cache: IncrementalCache | None = None,
         checkpoint_slots: Iterable[int] | None = None,
         enabled: bool = True,
+        snapshot_budget_bytes: int | None = None,
+        snapshot_policy: str = "latest",
     ) -> None:
         if not isinstance(plan, Plan):
             raise IncrementalError("plan must be a compiled Plan")
@@ -1136,13 +1207,21 @@ class IncrementalRunner:
             checkpoint_slots=resolved_checkpoints,
             cache=self.cache,
             snapshot_namespace=self._snapshot_namespace,
+            snapshot_budget_bytes=snapshot_budget_bytes,
+            snapshot_policy=snapshot_policy,
         )
         self._timeline = timeline
         self._checkpoint_slots = resolved_checkpoints
+        self._snapshot_report = dict(timeline.snapshot_report)
 
     @property
     def checkpoints(self) -> tuple[int, ...]:
         return self._checkpoint_slots
+
+    def snapshot_report(self) -> dict[str, Any]:
+        """Report which requested snapshots were retained under the budget."""
+
+        return dict(self._snapshot_report)
 
     @property
     def base_result(self) -> IncrementalResult:
@@ -1486,3 +1565,200 @@ class IncrementalRunner:
         elif resolved["new_plan"].version != self.plan.version:
             cache_misses.append("plan_cache")
         return cache_hits, cache_misses
+
+
+@dataclass
+class IncrementalStreamResult:
+    """Summary of a batched incremental timeline run.
+
+    Records, events and moment results are delivered exactly once through the
+    caller's batch callback and are not retained here, so the result stays
+    bounded by the state, retained snapshots and small counters.
+    """
+
+    mode: str
+    slots: int
+    state: RunState
+    metrics: dict[str, Any]
+    snapshots: dict[int, RunState]
+    snapshot_report: dict[str, Any]
+    accounting: dict[str, Any]
+    budget_preflight: dict[str, Any]
+
+
+def run_incremental_stream(
+    plan: Plan,
+    config: RunConfig,
+    *,
+    slots: int,
+    on_batch: Callable[[dict[str, Any]], None],
+    batch_size: int = 1,
+    checkpoint_slots: Iterable[int] | None = None,
+    snapshot_budget_bytes: int | None = None,
+    snapshot_policy: str = "latest",
+    queries: Sequence[Any] | None = None,
+    cache: IncrementalCache | None = None,
+) -> IncrementalStreamResult:
+    """Run a base timeline with batched record/event/moment consumption.
+
+    Every executed slot's records, events and moment results are delivered
+    exactly once in batches of ``batch_size`` slots.  The full return mode
+    (``IncrementalRunner``) is unchanged; this path omits the retained
+    timeline/result archives and keeps checkpoints within the snapshot budget.
+    The budget is enforced before ``runtime.initialize`` allocates state.
+    """
+
+    if not isinstance(plan, Plan):
+        raise IncrementalError("plan must be a compiled Plan")
+    if isinstance(slots, bool) or not isinstance(slots, int) or slots < 1:
+        raise IncrementalError("slots must be a positive integer")
+    if not callable(on_batch):
+        raise IncrementalError("on_batch must be callable")
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise IncrementalError("batch_size must be a positive integer")
+    if snapshot_budget_bytes is not None and (
+        isinstance(snapshot_budget_bytes, bool)
+        or not isinstance(snapshot_budget_bytes, int)
+        or snapshot_budget_bytes < 0
+    ):
+        raise IncrementalError("snapshot_budget_bytes must be a non-negative integer")
+    if snapshot_policy not in {"latest", "earliest"}:
+        raise IncrementalError("snapshot_policy must be 'latest' or 'earliest'")
+    validate_config(plan, config)
+    resolved_checkpoints = _resolve_checkpoint_slots(slots, checkpoint_slots)
+    wanted = set(resolved_checkpoints)
+    preflight = estimate_incremental_memory(
+        plan,
+        config,
+        slots=slots,
+        checkpoint_slots=resolved_checkpoints,
+        snapshot_budget_bytes=snapshot_budget_bytes,
+        snapshot_policy=snapshot_policy,
+        retain_timeline=False,
+        retain_result=False,
+        queries=queries,
+    )
+    enforce_incremental_budget(preflight, config.budget_bytes)
+    if queries:
+        from cvsim.tdm.moments import initialize_moments
+
+        state = initialize_moments(plan, config, queries)
+    else:
+        state = runtime.initialize(plan, config)
+    snapshots: dict[int, RunState] = {}
+    snapshot_sizes: dict[int, int] = {}
+    snapshots_evicted: set[int] = set()
+    snapshot_bytes_retained = 0
+
+    namespace = (
+        _snapshot_namespace(dependency_key(plan, config, slots=slots))
+        if cache is not None
+        else None
+    )
+
+    def retain_snapshot(slot: int) -> None:
+        nonlocal snapshot_bytes_retained
+        if slot not in wanted:
+            return
+        footprint = estimate_state_footprint(state)["state_bytes"]
+        if snapshot_budget_bytes is not None:
+            if footprint > snapshot_budget_bytes:
+                raise BudgetError(
+                    f"incremental snapshot at slot {slot} needs {footprint} bytes > "
+                    f"snapshot budget {snapshot_budget_bytes} bytes"
+                )
+            if snapshot_policy == "earliest":
+                if snapshot_bytes_retained + footprint > snapshot_budget_bytes:
+                    snapshots_evicted.add(slot)
+                    return
+            else:
+                while (
+                    snapshots
+                    and snapshot_bytes_retained + footprint > snapshot_budget_bytes
+                ):
+                    victim = min(snapshots)
+                    snapshot_bytes_retained -= snapshot_sizes.pop(victim)
+                    snapshots.pop(victim)
+                    snapshots_evicted.add(victim)
+                    if cache is not None and namespace is not None:
+                        cache.snapshots.pop((namespace, victim), None)
+        snapshots[slot] = state.copy()
+        snapshot_sizes[slot] = int(footprint)
+        snapshot_bytes_retained += int(footprint)
+        if cache is not None and namespace is not None:
+            cache.remember_snapshot((namespace, slot), state)
+
+    batch_records: list[MeasurementRecord] = []
+    batch_events: list[EventLog] = []
+    batch_moments: list[MomentResult] = []
+    batch_start = 0
+    records_delivered = 0
+    events_delivered = 0
+    moments_delivered = 0
+    batches = 0
+    metrics: dict[str, Any] = {}
+
+    def flush(end_slot: int) -> None:
+        nonlocal batch_start, records_delivered, events_delivered
+        nonlocal moments_delivered, batches
+        if end_slot <= batch_start:
+            return
+        payload = {
+            "start_slot": batch_start,
+            "end_slot": end_slot,
+            "records": tuple(batch_records),
+            "events": tuple(batch_events),
+            "moment_results": tuple(batch_moments),
+            "metrics": dict(metrics),
+        }
+        on_batch(payload)
+        records_delivered += len(batch_records)
+        events_delivered += len(batch_events)
+        moments_delivered += len(batch_moments)
+        batches += 1
+        batch_records.clear()
+        batch_events.clear()
+        batch_moments.clear()
+        batch_start = end_slot
+
+    for slot in range(slots):
+        retain_snapshot(slot)
+        step = runtime.step_slot(plan, state)
+        state = step.state
+        batch_records.extend(step.records)
+        batch_events.extend(step.events)
+        batch_moments.extend(step.moment_results)
+        metrics = dict(step.metrics)
+        if (slot + 1) % batch_size == 0:
+            flush(slot + 1)
+    retain_snapshot(slots)
+    flush(slots)
+    snapshot_report = {
+        "requested_slots": sorted(resolved_checkpoints),
+        "retained_slots": sorted(snapshots),
+        "evicted_slots": sorted(snapshots_evicted),
+        "retained_bytes": int(snapshot_bytes_retained),
+        "snapshot_budget_bytes": snapshot_budget_bytes,
+        "snapshot_policy": snapshot_policy,
+    }
+    accounting = {
+        "slots": slots,
+        "batch_size": batch_size,
+        "batches": batches,
+        "records_delivered": records_delivered,
+        "events_delivered": events_delivered,
+        "moment_results_delivered": moments_delivered,
+        "records_retained": 0,
+        "events_retained": 0,
+        "moment_results_retained": 0,
+    }
+    return IncrementalStreamResult(
+        mode="stream",
+        slots=slots,
+        state=state,
+        metrics=metrics,
+        snapshots=snapshots,
+        snapshot_report=snapshot_report,
+        accounting=accounting,
+        budget_preflight=preflight,
+    )

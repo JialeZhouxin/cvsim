@@ -174,3 +174,119 @@ def test_engineering_does_not_import_lab() -> None:
 
     source = Path(eng.__file__).read_text(encoding="utf-8")
     assert "cvsim.lab" not in source
+
+
+P7 = Path(__file__).parent / "fixtures" / "p7"
+
+
+def _p7_doc() -> dict:
+    return json.loads((P7 / "adc_voltage_project.json").read_text(encoding="utf-8"))
+
+
+def test_adc_receiver_binding_strict_fields_and_fingerprint() -> None:
+    doc = _p7_doc()
+    design = parse_design(doc["project"])
+    spec = parse_engineering(doc["engineering"])
+    adc = spec.receivers["hd"]["adc"]
+    assert adc == {
+        "bits": 8,
+        "vmin": -5.0,
+        "vmax": 5.0,
+        "encoding": "synthetic_equal_width",
+        "thresholds": [],
+        "saturation": True,
+        "delivery_latency_s": 2e-9,
+        "source": "synthetic",
+    }
+    plan = bind_engineering(spec, design, {})
+    assert plan.bound_receivers["hd"].actual_model == "strong_lo_linear_v1"
+    base_fp = plan.fingerprint
+    assert len(base_fp) == 64
+
+    # waveform/signal_kind/unit/adc are validated here, not by resolve_receiver.
+    eng = copy.deepcopy(doc["engineering"])
+    eng["receivers"]["hd"]["waveform"] = True
+    eng["receivers"]["hd"]["signal_kind"] = "optical"
+    plan_wave = bind_engineering(parse_engineering(eng), design, {})
+    assert plan_wave.bound_receivers["hd"].actual_model == "strong_lo_linear_v1"
+
+    # ADC parameters are part of the engineering fingerprint.
+    changed_bits = copy.deepcopy(doc["engineering"])
+    changed_bits["receivers"]["hd"]["adc"]["bits"] = 10
+    assert bind_engineering(parse_engineering(changed_bits), design, {}).fingerprint != base_fp
+    changed_latency = copy.deepcopy(doc["engineering"])
+    changed_latency["receivers"]["hd"]["adc"]["delivery_latency_s"] = 0.0
+    assert (
+        bind_engineering(parse_engineering(changed_latency), design, {}).fingerprint != base_fp
+    )
+    changed_range = copy.deepcopy(doc["engineering"])
+    changed_range["receivers"]["hd"]["adc"]["vmax"] = 10.0
+    assert bind_engineering(parse_engineering(changed_range), design, {}).fingerprint != base_fp
+
+    # Explicit device codebook is accepted when thresholds are valid.
+    explicit = copy.deepcopy(doc["engineering"])
+    explicit["receivers"]["hd"]["adc"]["encoding"] = "explicit_device_codebook"
+    explicit["receivers"]["hd"]["adc"]["thresholds"] = [
+        -5.0 + i * (10.0 / 256) for i in range(257)
+    ]
+    parsed = parse_engineering(explicit)
+    assert len(parsed.receivers["hd"]["adc"]["thresholds"]) == 257
+    assert bind_engineering(parsed, design, {}).bound_receivers["hd"]
+
+
+@pytest.mark.parametrize(
+    ("mutate", "code"),
+    [
+        (lambda c, a: c.pop("unit"), "missing_voltage_calibration"),
+        (
+            lambda c, a: c.__setitem__("unit", "normalized_quadrature"),
+            "missing_voltage_calibration",
+        ),
+        (lambda c, a: c.__setitem__("unit", "A"), "missing_voltage_calibration"),
+        (lambda c, a: c["electronic"].pop("transimpedance_ohm"), "missing_voltage_calibration"),
+        (lambda c, a: c["pd_minus"].pop("responsivity_a_per_w"), "missing_voltage_calibration"),
+        (lambda c, a: a.__setitem__("bits", True), "invalid_type"),
+        (lambda c, a: a.__setitem__("bits", 8.0), "invalid_type"),
+        (lambda c, a: a.__setitem__("bits", "8"), "invalid_type"),
+        (lambda c, a: a.__setitem__("bits", 0), "invalid_value"),
+        (lambda c, a: a.__setitem__("vmin", True), "invalid_type"),
+        (lambda c, a: a.__setitem__("vmax", -5.0), "invalid_value"),
+        (lambda c, a: a.__setitem__("vmin", float("nan")), "invalid_value"),
+        (lambda c, a: a.__setitem__("mystery", 1), "unsupported_field"),
+        (lambda c, a: a.pop("vmax"), "missing_field"),
+        (lambda c, a: a.__setitem__("saturation", "yes"), "invalid_type"),
+        (lambda c, a: a.__setitem__("delivery_latency_s", -1e-9), "invalid_value"),
+        (lambda c, a: a.__setitem__("delivery_latency_s", True), "invalid_type"),
+        (lambda c, a: a.__setitem__("encoding", "mystery"), "invalid_value"),
+        (lambda c, a: a.__setitem__("thresholds", [-1.0, 1.0]), "invalid_value"),
+        (lambda c, a: c.__setitem__("waveform", "yes"), "invalid_type"),
+        (lambda c, a: c.__setitem__("signal_kind", 1), "invalid_type"),
+    ],
+)
+def test_adc_receiver_rejects_invalid_fields(mutate, code: str) -> None:
+    doc = _p7_doc()
+    eng = copy.deepcopy(doc["engineering"])
+    chain = eng["receivers"]["hd"]
+    mutate(chain, chain["adc"])
+    with pytest.raises(EngineeringError) as exc:
+        parse_engineering(eng)
+    assert exc.value.code == code
+    assert exc.value.location
+
+
+def test_adc_explicit_codebook_threshold_validation() -> None:
+    doc = _p7_doc()
+    eng = copy.deepcopy(doc["engineering"])
+    adc = eng["receivers"]["hd"]["adc"]
+    adc["encoding"] = "explicit_device_codebook"
+    # Wrong count.
+    adc["thresholds"] = [-5.0, 0.0, 5.0]
+    with pytest.raises(EngineeringError) as exc:
+        parse_engineering(eng)
+    assert exc.value.code == "invalid_value"
+    # Non-monotonic thresholds of correct length.
+    adc["thresholds"] = [-5.0 + i * (10.0 / 256) for i in range(257)]
+    adc["thresholds"][3] = adc["thresholds"][2]
+    with pytest.raises(EngineeringError) as exc:
+        parse_engineering(eng)
+    assert exc.value.code == "invalid_value"

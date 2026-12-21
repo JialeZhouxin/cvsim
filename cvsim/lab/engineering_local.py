@@ -16,7 +16,7 @@ import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -28,6 +28,7 @@ from cvsim.lab.engineering_run import (
     advance_lab_engineering,
     build_response_model,
     initialize_lab_engineering_state,
+    prepare_engineering_run,
     serialize_lab_state,
 )
 from cvsim.tdm.digitizer import AdcSpec
@@ -37,7 +38,7 @@ from cvsim.tdm.engineering_runtime import (
     advance_engineering,
     initialize_engineering_state,
 )
-from cvsim.tdm.errors import TdmError
+from cvsim.tdm.errors import BudgetError, TdmError
 from cvsim.tdm.response import ResponseError, ResponsePlan, ResponseState, initialize_response
 from cvsim.tdm.timebase import SampleClock, sample_times
 
@@ -49,6 +50,7 @@ _ALLOWED_OVERRIDE_KEYS = {
     "adc",
     "quantized",
     "points_per_slot",
+    "reset_history",
 }
 
 
@@ -111,6 +113,612 @@ def _validate_range(start_slot: int, stop_slot: int) -> tuple[int, int]:
     if stop_slot <= start_slot:
         raise LocalRefinementError("stop_slot must be greater than start_slot")
     return int(start_slot), int(stop_slot)
+
+
+def _window_list_from_change(raw: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    raw_windows = raw.get("windows")
+    raw_window = raw.get("window")
+    if raw_windows is None and isinstance(raw_window, Mapping):
+        return [copy.deepcopy(dict(raw_window))]
+    if raw_windows is None:
+        return None
+    if isinstance(raw_windows, (str, bytes)) or not isinstance(raw_windows, Sequence):
+        raise LocalRefinementError(
+            "windows 变更必须是窗口对象数组", code="invalid_windows"
+        )
+    out: list[dict[str, Any]] = []
+    for index, item in enumerate(raw_windows):
+        if not isinstance(item, Mapping):
+            raise LocalRefinementError(
+                f"windows[{index}] 必须是对象", code="invalid_windows"
+            )
+        name = item.get("name")
+        if not isinstance(name, str) or not name:
+            raise LocalRefinementError(
+                f"windows[{index}] 缺少 name", code="invalid_windows"
+            )
+        out.append(copy.deepcopy(dict(item)))
+    return out
+
+
+def resolve_window_change_bindings(
+    bindings: Sequence[Mapping[str, Any]],
+    raw_change: Mapping[str, Any],
+    windows_new: Sequence[Mapping[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, dict[str, Any]]]]:
+    """Resolve which compiled window source devices a window change targets.
+
+    Returns the selected bindings and ``{window_source_device: {window_name:
+    new_window}}`` updates.  Same-named windows from different source devices
+    require explicit binding/target/channel/source disambiguation.
+    """
+
+    new_by_name: dict[str, dict[str, Any]] = {}
+    for item in windows_new:
+        if not isinstance(item, Mapping):
+            raise LocalRefinementError("窗口定义必须是对象", code="invalid_windows")
+        name = str(item.get("name", "")).strip()
+        if not name:
+            raise LocalRefinementError("窗口定义缺少 name", code="invalid_windows")
+        new_by_name[name] = copy.deepcopy(dict(item))
+    if not new_by_name:
+        raise LocalRefinementError(
+            "窗口变更需要至少一个窗口定义", code="invalid_change"
+        )
+    normalized = [dict(b) for b in bindings if isinstance(b, Mapping)]
+    if not normalized:
+        return [], {}
+    binding_id = raw_change.get("binding_id")
+    target = raw_change.get("target")
+    channel = raw_change.get("channel")
+    source_device = raw_change.get("window_source_device")
+    explicit_target = binding_id is not None or target is not None
+    if binding_id is not None:
+        selected = [
+            b
+            for b in normalized
+            if str(b.get("binding_id")) == str(binding_id)
+            and str(b.get("window_name")) in new_by_name
+        ]
+    elif target is not None:
+        selected = [
+            b
+            for b in normalized
+            if f"{b.get('physical_leaf')}.{b.get('param')}" == str(target)
+            and str(b.get("window_name")) in new_by_name
+        ]
+    else:
+        selected = [
+            b for b in normalized if str(b.get("window_name")) in new_by_name
+        ]
+    if channel is not None:
+        selected = [b for b in selected if str(b.get("channel")) == str(channel)]
+    if source_device is not None:
+        selected = [
+            b
+            for b in selected
+            if str(b.get("window_source_device")) == str(source_device)
+        ]
+    if not selected:
+        if explicit_target:
+            raise LocalRefinementError(
+                "控制窗变更没有匹配任何工程控制绑定",
+                code="unknown_control_target",
+                details={
+                    "binding_id": binding_id,
+                    "target": target,
+                    "bindings": [b.get("binding_id") for b in normalized],
+                },
+            )
+        raise LocalRefinementError(
+            "新窗口定义没有覆盖任何已绑定的控制窗",
+            code="unsupported_feedback_combination",
+            details={
+                "bound_windows": sorted(
+                    {str(b.get("window_name")) for b in normalized}
+                ),
+                "windows": sorted(new_by_name),
+            },
+        )
+    for name in new_by_name:
+        selected_sources = {
+            str(b.get("window_source_device"))
+            for b in selected
+            if str(b.get("window_name")) == name
+            and b.get("window_source_device") is not None
+        }
+        all_sources = {
+            str(b.get("window_source_device"))
+            for b in normalized
+            if str(b.get("window_name")) == name
+            and b.get("window_source_device") is not None
+        }
+        ambiguous = len(selected_sources) > 1 or (
+            not explicit_target
+            and channel is None
+            and source_device is None
+            and len(all_sources) > 1
+        )
+        if ambiguous:
+            raise LocalRefinementError(
+                f"窗口 {name!r} 来自多个来源设备，请明确 binding_id、target、"
+                "channel 或 window_source_device",
+                code="ambiguous_window_source",
+                details={
+                    "window_name": name,
+                    "sources": sorted(selected_sources or all_sources),
+                    "binding_ids": [
+                        b.get("binding_id")
+                        for b in selected
+                        if str(b.get("window_name")) == name
+                    ],
+                },
+            )
+    updates: dict[str, dict[str, dict[str, Any]]] = {}
+    for binding in selected:
+        name = str(binding.get("window_name"))
+        source = binding.get("window_source_device")
+        if not source:
+            raise LocalRefinementError(
+                "编译计划缺少窗口来源设备，无法定位实际积分器",
+                code="unknown_control_window",
+                details={"window_name": name, "binding_id": binding.get("binding_id")},
+            )
+        updates.setdefault(str(source), {})[name] = copy.deepcopy(new_by_name[name])
+    if not updates:
+        raise LocalRefinementError(
+            "编译计划缺少窗口来源设备，无法定位实际积分器",
+            code="unknown_control_window",
+            details={"windows": sorted(new_by_name)},
+        )
+    affected: list[dict[str, Any]] = []
+    for binding in normalized:
+        source = str(binding.get("window_source_device") or "")
+        name = str(binding.get("window_name") or "")
+        if source in updates and name in updates[source]:
+            affected.append(binding)
+    return affected, updates
+
+
+def build_feedback_run_variant(
+    run: PreparedEngineeringRun,
+    prepared: Any,
+    raw_change: Mapping[str, Any],
+    *,
+    change: Mapping[str, Any] | None = None,
+) -> tuple[PreparedEngineeringRun, dict[str, Any]]:
+    """Build a derived engineering run for a frozen-config change.
+
+    The parent run and its stored config are never mutated.  The variant is
+    re-prepared through the normal preparation path so fingerprints,
+    calibration, channels and signal-plan bindings are rebuilt consistently.
+    """
+    from cvsim.tdm.network_io import dump_design
+    from cvsim.tdm.signal_compiler import compile_signal_graph
+    from cvsim.tdm.signal_graph import parse_signal_graph
+
+    if not isinstance(run, PreparedEngineeringRun):
+        raise LocalRefinementError("run must be PreparedEngineeringRun")
+    stored = run.stored_config
+    if not isinstance(stored, Mapping):
+        raise LocalRefinementError("engineering run missing stored config")
+    config_raw = copy.deepcopy(dict(stored.get("config", {}) or {}))
+    graph_initial = stored.get("signal_graph")
+    graph_raw: dict[str, Any] | None = (
+        cast(dict[str, Any], copy.deepcopy(dict(graph_initial)))
+        if isinstance(graph_initial, Mapping)
+        else None
+    )
+    graph_mutated = False
+    old_signal_plan = getattr(run, "signal_plan", None)
+    old_receivers = set(getattr(old_signal_plan, "receiver_chains", {}) or {})
+    meta: dict[str, Any] = {
+        "variant_kind": None,
+        "changed_channels": [],
+        "changed_windows": [],
+        "control_binding": None,
+        "rebuilt_calibration": True,
+        "parent_config_hash": str(run.stored_config_hash),
+        "parent_fingerprint": str(run.engineering_fingerprint),
+    }
+    kind = str((change or raw_change).get("kind", raw_change.get("kind", ""))).lower()
+    if not kind:
+        kind = str(raw_change.get("change_kind", "")).lower()
+    # Support callers passing a structured summary/raw change with kind aliases.
+    windows_new = _window_list_from_change(raw_change)
+    if kind in {"window", "offline_window", "rewindow", "control_window"} and windows_new:
+        bindings_for_windows = list(
+            getattr(old_signal_plan, "window_control_bindings", ()) or ()
+        )
+        if not bindings_for_windows:
+            # Legacy single-chain projects have no compiled binding evidence and
+            # keep the historical name-based global template merge.
+            old_windows = [dict(w) for w in (run.spec.windows or ())]
+            template_updates = {
+                str(item.get("name")): copy.deepcopy(item)
+                for item in windows_new
+                if isinstance(item, Mapping) and item.get("name")
+            }
+            merged_global: list[dict[str, Any]] = []
+            seen_names: set[str] = set()
+            for item in old_windows:
+                name = str(item.get("name"))
+                if name in template_updates:
+                    merged_global.append(copy.deepcopy(template_updates[name]))
+                    seen_names.add(name)
+                else:
+                    merged_global.append(copy.deepcopy(item))
+            for name, item in template_updates.items():
+                if name not in seen_names:
+                    merged_global.append(copy.deepcopy(item))
+            config_raw["windows"] = merged_global
+        if graph_raw is not None:
+            graph_copy = copy.deepcopy(graph_raw)
+            updated_devices = 0
+            if bindings_for_windows:
+                _selected, updates = resolve_window_change_bindings(
+                    bindings_for_windows, raw_change, windows_new
+                )
+                for dev in graph_copy.get("devices", []) or []:
+                    if not isinstance(dev, dict) or dev.get("kind") != "integrator":
+                        continue
+                    dev_id = str(dev.get("id"))
+                    pending_updates = updates.get(dev_id)
+                    if not pending_updates:
+                        continue
+                    params = dev.setdefault("params", {})
+                    if not isinstance(params, dict):
+                        continue
+                    old_integ_windows = [
+                        copy.deepcopy(dict(w))
+                        for w in (params.get("windows") or [])
+                        if isinstance(w, Mapping)
+                    ]
+                    new_integ_windows: list[dict[str, Any]] = []
+                    applied: set[str] = set()
+                    for item in old_integ_windows:
+                        name = str(item.get("name"))
+                        if name in pending_updates:
+                            new_integ_windows.append(
+                                copy.deepcopy(pending_updates[name])
+                            )
+                            applied.add(name)
+                        else:
+                            new_integ_windows.append(item)
+                    for name, spec in pending_updates.items():
+                        if name not in applied:
+                            new_integ_windows.append(copy.deepcopy(spec))
+                    params["windows"] = new_integ_windows
+                    updated_devices += 1
+            else:
+                # Legacy requests without compiled control bindings keep the
+                # historical single-chain behavior.
+                for dev in graph_copy.get("devices", []) or []:
+                    if isinstance(dev, dict) and dev.get("kind") == "integrator":
+                        params = dev.setdefault("params", {})
+                        if isinstance(params, dict):
+                            params["windows"] = [
+                                copy.deepcopy(w) for w in windows_new
+                            ]
+                            updated_devices += 1
+            if updated_devices:
+                graph_raw = graph_copy
+                graph_mutated = True
+        meta["variant_kind"] = "control_window"
+        meta["changed_windows"] = [
+            str(w.get("name")) for w in windows_new
+        ]
+    if kind in {"readout", "receiver", "detector", "engineering"}:
+        channel_id = raw_change.get("channel")
+        patch = raw_change.get("patch")
+        if not isinstance(channel_id, str) or not channel_id:
+            raise LocalRefinementError(
+                "readout 变更需要 channel", code="invalid_change"
+            )
+        if not isinstance(patch, Mapping):
+            raise LocalRefinementError(
+                "readout 变更需要 patch 对象", code="invalid_change"
+            )
+        receivers = config_raw.get("receivers")
+        if not isinstance(receivers, dict) or channel_id not in receivers:
+            raise LocalRefinementError(
+                f"实验中没有接收链 {channel_id!r}", code="unknown_channel"
+            )
+        chain = receivers[channel_id]
+        if not isinstance(chain, dict):
+            raise LocalRefinementError("接收链配置无效", code="invalid_config")
+        old_chain = copy.deepcopy(chain)
+        changed_fields: list[str] = []
+        if "bandwidth_hz" in patch:
+            bandwidth = patch["bandwidth_hz"]
+            if isinstance(bandwidth, bool) or not isinstance(bandwidth, (int, float)):
+                raise LocalRefinementError(
+                    "bandwidth_hz 必须是实数", code="invalid_change"
+                )
+            bandwidth = float(bandwidth)
+            if not math.isfinite(bandwidth) or bandwidth <= 0.0:
+                raise LocalRefinementError(
+                    "bandwidth_hz 必须为正", code="invalid_change"
+                )
+            electronic = chain.setdefault("electronic", {})
+            if not isinstance(electronic, dict):
+                raise LocalRefinementError("electronic 配置无效", code="invalid_config")
+            old_bw = electronic.get("bandwidth_hz")
+            electronic["bandwidth_hz"] = bandwidth
+            chain_in_signal_plan = channel_id in getattr(
+                old_signal_plan, "receiver_chains", {}
+            )
+            if graph_raw is not None and (graph_mutated or chain_in_signal_plan):
+                graph_copy = copy.deepcopy(graph_raw)
+                updated_filters = 0
+                for dev in graph_copy.get("devices", []) or []:
+                    if not isinstance(dev, dict) or dev.get("kind") != "linear_filter":
+                        continue
+                    params = dev.get("params")
+                    if not isinstance(params, dict):
+                        continue
+                    if (
+                        channel_id in old_receivers
+                        or old_bw is None
+                        or params.get("fc_hz") == old_bw
+                    ):
+                        params["fc_hz"] = bandwidth
+                        updated_filters += 1
+                if updated_filters:
+                    graph_raw = graph_copy
+                    graph_mutated = True
+            changed_fields.append("bandwidth_hz")
+        if "adc" in patch:
+            adc_raw = patch["adc"]
+            if adc_raw is None:
+                chain.pop("adc", None)
+            elif isinstance(adc_raw, Mapping):
+                from cvsim.tdm.engineering import parse_receiver_adc
+
+                try:
+                    chain["adc"] = parse_receiver_adc(adc_raw, location="readout_patch")
+                except Exception as exc:  # noqa: BLE001
+                    raise LocalRefinementError(
+                        f"ADC 变更无效：{exc}", code="invalid_adc_override"
+                    ) from exc
+            else:
+                raise LocalRefinementError(
+                    "adc 必须是对象或 null", code="invalid_adc_override"
+                )
+            changed_fields.append("adc")
+        if "quantized" in patch:
+            chain["quantized"] = bool(patch["quantized"])
+            changed_fields.append("quantized")
+        if "clock" in patch:
+            clock_patch = patch["clock"]
+            if not isinstance(clock_patch, Mapping):
+                raise LocalRefinementError("clock 变更必须是对象", code="invalid_change")
+            time_base = config_raw.setdefault("time_base", {})
+            if not isinstance(time_base, dict):
+                raise LocalRefinementError("time_base 配置无效", code="invalid_config")
+            if "sample_rate_hz" in clock_patch:
+                rate = float(clock_patch["sample_rate_hz"])
+                if not math.isfinite(rate) or rate <= 0.0:
+                    raise LocalRefinementError("sample_rate_hz 必须为正", code="invalid_change")
+                time_base["sample_rate_hz"] = rate
+                time_base.pop("slot_period_s", None)
+            if "period_s" in clock_patch:
+                time_base["slot_period_s"] = float(clock_patch["slot_period_s"])
+                time_base.pop("sample_rate_hz", None)
+            if "origin_s" in clock_patch:
+                time_base["origin_s"] = float(clock_patch["origin_s"])
+            changed_fields.append("clock")
+        if "reset_history" in patch:
+            changed_fields.append("reset_history")
+        meta["variant_kind"] = "readout"
+        meta["changed_channels"] = [channel_id]
+        meta["changed_fields"] = changed_fields
+        meta["channel_changed"] = {
+            "channel": channel_id,
+            "old": {
+                "bandwidth_hz": (
+                    old_chain.get("electronic", {}) or {}
+                ).get("bandwidth_hz"),
+                "adc": old_chain.get("adc"),
+            },
+            "new": {
+                "bandwidth_hz": (
+                    chain.get("electronic", {}) or {}
+                ).get("bandwidth_hz"),
+                "adc": chain.get("adc"),
+            },
+        }
+    if kind in {"control_delay", "delay_control", "feedback_delay"}:
+        bindings = list(getattr(old_signal_plan, "window_control_bindings", ()) or ())
+        if not bindings:
+            raise LocalRefinementError(
+                "实验没有工程窗口控制绑定，不能修改控制延迟",
+                code="feedback_unavailable",
+            )
+        binding_id = raw_change.get("binding_id")
+        target = raw_change.get("target")
+        selected: Mapping[str, Any] | None = None
+        for item in bindings:
+            if binding_id is not None and str(item.get("binding_id")) == str(binding_id):
+                selected = item
+                break
+            if target is not None and (
+                f"{item.get('physical_leaf')}.{item.get('param')}" == str(target)
+            ):
+                selected = item
+                break
+        if selected is None:
+            if binding_id is not None or target is not None:
+                raise LocalRefinementError(
+                    "未知的工程控制绑定", code="unknown_policy_target"
+                )
+            unique = {
+                (
+                    str(item.get("physical_leaf")),
+                    str(item.get("param")),
+                    str(item.get("binding_id")),
+                )
+                for item in bindings
+            }
+            if len(unique) != 1:
+                raise LocalRefinementError(
+                    "存在多个工程控制绑定，请指定 binding_id 或 target",
+                    code="ambiguous_control_target",
+                )
+            selected = bindings[0]
+        if graph_raw is None:
+            raise LocalRefinementError(
+                "控制延迟变更需要信号图配置", code="feedback_unavailable"
+            )
+        graph_copy = copy.deepcopy(graph_raw)
+        device_by_id = {
+            str(dev.get("id")): dev
+            for dev in graph_copy.get("devices", []) or []
+            if isinstance(dev, dict)
+        }
+        driver_id = selected.get("target_device")
+        controller_id = selected.get("controller_device")
+        if "computation_delay_s" in raw_change:
+            raw_value = raw_change.get("computation_delay_s")
+            value = float(cast(Any, raw_value if raw_value is not None else 0.0))
+            if not math.isfinite(value) or value < 0.0:
+                raise LocalRefinementError(
+                    "computation_delay_s 不能为负", code="invalid_change"
+                )
+            dev = device_by_id.get(str(controller_id))
+            if dev is None:
+                raise LocalRefinementError(
+                    f"找不到控制器器件 {controller_id!r}",
+                    code="unknown_control_target",
+                )
+            dev.setdefault("params", {})["computation_delay_s"] = value
+        delay_keys = (
+            "driver_delay_s",
+            "delay_s",
+            "value",
+            "control_delay_s",
+        )
+        if any(key in raw_change for key in delay_keys):
+            if "driver_delay_s" in raw_change:
+                value = float(cast(Any, raw_change.get("driver_delay_s")))
+            elif "delay_s" in raw_change:
+                value = float(cast(Any, raw_change.get("delay_s")))
+            elif "control_delay_s" in raw_change:
+                value = float(cast(Any, raw_change.get("control_delay_s")))
+                dev_c = device_by_id.get(str(controller_id))
+                if dev_c is not None:
+                    dev_c.setdefault("params", {})["computation_delay_s"] = 0.0
+            else:
+                value = float(cast(Any, raw_change.get("value")))
+            if not math.isfinite(value) or value < 0.0:
+                raise LocalRefinementError(
+                    "driver_delay_s 不能为负", code="invalid_change"
+                )
+            dev = device_by_id.get(str(driver_id))
+            if dev is None:
+                raise LocalRefinementError(
+                    f"找不到驱动器件 {driver_id!r}",
+                    code="unknown_control_target",
+                )
+            dev.setdefault("params", {})["delay_s"] = value
+        graph_raw = graph_copy
+        graph_mutated = True
+        meta["variant_kind"] = "control_delay"
+        meta["control_binding"] = dict(selected)
+        meta["changed_fields"] = [key for key in delay_keys if key in raw_change]
+    if kind in {"control_gain", "controller_gain"}:
+        bindings = list(getattr(old_signal_plan, "window_control_bindings", ()) or ())
+        if not bindings:
+            raise LocalRefinementError(
+                "实验没有工程窗口控制绑定，不能修改控制器增益",
+                code="feedback_unavailable",
+            )
+        selected = bindings[0]
+        binding_id = raw_change.get("binding_id")
+        target = raw_change.get("target")
+        for item in bindings:
+            if binding_id is not None and str(item.get("binding_id")) == str(binding_id):
+                selected = item
+                break
+            if target is not None and (
+                f"{item.get('physical_leaf')}.{item.get('param')}" == str(target)
+            ):
+                selected = item
+                break
+        if graph_raw is None:
+            raise LocalRefinementError(
+                "控制器增益变更需要信号图配置", code="feedback_unavailable"
+            )
+        graph_copy = copy.deepcopy(graph_raw)
+        controller_id = selected.get("controller_device")
+        for dev in graph_copy.get("devices", []) or []:
+            if isinstance(dev, dict) and str(dev.get("id")) == str(controller_id):
+                params = dev.setdefault("params", {})
+                if "gain" in raw_change:
+                    params["gain"] = float(cast(Any, raw_change["gain"]))
+                if "offset" in raw_change:
+                    params["offset"] = float(cast(Any, raw_change["offset"]))
+        graph_raw = graph_copy
+        graph_mutated = True
+        meta["variant_kind"] = "control_gain"
+        meta["control_binding"] = dict(selected)
+    if meta["variant_kind"] is None:
+        raise LocalRefinementError(
+            f"不支持的冻结工程配置变更类型 {kind!r}", code="unsupported_change_kind"
+        )
+    new_receiver_chains: dict[str, Any] = {}
+    if graph_raw is not None:
+        compile_bindings = None
+        if run.project is not None and getattr(run.project, "flat", None) is not None:
+            try:
+                compile_bindings = run.project.flat.source_map.to_dict()
+            except Exception:  # noqa: BLE001
+                compile_bindings = None
+        compiled_plan = compile_signal_graph(
+            parse_signal_graph(copy.deepcopy(graph_raw)),
+            prepared.setting_runs[0].plan,
+            bindings=compile_bindings,
+        )
+        new_receiver_chains = copy.deepcopy(compiled_plan.receiver_chains)
+        if compiled_plan.windows:
+            config_raw["windows"] = [copy.deepcopy(w) for w in compiled_plan.windows]
+    receivers = config_raw.setdefault("receivers", {})
+    if not isinstance(receivers, dict):
+        raise LocalRefinementError("工程配置 receivers 无效", code="invalid_config")
+    # Signal-graph chains are recompiled by prepare_engineering_run; keep only
+    # the legacy shortcut chains in config_raw to avoid double definitions.
+    for cid in old_receivers | set(new_receiver_chains):
+        receivers.pop(cid, None)
+    config_raw.pop("slot_controls", None)
+    base_design = copy.deepcopy(dump_design(prepared.design))
+    settings = copy.deepcopy(dict(prepared.settings))
+    try:
+        variant = prepare_engineering_run(
+            base_design,
+            settings,
+            engineering=config_raw,
+            signal_graph=copy.deepcopy(graph_raw) if graph_raw is not None else None,
+        )
+    except Exception as exc:  # noqa: BLE001
+        code = getattr(exc, "code", "invalid_derived_config")
+        raise LocalRefinementError(
+            f"派生工程配置准备失败：{exc}", code=code
+        ) from exc
+    variant_signal_plan = getattr(variant, "signal_plan", None)
+    meta.update(
+        {
+            "variant_fingerprint": str(variant.engineering_fingerprint),
+            "variant_identity": str(variant.identity),
+            "variant_prepared_fingerprint": str(variant.prepared.fingerprint),
+            "variant_config_hash": str(variant.stored_config_hash),
+            "variant_signal_plan_fingerprint": (
+                str(variant_signal_plan.fingerprint)
+                if variant_signal_plan is not None
+                else None
+            ),
+        }
+    )
+    return variant, meta
 
 
 def _samples_for_slot(
@@ -263,12 +871,27 @@ def _apply_channel_overrides(
                 f"{clock.actual_period_s} 不一致",
                 code="response_clock_incompatible",
             )
-        if clock is not base.clock and _grid_changed(
+        channel_grid_changed = clock is not base.clock and _grid_changed(
             base.clock, clock, start_slot, stop_slot, period
-        ):
+        )
+        if channel_grid_changed:
             grid_changed = True
-        if "clock" in raw or "response_plan" in raw:
+            # A changed sample grid makes the old sample cursor incompatible
+            # with the new clock indices; re-align by resetting this channel.
+            # Same-grid model changes carry the compatible filter state.
             reset_channels.append(cid)
+        if "reset_history" in raw:
+            if not isinstance(raw["reset_history"], bool):
+                raise LocalRefinementError(
+                    f"{cid}: reset_history override must be a bool",
+                    code="invalid_reset_history_override",
+                )
+            # Only an explicit reset clears the causal filter/delay history.
+            # A clock or response model change must carry the compatible state
+            # and rely on the caller to provide enough history (or fall back
+            # to slot 0) instead of silently discarding the tail.
+            if raw["reset_history"]:
+                reset_channels.append(cid)
         if "quantized" in raw and not isinstance(raw["quantized"], bool):
             raise LocalRefinementError(
                 f"{cid}: quantized override must be a bool",
@@ -280,6 +903,16 @@ def _apply_channel_overrides(
         )
         if "adc" in raw:
             adc_raw = raw["adc"]
+            if adc_raw is not None and raw.get("quantized") is False:
+                raise LocalRefinementError(
+                    f"{cid}: adc 与 quantized=false 语义冲突",
+                    code="invalid_quantized_override",
+                )
+            if adc_raw is None and raw.get("quantized") is True:
+                raise LocalRefinementError(
+                    f"{cid}: adc=null 与 quantized=true 语义冲突",
+                    code="invalid_quantized_override",
+                )
             if adc_raw is None:
                 adc_dict = None
                 quantized = False
@@ -301,6 +934,11 @@ def _apply_channel_overrides(
                     f"{cid}: adc override must be an AdcSpec, mapping or None",
                     code="invalid_adc_override",
                 )
+        if quantized and adc_dict is None:
+            raise LocalRefinementError(
+                f"{cid}: quantized=true 需要有效的 ADC 配置",
+                code="invalid_quantized_override",
+            )
         response_changed = response_plan is not base.response_plan
         if "response_model" in raw:
             if "response_plan" in raw:
@@ -951,3 +1589,72 @@ def full_engineering_feedback(
         mode="full_reference",
         fallback_reason=None,
     )
+
+
+def estimate_lab_state_bytes(state: LabEngineeringState) -> int:
+    """Conservative copy-size estimate for a lab engineering checkpoint."""
+
+    payload = json.dumps(
+        serialize_lab_state(state),
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return len(payload.encode("utf-8")) + 1024
+
+
+def retain_lab_checkpoints(
+    checkpoints: Mapping[int, LabEngineeringState],
+    *,
+    budget_bytes: int,
+    policy: str = "latest",
+) -> tuple[dict[int, LabEngineeringState], dict[str, Any]]:
+    """Copy selected checkpoints while keeping retained copies within budget.
+
+    The caller's checkpoint mapping is never mutated.  A budget too small for
+    even one requested checkpoint is rejected before copying; otherwise the
+    newest (or earliest) slots that fit are retained and the evicted slots are
+    reported explicitly so local refinement can fall back to a full run.
+    """
+
+    if isinstance(budget_bytes, bool) or not isinstance(budget_bytes, int) or budget_bytes < 0:
+        raise LocalRefinementError("checkpoint budget must be a non-negative integer")
+    if policy not in {"latest", "earliest"}:
+        raise LocalRefinementError("checkpoint policy must be 'latest' or 'earliest'")
+    requested = sorted(checkpoints)
+    sizes = {slot: estimate_lab_state_bytes(checkpoints[slot]) for slot in requested}
+    if not requested:
+        return {}, {
+            "requested_slots": [],
+            "retained_slots": [],
+            "evicted_slots": [],
+            "retained_bytes": 0,
+            "budget_bytes": int(budget_bytes),
+            "policy": policy,
+        }
+    order = list(reversed(requested)) if policy == "latest" else list(requested)
+    chosen: list[int] = []
+    used = 0
+    for slot in order:
+        if used + sizes[slot] <= budget_bytes:
+            chosen.append(slot)
+            used += sizes[slot]
+    if not chosen:
+        smallest = min(sizes[slot] for slot in requested)
+        raise BudgetError(
+            f"checkpoint budget {budget_bytes} bytes cannot hold one snapshot "
+            f"(smallest estimate {smallest} bytes)"
+        )
+    retained_slots = sorted(chosen)
+    retained = {slot: checkpoints[slot].copy() for slot in retained_slots}
+    evicted = [slot for slot in requested if slot not in set(retained_slots)]
+    report = {
+        "requested_slots": requested,
+        "retained_slots": retained_slots,
+        "evicted_slots": evicted,
+        "retained_bytes": int(used),
+        "sizes_bytes": {str(slot): int(sizes[slot]) for slot in requested},
+        "budget_bytes": int(budget_bytes),
+        "policy": policy,
+    }
+    return retained, report

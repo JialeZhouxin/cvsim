@@ -1,0 +1,339 @@
+{
+  "browser": "Edg/159.0.4402.72",
+  "viewport": {
+    "width": 1440,
+    "height": 1000
+  },
+  "isolation": {
+    "port": 58679,
+    "cdp_port": 58680,
+    "run_root": ".probe-p81-e2-20261220",
+    "experiment_db": ".probe-p81-e2-20261220\\experiments.db",
+    "local_dir": ".probe-p81-e2-20261220\\local",
+    "report_dir": ".probe-p81-e2-20261220\\reports"
+  },
+  "type_error_screenshot": "cvsim-p8-signal-error.png",
+  "paused": {
+    "completed_slots": 39,
+    "commit_id": "b9e8189952314be9bbd2bd313ec547e7",
+    "statuses": [
+      "applied",
+      "pending_delivery"
+    ]
+  },
+  "timeline": {
+    "first_effective_slot": 2,
+    "applied_controls": 58,
+    "statuses": [
+      "applied",
+      "pending_delivery"
+    ],
+    "window0": {
+      "calibration_version": "synthetic-v1",
+      "detector": "homodyne",
+      "exact_analog": false,
+      "name": "slot",
+      "quantized": true,
+      "reason": null,
+      "reference_plane": "adc_input",
+      "start_s": 0,
+      "stop_s": 4e-8,
+      "triggers_control": true,
+      "unit": "voltage",
+      "valid": true,
+      "value": 0.3208007812499999,
+      "weights": [
+        0.0125,
+        0.025000000000000005,
+        0.024999999999999994,
+        0.025000000000000005,
+        0.025000000000000005,
+        0.024999999999999994,
+        0.024999999999999994,
+        0.025000000000000015,
+        0.024999999999999974,
+        0.025000000000000015,
+        0.025000000000000015,
+        0.024999999999999974,
+        0.025000000000000015,
+        0.025000000000000015,
+        0.024999999999999974,
+        0.024999999999999974,
+        0.025000000000000057,
+        0.024999999999999974,
+        0.024999999999999974,
+        0.025000000000000057,
+        0.024999999999999974,
+        0.024999999999999974,
+        0.025000000000000057,
+        0.024999999999999974,
+        0.024999999999999974,
+        0.025000000000000057,
+        0.024999999999999894,
+        0.025000000000000057,
+        0.025000000000000057,
+        0.024999999999999974,
+        0.024999999999999974,
+        0.024999999999999894,
+        0.025000000000000223,
+        0.024999999999999894,
+        0.024999999999999894,
+        0.025000000000000223,
+        0.024999999999999894,
+        0.024999999999999894,
+        0.025000000000000223,
+        0.03749999999999984
+      ]
+    }
+  },
+  "timeline_export": {
+    "source": {
+      "experiment_id": "signal-probe",
+      "branch": "main",
+      "branch_id": "signal-probe/main",
+      "commit_id": "117fd90af8d54aebaeefe73eb7a2cdc4",
+      "setting": "default",
+      "repeat": 0,
+      "period_s": 4e-8,
+      "generated_from": "branch_status",
+      "report_id": null
+    },
+    "first_effective_slot": 2,
+    "instructions": 62,
+    "policy_versions": [
+      "window_control_policy_v1"
+    ]
+  },
+  "window_recompute": {
+    "report_id": "1dfeb275763fa255c36a3d0055f0959f",
+    "new_experiment_id": "signal-probe~r~ui-recompute-mxvvddab-dzvt-2",
+    "parent_commit": "117fd90af8d54aebaeefe73eb7a2cdc4",
+    "comparison_rows": 6
+  },
+  "screenshot": "cvsim-p8-signal-panel.png",
+  "dual_chain_screenshot": "cvsim-p8-1-dual-chain.png",
+  "console": {
+    "errors": [],
+    "console": [],
+    "external": []
+  },
+  "checks": [
+    {
+      "name": "boot: 网络工作台、信号器件库四类与工程/分析面板加载",
+      "ok": true,
+      "detail": "{\"groups\":[\"optical\",\"analog\",\"digital\",\"control\"],\"itemCount\":16,\"sample\":\"共享本振源lo_source▶ out·光·optical_field\",\"hasMeta\":true}"
+    },
+    {
+      "name": "build: 从光学器件库放置两路非零相干光、相移器与两个零差接收链并接线",
+      "ok": true,
+      "detail": "{\"srcA\":\"coherent\",\"srcB\":\"coherent_2\",\"pm\":\"phase\",\"hdA\":\"homodyne\",\"hdB\":\"homodyne_2\",\"alphaB\":{\"re\":\"0.5\",\"im\":\"0.2\"}}"
+    },
+    {
+      "name": "engineering: HD1 配置响应度 2e-8 A/W 与 8 位 ±5V ADC",
+      "ok": true,
+      "detail": "{\"device\":\"homodyne\",\"pdMinus\":\"2e-8\",\"pdPlus\":\"2e-8\",\"adcEnabled\":true,\"adcBits\":\"8\",\"adcVmin\":\"-5\",\"adcVmax\":\"5\"}"
+    },
+    {
+      "name": "expanded: 展开 HD1 为 11 个独立器件、绑定物理叶与目标相移器并通过闭环校验",
+      "ok": true,
+      "detail": "{\"dev\":{\"lo\":\"homodyne_lo\",\"mix\":\"homodyne_mix\",\"pdm\":\"homodyne_pdm\",\"pdp\":\"homodyne_pdp\",\"diff\":\"homodyne_diff\",\"tia\":\"homodyne_tia\",\"filt\":\"homodyne_filt\",\"adc\":\"homodyne_adc\",\"integ\":\"homodyne_integ\",\"ctrl\":\"homodyne_ctrl\",\"drv\":\"homodyne_drv\"},\"ids\":[\"homodyne_lo\",\"homodyne_mix\",\"homodyne_pdm\",\"homodyne_pdp\",\"homodyne_diff\",\"homodyne_tia\",\"homodyne_filt\",\"homodyne_adc\",\"homodyne_integ\",\"homodyne_ctrl\",\"homodyne_drv\"],\"bindings\":[\"homodyne_b_sig: homodyne_mix.signal ↔ homodyne.in删除\",\"homodyne_b_phase: homodyne_drv.out ↔ phase.theta删除\"],\"capabilities\":[\"sampled\",\"predictable_moments\",\"posterior\",\"feedforward\",\"internal_photocurrent\",\"readout\",\"engineering_window_control\",\"visible_posterior\"]}"
+    },
+    {
+      "name": "ports: 画布与检查器展示端口名称、方向、类型与单位",
+      "ok": true,
+      "detail": "{\"portLabel\":{\"labels\":[\"◀ signal·光·optical_field\",\"◀ lo·光·optical_field\",\"▶ diff·光·optical_field\",\"▶ sum·光·optical_field\"],\"direction\":\"in\",\"signal\":\"optical\",\"unit\":\"optical_field\",\"title\":\"homodyne_mix.signal (方向 in · 类型 optical · 单位 optical_field · 扇出 single)\"},\"inspectorPort\":{\"count\":4,\"text\":\"◀ signal·光·optical_field · 名称 signal · 方向 in · 类型 optical · 单位 optical_field · 扇出 single\",\"direction\":\"in\",\"signal\":\"optical\",\"unit\":\"optical_field\"}}"
+    },
+    {
+      "name": "collapse/expand: 折叠恢复快捷接收链并可重新展开，保留 PD 与 ADC 参数",
+      "ok": true,
+      "detail": "{\"collapsedSummary\":\"信号图 0 器件 · 0 连线 · 0 绑定 · 状态 校验通过\",\"pdAfterReexpand\":\"2e-8\",\"adcAfterReexpand\":{\"bits\":\"8\",\"vmin\":\"-5\",\"vmax\":\"5\"}}"
+    },
+    {
+      "name": "palette-ops: 放置、复制、撤销、重做、删除器件并恢复校验",
+      "ok": true,
+      "detail": "{\"added\":\"adder\",\"copyId\":\"adder_copy\",\"placedNotice\":\"已放置 模拟加法器 (adder)\",\"dupNotice\":\"已复制为 adder_copy\"}"
+    },
+    {
+      "name": "fault/type: 光输出直连 ADC 报类型不匹配，高亮源端与目标端并保留草稿",
+      "ok": true,
+      "detail": "{\"sourceInstance\":\"homodyne_mix\",\"sourcePort\":\"diff\",\"targetInstance\":\"homodyne_adc\",\"targetPort\":\"in\",\"nodes\":[\"homodyne_mix\",\"homodyne_adc\"],\"ports\":[\"homodyne_mix.diff\",\"homodyne_adc.in\"],\"conns\":[\"homodyne_c_lo: homodyne_lo.out → homodyne_mix.lo删除\",\"homodyne_c_diff: homodyne_mix.diff → homodyne_pdm.in删除\",\"homodyne_c_sum: homodyne_mix.sum → homodyne_pdp.in删除\",\"homodyne_c_pdm: homodyne_pdm.out → homodyne_diff.minus删除\",\"homodyne_c_pdp: homodyne_pdp.out → homodyne_diff.plus删除\",\"homodyne_c_diff_out: homodyne_diff.out → homodyne_tia.in删除\",\"homodyne_c_tia: homodyne_tia.out → homodyne_filt.in删除\",\"homodyne_c_filt: homodyne_filt.out → homodyne_adc.in删除\",\"homodyne_c_adc: homodyne_adc.out → homodyne_integ.in删除\",\"homodyne_c_integ: homodyne_integ.out → homodyne_ctrl.in删除\",\"homodyne_c_ctrl: homodyne_ctrl.out → homodyne_drv.in删除\",\"c: homodyne_mix.diff → homodyne_adc.in删除\"],\"summary\":\"信号图 11 器件 · 12 连线 · 2 绑定 · 状态 校验未通过\"}"
+    },
+    {
+      "name": "fault/unit: 滤波输出单位改为 A 报单位不兼容，高亮源端与目标端且保留草稿值",
+      "ok": true,
+      "detail": "{\"filtFcDisplayed\":\"100\",\"sourceInstance\":\"homodyne_tia\",\"sourcePort\":\"out\",\"targetInstance\":\"homodyne_filt\",\"targetPort\":\"in\",\"nodes\":[\"homodyne_tia\",\"homodyne_filt\"],\"ports\":[\"homodyne_tia.out\",\"homodyne_filt.in\"],\"unitValue\":\"A\",\"summary\":\"信号图 11 器件 · 11 连线 · 2 绑定 · 状态 校验未通过\",\"conns\":[\"homodyne_c_lo: homodyne_lo.out → homodyne_mix.lo删除\",\"homodyne_c_diff: homodyne_mix.diff → homodyne_pdm.in删除\",\"homodyne_c_sum: homodyne_mix.sum → homodyne_pdp.in删除\",\"homodyne_c_pdm: homodyne_pdm.out → homodyne_diff.minus删除\",\"homodyne_c_pdp: homodyne_pdp.out → homodyne_diff.plus删除\",\"homodyne_c_diff_out: homodyne_diff.out → homodyne_tia.in删除\",\"homodyne_c_tia: homodyne_tia.out → homodyne_filt.in删除\",\"homodyne_c_filt: homodyne_filt.out → homodyne_adc.in删除\",\"homodyne_c_adc: homodyne_adc.out → homodyne_integ.in删除\",\"homodyne_c_integ: homodyne_integ.out → homodyne_ctrl.in删除\",\"homodyne_c_ctrl: homodyne_ctrl.out → homodyne_drv.in删除\"]}"
+    },
+    {
+      "name": "fault/lo: 漏接本振报缺少输入，高亮混频器本振输入并保留缺线草稿",
+      "ok": true,
+      "detail": "{\"nodes\":[\"homodyne_mix\"],\"ports\":[\"homodyne_mix.lo\"],\"conns\":[\"homodyne_c_diff: homodyne_mix.diff → homodyne_pdm.in删除\",\"homodyne_c_sum: homodyne_mix.sum → homodyne_pdp.in删除\",\"homodyne_c_pdm: homodyne_pdm.out → homodyne_diff.minus删除\",\"homodyne_c_pdp: homodyne_pdp.out → homodyne_diff.plus删除\",\"homodyne_c_diff_out: homodyne_diff.out → homodyne_tia.in删除\",\"homodyne_c_tia: homodyne_tia.out → homodyne_filt.in删除\",\"homodyne_c_filt: homodyne_filt.out → homodyne_adc.in删除\",\"homodyne_c_adc: homodyne_adc.out → homodyne_integ.in删除\",\"homodyne_c_integ: homodyne_integ.out → homodyne_ctrl.in删除\",\"homodyne_c_ctrl: homodyne_ctrl.out → homodyne_drv.in删除\"],\"summary\":\"信号图 11 器件 · 10 连线 · 2 绑定 · 状态 校验未通过\"}"
+    },
+    {
+      "name": "fault/cycle: 驱动输出接自身输入报瞬时因果环，高亮两端端口并保留草稿",
+      "ok": true,
+      "detail": "{\"nodes\":[\"homodyne_drv\"],\"ports\":[\"homodyne_drv.in\",\"homodyne_drv.out\"],\"source\":\"\",\"target\":\"\",\"conns\":[\"homodyne_c_diff: homodyne_mix.diff → homodyne_pdm.in删除\",\"homodyne_c_sum: homodyne_mix.sum → homodyne_pdp.in删除\",\"homodyne_c_pdm: homodyne_pdm.out → homodyne_diff.minus删除\",\"homodyne_c_pdp: homodyne_pdp.out → homodyne_diff.plus删除\",\"homodyne_c_diff_out: homodyne_diff.out → homodyne_tia.in删除\",\"homodyne_c_tia: homodyne_tia.out → homodyne_filt.in删除\",\"homodyne_c_filt: homodyne_filt.out → homodyne_adc.in删除\",\"homodyne_c_adc: homodyne_adc.out → homodyne_integ.in删除\",\"homodyne_c_integ: homodyne_integ.out → homodyne_ctrl.in删除\",\"c: homodyne_lo.out → homodyne_mix.lo删除\",\"c_2: homodyne_drv.out → homodyne_drv.in删除\"],\"detail\":\"causal_cycle: signal_graph: 瞬时因果环: homodyne_drv -> homodyne_drv [homodyne_drv.out -> homodyne_drv.in]\",\"summary\":\"信号图 11 器件 · 11 连线 · 2 绑定 · 状态 校验未通过\"}"
+    },
+    {
+      "name": "fault/repair: 四类失败修复后恢复校验通过并保留全部连线与绑定",
+      "ok": true,
+      "detail": "{\"connections\":11,\"bindings\":2}"
+    },
+    {
+      "name": "conversion: 100 MHz 显示值编辑为 100.123456 后按 100123456 Hz 完整保存，不按显示精度舍入回写",
+      "ok": true,
+      "detail": "{\"displayedBefore\":\"100\",\"savedFc\":100123456}"
+    },
+    {
+      "name": "save: 工程 JSON 为 engineering_project_v2，保留信号图、物理绑定、接收链设置与未舍入单位",
+      "ok": true,
+      "detail": "{\"schema\":\"engineering_project_v2\",\"version\":\"engineering_v2\",\"devices\":11,\"connections\":11,\"bindings\":2,\"receivers\":[\"homodyne_2\"]}"
+    },
+    {
+      "name": "reopen: 从保存文件重开恢复 5 个光学器件、11 个信号器件、绑定、窗口、目标与显示单位",
+      "ok": true,
+      "detail": "{\"reopenedFc\":\"100\",\"reopenedTarget\":\"phase\",\"reopenedWindow\":\"slot\",\"bindings\":[\"homodyne_b_sig: homodyne_mix.signal ↔ homodyne.in删除\",\"homodyne_b_phase: homodyne_drv.out ↔ phase.theta删除\"]}"
+    },
+    {
+      "name": "create: 通过工程面板创建信号闭环实验并生成窗口控制绑定",
+      "ok": true,
+      "detail": "{\"phase\":\"not_started\",\"bindings\":1}"
+    },
+    {
+      "name": "pause: 后台运行可暂停在完整提交，时间线区分并标注等待生效/待交付状态",
+      "ok": true,
+      "detail": "{\"phase\":\"paused\",\"completed\":39,\"statuses\":[\"applied\",\"pending_delivery\"],\"runObserved\":true,\"pendingControls\":0,\"pendingWindows\":4,\"summary\":\"来源 signal-probe · 分支 main · 提交 b9e818995231 · 分支公开状态\\n首次生效槽 2 · 指令 41 条 · 窗口 78 条 · 读数 154 条\\n当前时间线来自分支公开状态（control_log / pending_windows / applied_controls）\"}"
+    },
+    {
+      "name": "restart: 重启服务后重开工程文件与实验，恢复暂停状态与信号图",
+      "ok": true,
+      "detail": "实验 signal-probe · 分支 main · 版本 v40\n提交 b9e8189952314be9bbd2bd313ec547e7\n阶段 已暂停（paused）· 已提交 finalized=false · 可恢复=true\n设置 default · 已完成槽 39 · 最后完成槽 38\n下一事件 slot 38 · 在途 0 · 记录 154 · 矩 0\n检查点 0 个\n阶段显示 已暂停"
+    },
+    {
+      "name": "policy-preview: 预览显示策略分支、首次受影响槽、目标与配对依据",
+      "ok": true,
+      "detail": "类别 policy · 操作 future_policy · 执行方式 branch · 预览摘要 ba5b2779d200\n父提交 b9e818995231 · 版本 v40 · 设置 default\n选区 [0, 39) · 显示区间 [39, 60) · 配置生效槽 39 · 模型生效槽 39 · 实际重算起点槽 39 · 未来策略从生效槽起作用于后续生成的新指令；已排队指令保持不变\n需要补算的历史：历史起点槽 39 · 检查点槽 39（verified）· 重放前缀 无 · 重算区间 [39, 60) · 输出区间 [39, 60)\n首个可能受影响：槽 39 · 事件 - · 时间 1560 ns · 目标 phase.theta\n配对依据：可配对 · same_underlying_random_process_until_policy_change · 随机策略 same\n副作用：新分支 是 · 新实验 否 · 前馈"
+    },
+    {
+      "name": "policy-execute: 改增益写子分支 gain-branch，父分支提交未变且可打开子分支",
+      "ok": true,
+      "detail": "{\"branches\":[\"main\",\"gain-branch\"],\"notice\":\"已创建子分支 gain-branch（signal-probe/gain-branch）；可在实验面板切换到该分支运行、暂停并对比\"}"
+    },
+    {
+      "name": "policy-child: 子分支切换并运行至完成，后续控制使用增益 3",
+      "ok": true,
+      "detail": "{\"childValue\":\"signal-probe/gain-branch\",\"applied\":58,\"gain\":1,\"value\":0.3208007812499999}"
+    },
+    {
+      "name": "resume: 切回 main 分支恢复运行并推进至完成，时间线刷新到最终提交",
+      "ok": true,
+      "detail": "{\"status\":\"实验 signal-probe · 分支 main · 版本 v62\\n提交 117fd90af8d54aebaeefe73eb7a2cdc4\\n阶段 已完成（completed）· 已提交 finalized=true · 可恢复=false\\n设置 default · 已完成槽 60 · 最后完成槽 59\\n下一事件 slot 59 · 在途 0 · 记录 238 · 矩 0\\n检查点 0 个\\n阶段显示 已完成\",\"summary\":\"来源 signal-probe · 分支 main · 提交 117fd90af8d5 · 分支公开状态\\n首次生效槽 2 · 指令 62 条 · 窗口 120 条 · 读数 238 条\\n当前时间线来自分支公开状态（control_log / pending_windows / applied_controls）\"}"
+    },
+    {
+      "name": "timeline/api: 界面来源槽、窗口值/有效性、指令值、实际相移和首次生效槽与 API 原始记录一致",
+      "ok": true,
+      "detail": "{\"apiFirstEffective\":2,\"applied\":58,\"uiFirstSlot\":\"2\",\"generatedFrom\":\"branch_status\",\"window0\":{\"calibration_version\":\"synthetic-v1\",\"detector\":\"homodyne\",\"exact_analog\":false,\"name\":\"slot\",\"quantized\":true,\"reason\":null,\"reference_plane\":\"adc_input\",\"start_s\":0,\"stop_s\":4e-8,\"triggers_control\":true,\"unit\":\"voltage\",\"valid\":true,\"value\":0.3208007812499999,\"weights\":[0.0125,0.025000000000000005,0.024999999999999994,0.025000000000000005,0.025000000000000005,0.024999999999999994,0.024999999999999994,0.025000000000000015,0.024999999999999974,0.025000000000000015,0.025000000000000015,0.024999999999999974,0.025000000000000015,0.025000000000000015,0.024999999999999974,0.024999999999999974,0.025000000000000057,0.024999999999999974,0.024999999999999974,0.025000000000000057,0.024999999999999974,0.024999999999999974,0.025000000000000057,0.024999999999999974,0.024999999999999974,0.025000000000000057,0.024999999999999894,0.025000000000000057,0.025000000000000057,0.024999999999999974,0.024999999999999974,0.024999999999999894,0.025000000000000223,0.024999999999999894,0.024999999999999894,0.025000000000000223,0.024999999999999894,0.024999999999999894,0.025000000000000223,0.03749999999999984]},\"phaseRow\":{\"slot\":\"2\",\"windowValid\":\"true\",\"windowValue\":\"0.833984375\",\"phaseValue\":\"0.3208007812499999\",\"windowText\":\"homodyne.slot=0.833984375 voltage · valid=true · 绑定控制；homodyne_2.slot=-0.14799685 normalized_quadrature · valid=true · 绑定控制\",\"deliveryText\":\"60e7718bfeb35d02685c2c9a53e35846d6937f7e406eced7afb45593b7a48530 · 交付 123 ns · 可用 123 ns · 已应用\",\"instructionText\":\"wc_fb4ffab94c845c6e · phase.theta=0.833984375 rad → 槽4 · 已应用 · 策略 window_control_policy_v1\",\"readoutText\":\"homodyne.out=1.68303506 raw；homodyne_2.out=-0.160703584 raw；homodyne.eng=0.840999303 voltage；homodyne_2.eng=-0.160703584 normalized_quadrature\"},\"statuses\":[\"applied\",\"pending_delivery\"],\"summary\":\"来源 signal-probe · 分支 main · 提交 117fd90af8d5 · 分支公开状态\\n首次生效槽 2 · 指令 62 条 · 窗口 120 条 · 读数 238 条\\n当前时间线来自分支公开状态（control_log / pending_windows / applied_controls）\"}"
+    },
+    {
+      "name": "timeline/locate: 点选指令定位来源窗口、受控相移器与信号控制器件",
+      "ok": true,
+      "detail": "{\"located\":{\"detail\":\"指令 wc_d00450e4ae97775f · 状态 已应用（applied）\\n来源窗口 homodyne.slot · 来源槽 0 · 窗口值 0.320800781 voltage · 有效 true\\n交付/可用 43 ns · 计算 43 ns · 最早生效 43 ns\\n受控器件 phase.theta · 目标槽 2 · 指令值 0.320800781 rad · 增益 1 · 偏置 0\\n策略 window_control_policy_v1 · 控制设备 homodyne_drv\",\"selectedOptical\":[\"phase\"],\"selectedSignal\":[\"homodyne_drv\"],\"canvasStatus\":\"已定位受控器件 phase\"},\"binding\":{\"binding_id\":\"homodyne_b_phase\",\"channel\":\"homodyne\",\"computation_delay_s\":0,\"control_delay_s\":0,\"controller_device\":\"homodyne_ctrl\",\"controller_gain\":1,\"controller_offset\":0,\"driver_delay_s\":0,\"hold\":\"slot_hold\",\"param\":\"theta\",\"physical_leaf\":\"phase\",\"target_device\":\"homodyne_drv\",\"target_kind\":\"phase\",\"unit\":\"rad\",\"window_name\":\"slot\",\"window_source_device\":\"homodyne_integ\"}}"
+    },
+    {
+      "name": "timeline-export: 导出稳定来源、策略与时间，首次生效槽和控制值匹配，且不含隐藏样本",
+      "ok": true,
+      "detail": "signal-probe-main-timeline.json"
+    },
+    {
+      "name": "branch-compare: 增益子分支与 main 并排对比显示配置差异、首次分歧与配对依据",
+      "ok": true,
+      "detail": "{\"summary\":\"配对依据：可配对 · same_underlying_random_process_until_policy_change\\n左 179/179 有效 · 右 179/179 有效 · 可比对 179 · 平均差 -0.229852666 · 最大绝对差 1.00146535\\n首次分歧：槽 39 · homodyne_2 · 窗口 slot · 左 0.21634794 / 右 -0.473543727 · 1560 ns\\n真实回退位置：执行 branch_compare · 类别 - · 操作 - · 配置生效槽 - · 模型生效槽 39 · 重算起点槽 39 · 选区 - · 历史起点槽 39 · 检查点 - · 复用 39 · 重放前缀 0 · 新模型 0\\n首次实际差异：指令/相移槽 - · 测量槽 -\",\"diff\":\"配置差异（12 项）：\\nbranch: \\\"main\\\" → \\\"gain-branch\\\"\\nbranch_id: \\\"signal-probe/main\\\" → \\\"signal-probe/gain-branch\\\"\\ncommit_id: \\\"117fd90af8d54aebaeefe73eb7a2cdc4\\\" → \\\"edcfb854e2ff4de69bff85e9be763edd\\\"\\nfork_commit_id: null → \\\"b9e8189952\",\"rows\":179,\"notice\":\"分支对比完成：可配对 · 179 行\",\"detector\":\"homodyne_2\",\"compareValue\":\"gain-branch\"}"
+    },
+    {
+      "name": "branch-compare-export: 导出分支对比 JSON，含配对依据与首次分歧且不含隐藏样本",
+      "ok": true,
+      "detail": "branch-comparison.json"
+    },
+    {
+      "name": "window-preview: 改控制窗预览显示闭环重算、需新实验、首次受影响槽与资源估计",
+      "ok": true,
+      "detail": "{\"preview\":\"类别 window · 操作 control_window · 执行方式 feedback_resim · 预览摘要 5d3155d05d0e\\n父提交 117fd90af8d5 · 版本 v62 · 设置 default\\n选区 [0, 6) · 显示区间 [0, 6) · 配置生效槽 0 · 模型生效槽 0 · 实际重算起点槽 0 · 冻结配置变更自槽 0 生效并完整重算；选区只限制结果显示\\n需要补算的历史：历史起点槽 0 · 检查点槽 -（none_before_start）· 重放前缀 无 · 重算区间 [0, 60) · 输出区间 [0, 60)\\n首个可能受影响：槽 2 · 事件 - · 时间 80 ns · 目标 phase.theta\\n配对依据：可配对 · same_seed_feedback_resimulation · 随机策略 same\\n副作用：新分支 否 · 新实验 是 · 前馈重算 是 · 受影响通道 homodyne\\n变更摘要：window · 操作 control_window · 窗口 slot[0..30ns]\\n受影响控制：phase.theta gain=- offset=-；phase.the\",\"notice\":\"预览完成：window/control_window/feedback_resim · 选区 [0, 6) · 显示区间 [0, 6) · 配置生效槽 0 · 模型生效槽 0 · 重算起点槽 0 · 首个可能受影响槽 2 · 历史起点槽 0 · 检查点 - · 冻结配置变更自槽 0 生效并完整重算；选区只限制结果显示 · 回退原因 no_checkpoint_before_start\"}"
+    },
+    {
+      "name": "window-execute: 改窗闭环重算完成、保留父提交、生成派生实验与并排对比",
+      "ok": true,
+      "detail": "{\"notice\":\"重算完成：报告 1dfeb275 · 类别 window · 原实验未改\",\"reportId\":\"1dfeb275763fa255c36a3d0055f0959f\",\"derivedId\":\"signal-probe~r~ui-recompute-mxvvddab-dzvt-2\",\"derivedStatus\":200,\"summary\":\"配对依据：可配对 · same_seed_feedback_resimulation\\n左 6/6 有效 · 右 6/6 有效 · 可比对 6 · 平均差 -0.00111219618 · 最大绝对差 0.00472005208\\n首次分歧：槽 0 · homodyne · 窗口 slot · 左 0.320800781 / 右 0.317057292 · 0 ns\\n真实回退位置：执行 feedback_resim · 类别 window · 操作 control_window · 配置生效槽 0 · 模型生效槽 0 · 重算起点槽 0 · 选区 [0, 6) · 历史起点槽 0 · 检查点 - · 复用 0 · 重放前缀 0 · 新模\",\"childTitle\":\"打开新实验 signal-probe~r~ui-recompute-mxvvddab-dzvt-2\"}"
+    },
+    {
+      "name": "window-export: 改窗重算报告导出含配置差异、配对、回退位置与派生来源，界面对比表与 API 原始报告一致，无隐藏样本",
+      "ok": true,
+      "detail": "{\"file\":\"signal-probe-main-analysis.json\",\"schema\":\"analysis_report_export_v1\",\"changed\":[\"change_summary.effective_from_slot\",\"change_summary.first_affected_control_target.available_s\",\"change_summary.first_affected_control_target.binding_id\",\"change_summary.first_affected_control_target.channel\",\"change_summary.first_affected_control_target.computation_delay_s\",\"change_summary.first_affected_control_target.control_delay_s\",\"change_summary.first_affected_control_target.controller_gain\",\"change_summary.first_affected_control_target.controller_offset\",\"change_summary.first_affected_control_target.driver_delay_s\",\"change_summary.first_affected_control_target.earliest_effective_s\",\"change_summary.first_affected_control_target.measured_s\",\"change_summary.first_affected_control_target.physical_leaf\",\"change_summary.first_affected_control_target.source_slot\",\"change_summary.first_affected_control_target.target\",\"change_summary.first_affected_control_target.target_instance\",\"change_summary.first_affected_control_target.target_param\",\"change_summary.first_affected_control_target.target_slot\",\"change_summary.first_affected_control_target.window_name\",\"change_summary.first_affected_slot\",\"change_summary.grid_changed\",\"change_summary.kind\",\"change_summary.lookback_slots\",\"change_summary.model_effective_slot\",\"change_summary.operation\",\"change_summary.patch_summary.window_source_updates.homodyne_integ[0]\",\"change_summary.raw.kind\",\"change_summary.raw.operation\",\"change_summary.raw.windows[0].integration\",\"change_summary.raw.windows[0].name\",\"change_summary.raw.windows[0].start_s\",\"change_summary.raw.windows[0].stop_s\",\"change_summary.recomputed_from_slot\",\"change_summary.reset_history\",\"change_summary.response_model_changed\",\"change_summary.selection_range[0]\",\"change_summary.selection_range[1]\",\"change_summary.selection_scope\",\"change_summary.slot_range[0]\",\"change_summary.slot_range[1]\",\"change_summary.windows[0].duration_s\",\"change_summary.windows[0].integration\",\"change_summary.windows[0].name\",\"change_summary.windows[0].start_s\",\"change_summary.windows[0].stop_s\",\"clock.allow_reversal\",\"clock.drift\",\"clock.name\",\"clock.origin_s\",\"clock.period_s\",\"clock.source\",\"clock.version\",\"effective_from_slot\",\"history_start_slot\",\"model_effective_slot\",\"operation\",\"recomputed_from_slot\",\"windows[0].calibration_version\",\"windows[0].integration\",\"windows[0].reference_plane\",\"windows[0].stop_s\",\"windows[0].unit\",\"windows[1].calibration_version\",\"windows[1].name\",\"windows[1].reference_plane\",\"windows[1].start_s\",\"windows[1].stop_s\",\"windows[1].unit\",\"windows[2].calibration_version\",\"windows[2].name\",\"windows[2].reference_plane\",\"windows[2].start_s\",\"windows[2].stop_s\",\"windows[2].unit\",\"windows[3].calibration_version\",\"windows[3].name\",\"windows[3].reference_plane\",\"windows[3].start_s\",\"windows[3].stop_s\",\"windows[3].unit\",\"windows[4].calibration_version\",\"windows[4].name\",\"windows[4].reference_plane\",\"windows[4].start_s\",\"windows[4].stop_s\",\"windows[4].unit\",\"windows[5].calibration_version\",\"windows[5].name\",\"windows[5].reference_plane\",\"windows[5].start_s\",\"windows[5].stop_s\",\"windows[5].unit\"],\"uiRows\":6,\"apiRows\":6,\"fallback\":{\"preview_kind\":\"feedback_resim\",\"execution\":\"feedback_resim\",\"category\":\"window\",\"operation\":\"control_window\",\"effective_from_slot\":0,\"recomputed_from_slot\":0,\"history_start_slot\":0,\"model_effective_slot\":0,\"slot_range\":[0,6],\"selection_range\":[0,6],\"first_affected_slot\":2,\"first_actual_difference\":{\"slot\":2,\"control\":{\"slot\":2,\"time_s\":8e-8,\"target\":\"phase.theta\",\"original\":0.3208007812499999,\"new\":0.3170572916666667,\"difference\":-0.003743489583333204},\"phase\":{\"slot\":2,\"time_s\":8e-8,\"target\":\"phase.theta\",\"original\":0.3208007812499999,\"new\":0.3170572916666667,\"difference\":-0.003743489583333204,\"by_target\":{\"phase.theta\":{\"original\":0.3208007812499999,\"new\":0.3170572916666667,\"difference\":-0.003743489583333204}},\"target_phase\":{\"slot\":2,\"phase_increments\":{\"phase.theta\":0.3170572916666667},\"lo_phases\":{\"homodyne\":0,\"homodyne_2\":0},\"applied_control_ids\":[\"wc_b416cf722af05cdb\"],\"overridden_control_ids\":[],\"setting\":\"default\",\"repeat\":0},\"original_phase\":{\"slot\":2,\"phase_increments\":{\"phase.theta\":0.3208007812499999},\"lo_phases\":{\"homodyne\":0,\"homodyne_2\":0},\"applied_control_ids\":[\"wc_d00450e4ae97775f\"],\"overridden_control_ids\":[],\"setting\":\"default\",\"repeat\":0}},\"measurement\":{\"slot\":2,\"time_s\":8e-8,\"instance\":\"homodyne_2\",\"op\":\"homodyne\",\"original\":-0.16070358380359884,\"new\":-0.15886817951629661,\"difference\":0.0018354042873022225},\"reason\":null},\"first_different_phase_slot\":2,\"first_optical_difference_slot\":2,\"first_affected_control_target\":{\"binding_id\":\"homodyne_b_phase\",\"channel\":\"homodyne\",\"window_name\":\"slot\",\"source_slot\":0,\"target_slot\":2,\"target_instance\":\"phase\",\"target_param\":\"theta\",\"target\":\"phase.theta\",\"physical_leaf\":\"phase\",\"controller_gain\":1,\"controller_offset\":0,\"computation_delay_s\":0,\"driver_delay_s\":0,\"control_delay_s\":0,\"measured_s\":4e-8,\"available_s\":4.3e-8,\"earliest_effective_s\":4.3e-8},\"response_history\":{\"required\":false,\"response_model_changed\":false,\"grid_changed\":false,\"start_slot\":0,\"lookback_slots\":0,\"required_tail_samples\":0,\"filter_delay_samples\":0,\"compatible_checkpoint\":false,\"candidate_checkpoint_slot\":null,\"candidate_checkpoint_commit_id\":null,\"reason\":\"frozen_engineering_config_changed\"},\"output_range\":[0,60],\"actual_compute_range\":[0,60],\"display_range\":[0,6],\"new_experiment_id\":\"signal-probe~r~ui-recompute-mxvvddab-dzvt-2\",\"derived_experiment\":{\"experiment_id\":\"signal-probe~r~ui-recompute-mxvvddab-dzvt-2\",\"variant\":{\"variant_kind\":\"control_window\",\"changed_channels\":[],\"changed_windows\":[\"slot\"],\"control_binding\":null,\"rebuilt_calibration\":true,\"parent_config_hash\":\"07d785bea25004236bbf5a6e3dda34b9facad38943f7a7bfb96c8a37e6d8bbea\",\"parent_fingerprint\":\"b505acea7036b200abb53757c2ca646987ea22970bfe0290b8c17c891bf0fa79\",\"variant_fingerprint\":\"c345bdfaa326c9c4a200ecc86578f2c8394012c255ec80bb1766f14b7fe7e5bc\",\"variant_identity\":\"8724e4eba1995b1cd1dc441e40c1eb629fd8fa51befa03ed107c579dd6fffc22\",\"variant_prepared_fingerprint\":\"22659c2ff4200cb7a41fdced1ae8d50a800c4c680ae53637fcae485f2552c9ab\",\"variant_config_hash\":\"4515fb2c569fadfd36080fd208e3effbfd8e8b1fe7cf046d1107f5ac29cd9938\",\"variant_signal_plan_fingerprint\":\"88bb9f245fb996f8e53edcb173e7e8377694d94748111b22b2c273a102c052d1\"},\"engineering_fingerprint\":\"c345bdfaa326c9c4a200ecc86578f2c8394012c255ec80bb1766f14b7fe7e5bc\",\"prepared_fingerprint\":\"22659c2ff4200cb7a41fdced1ae8d50a800c4c680ae53637fcae485f2552c9ab\",\"engineering_identity\":\"8724e4eba1995b1cd1dc441e40c1eb629fd8fa51befa03ed107c579dd6fffc22\",\"signal_plan_fingerprint\":\"88bb9f245fb996f8e53edcb173e7e8377694d94748111b22b2c273a102c052d1\",\"parent\":{\"experiment_id\":\"signal-probe\",\"branch\":\"main\",\"branch_id\":\"signal-probe/main\",\"commit_id\":\"117fd90af8d54aebaeefe73eb7a2cdc4\",\"commit_version\":62},\"calibration_rebuilt\":true,\"reconstructed_from_parent_checkpoint\":false,\"main_branch_id\":\"signal-probe~r~ui-recompute-mxvvddab-dzvt-2/main\",\"head_commit_id\":\"f82aa44877fa45f1b2b57562b627f7b5\",\"head_version\":61},\"branch\":null,\"checkpoint_used\":null,\"checkpoint_candidate_slot\":null,\"compatible_checkpoint\":false,\"replayed_prefix_slots\":0,\"truly_reused_slots\":0,\"cached_hit_slots\":null,\"new_model_slots\":null,\"total_computed_slots\":null,\"fallback_reason\":\"no_checkpoint_before_start\",\"grid_changed\":false,\"effective_change\":true,\"feedback_resimulation\":true}}"
+    },
+    {
+      "name": "layout: 760px 窄屏无横向溢出，信号面板与时间线仍可读",
+      "ok": true,
+      "detail": "{\"noOverflow\":true,\"panelWidth\":731,\"canvasWidth\":302,\"timelineWidth\":729,\"hasTimeline\":true}"
+    },
+    {
+      "name": "dual/load: 双链夹具加载 7 个光学器件、22 个信号器件并通过闭环校验",
+      "ok": true,
+      "detail": "{\"dualNodes\":true,\"dualValid\":true,\"bindings\":[\"b_sig: mix.signal ↔ hd1.in删除\",\"b_phase: drv.out ↔ pm1.theta删除\",\"b_sig2: mix2.signal ↔ hd2.in删除\",\"b_phase2: drv2.out ↔ pm2.theta删除\"]}"
+    },
+    {
+      "name": "dual/integrator: 选中第二条积分器改同名窗口只命中 integ2 并展示下游影响",
+      "ok": true,
+      "detail": "{\"integ2Options\":[\"win_b\",\"shared\"],\"windowNotice\":\"积分器 integ2 窗口已设为 shared；下游影响：pm2.theta（b_phase2）\"}"
+    },
+    {
+      "name": "dual/driver: 选中第二条驱动器改绑空闲目标 pm3 仅作用于 drv2",
+      "ok": true,
+      "detail": "{\"drv2TargetBefore\":\"pm2\",\"targetNotice\":\"驱动器 drv2 控制目标已设为 pm3.theta\"}"
+    },
+    {
+      "name": "dual/conflict: 第二条驱动器争写 pm1 被拒绝并提示占用绑定",
+      "ok": true,
+      "detail": "{\"duplicateNotice\":\"目标 pm1.theta 已由绑定 b_phase 占用，拒绝争写同一目标\"}"
+    },
+    {
+      "name": "dual/undo-redo: 撤销恢复 pm2 目标，重做恢复 pm3 目标",
+      "ok": true,
+      "detail": "{\"undoTarget\":\"pm2\",\"redoTarget\":\"pm3\"}"
+    },
+    {
+      "name": "dual/save: 实际提交图只更新 integ2 窗口与 b_phase2 目标，第一条链与第二条链其他字段保持不变",
+      "ok": true,
+      "detail": "{\"integ\":[{\"name\":\"win_a\",\"start_s\":0,\"stop_s\":2e-8,\"integration\":\"rectangular\"},{\"name\":\"shared\",\"start_s\":0,\"stop_s\":2e-8,\"integration\":\"rectangular\"}],\"integ2\":[{\"name\":\"shared\",\"start_s\":0,\"stop_s\":2e-8,\"integration\":\"rectangular\"}],\"b_phase\":{\"id\":\"b_phase\",\"device\":\"drv\",\"port\":\"out\",\"physical_instance\":\"pm1\",\"physical_port\":\"theta\"},\"b_phase2\":{\"id\":\"b_phase2\",\"device\":\"drv2\",\"port\":\"out\",\"physical_instance\":\"pm3\",\"physical_port\":\"theta\"}}"
+    },
+    {
+      "name": "dual/reopen: 保存重开保留 22 个信号器件、drv2 目标 pm3 与 integ2 的 shared 窗口",
+      "ok": true,
+      "detail": "{\"reopenedDrv2Target\":\"pm3\",\"reopenedInteg2Options\":[\"shared\"],\"bindings\":[\"b_sig: mix.signal ↔ hd1.in删除\",\"b_phase: drv.out ↔ pm1.theta删除\",\"b_sig2: mix2.signal ↔ hd2.in删除\",\"b_phase2: drv2.out ↔ pm3.theta删除\"]}"
+    },
+    {
+      "name": "old/v1: 旧 engineering_project_v1 文件仍可打开并在信号面板选择旧接收链",
+      "ok": true,
+      "detail": "{\"oldV1Receiver\":\"hd\",\"status\":\"校验通过：可创建/运行工程实验 · 模型 hd: strong_lo_linear_v1 · normalized_quadrature · valid · 指纹 d6cd2b0b0f2959316e3d852c2d8e9a23af279a95b61bcb8647e181f0102add8a\"}"
+    },
+    {
+      "name": "old/index: 旧五线谱 index.html 入口仍正常加载默认 circuit_v1 场景",
+      "ok": true,
+      "detail": "{\"title\":\"Gaussian Lab · circuit_v1\",\"hasStaff\":true,\"hasPalette\":true,\"schema\":true}"
+    },
+    {
+      "name": "select: 原生键盘选择无回退",
+      "ok": true,
+      "detail": "{\"selectFallbacks\":0}"
+    },
+    {
+      "name": "page: 无脚本异常、无控制台错误、无外部请求",
+      "ok": true,
+      "detail": "{\"errors\":[],\"console\":[],\"external\":[]}"
+    },
+    {
+      "name": "checks complete",
+      "ok": true,
+      "detail": "{\"total\":42}"
+    }
+  ],
+  "status": "passed",
+  "generated_at": "2026-12-20T13:17:35.767Z"
+}

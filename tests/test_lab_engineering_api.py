@@ -397,3 +397,183 @@ def test_receiver_output_unit_and_reachable_delay(env: dict[str, Any]) -> None:
     assert set(channels) == {"hd_a", "hd_b"}
     assert channels["hd_a"]["delay_id"] is None
     assert channels["hd_b"]["delay_id"] == "dly"
+
+
+P7 = Path(__file__).resolve().parent / "fixtures" / "p7"
+
+
+def _p7_doc() -> dict[str, Any]:
+    return json.loads((P7 / "adc_voltage_project.json").read_text(encoding="utf-8"))
+
+
+def _p7_settings(slots: int = 4) -> dict[str, Any]:
+    return {
+        "mode": "sample",
+        "acquisition_slots": slots,
+        "warmup_slots": 0,
+        "history": "bounded",
+        "budget_bytes": 64 * 1024 * 1024,
+        "seed": 0,
+        "repeat": 0,
+        "gate_impl": "local",
+        "check_policy": "slot",
+        "quadratures": ["x"],
+    }
+
+
+def _independent_window_from_block(block: dict[str, Any], a: float, b: float) -> float:
+    samples = block["samples"]
+    times = [float(t) for t in samples["times_s"]]
+    recon = [float(v) for v in samples["reconstructed_v"]]
+    inside = [i for i, t in enumerate(times) if a <= t < b]
+    edges = [a]
+    for left, right in zip(inside[:-1], inside[1:], strict=True):
+        edges.append(0.5 * (times[left] + times[right]))
+    edges.append(b)
+    total = 0.0
+    for pos, idx in enumerate(inside):
+        total += ((edges[pos + 1] - edges[pos]) / (b - a)) * recon[idx]
+    return total
+
+
+def test_adc_project_roundtrip_and_restore(env: dict[str, Any]) -> None:
+    doc = _p7_doc()
+    body = {
+        "project": doc["project"],
+        "settings": _p7_settings(),
+        "engineering": doc["engineering"],
+    }
+    preview = client.post("/network/projects/validate", json=body)
+    assert preview.status_code == 200, preview.text
+    summary = preview.json()
+    assert summary["can_run"] is True, summary.get("error")
+    channel = summary["engineering"]["channels"]["hd"]
+    assert channel["unit"] == "voltage"
+    assert channel["quantized"] is True
+    assert channel["points_per_slot"] == 40
+    assert channel["response"]["kind"] == "single_pole"
+
+    # Old-style chain without V unit/voltage calibration is rejected at preview
+    # with the location of the missing calibration.
+    bad = json.loads(json.dumps(doc["engineering"]))
+    bad["receivers"]["hd"].pop("unit")
+    bad_body = {**body, "engineering": bad}
+    bad_preview = client.post("/network/projects/validate", json=bad_body).json()
+    assert bad_preview["can_run"] is False
+    assert bad_preview["error"]["code"] == "missing_voltage_calibration"
+    assert "receivers.hd" in bad_preview["error"]["message"]
+
+    created = client.post(
+        "/network/experiments",
+        json={
+            "experiment_id": "eng-adc",
+            "design": doc["project"],
+            "settings": _p7_settings(),
+            "engineering": doc["engineering"],
+        },
+    )
+    assert created.status_code == 201, created.text
+    detail = created.json()
+    assert detail["engineering"]["channels" if False else "primary"] == "hd"
+    branch = detail["branches"][0]
+    for i in range(4):
+        resp = _step(
+            "eng-adc",
+            f"adc-{i}",
+            branch["status"]["cursor"],
+            commit=branch["commit_id"],
+            version=branch["version"],
+        )
+        assert resp.status_code in (200, 202), resp.text
+        detail = client.get("/network/experiments/eng-adc").json()
+        branch = detail["branches"][0]
+
+    fixed_commit = branch["commit_id"]
+
+    # Checkpoint restore: reloading the committed session yields the same
+    # engineering configuration, ADC parameters and state cursor.
+    store: ExperimentStore = env["store"]
+    reloaded_run = store.get_engineering_prepared("eng-adc")
+    assert reloaded_run is not None
+    assert reloaded_run.channels["hd"].adc["bits"] == 8
+    assert reloaded_run.channels["hd"].adc["vmin"] == -5.0
+    assert reloaded_run.channels["hd"].adc["vmax"] == 5.0
+    assert reloaded_run.channels["hd"].adc["delivery_latency_s"] == pytest.approx(2e-9)
+    assert reloaded_run.channels["hd"].run_plan.delivery_latency_s == pytest.approx(5e-9)
+    session = store.load_committed(branch["branch_id"], fixed_commit)
+    assert session.engineering_state.state.slot == 4
+    assert sorted(session.engineering_state.progress) == ["hd"]
+
+    # Waveforms: slots 0..2 delivered (slot 3 still pending at 5 ns extra).
+    waves = client.get("/network/experiments/eng-adc/branches/main/waveforms").json()
+    assert waves["count"] == 3, waves
+    blocks = {
+        (b["payload"]["detector"], b["payload"]["slot"]): b["payload"]
+        for b in waves["blocks"]
+    }
+    assert set(blocks) == {("hd", 0), ("hd", 1), ("hd", 2)}
+    for (det, slot), block in blocks.items():
+        samples = block["samples"]
+        assert det == "hd" and block["slot"] == slot
+        assert block["quantized"] is True
+        assert block["sample_count"] == 40
+        assert len(samples["codes"]) == 40
+        assert len(samples["times_s"]) == 40
+        assert len(samples["sample_indices"]) == 40
+        assert len(samples["reconstructed_v"]) == 40
+        assert samples["sample_indices"][0] == slot * 40
+        assert block["adc"]["bits"] == 8
+        assert block["adc"]["vmin"] == -5.0 and block["adc"]["vmax"] == 5.0
+        assert all(0 <= int(c) <= 255 for c in samples["codes"])
+        assert all(not s for s in samples["saturated"])
+
+    # Window rows equal an independent integration over the archived codes.
+    results = client.get(
+        "/network/experiments/eng-adc/branches/main/results?kind=window&limit=1000"
+    ).json()
+    rows = results["rows"]
+    assert rows
+    by_key = {
+        (r["payload"]["detector"], r["payload"]["start_s"], r["payload"]["name"]): r
+        for r in rows
+    }
+    for slot in (0, 1, 2):
+        block = blocks[("hd", slot)]
+        for name, (a_rel, b_rel) in (("full", (0.0, 40e-9)), ("inner", (10e-9, 30e-9))):
+            row = by_key[("hd", slot * 40e-9 + a_rel, name)]
+            expected = _independent_window_from_block(
+                block, slot * 40e-9 + a_rel, slot * 40e-9 + b_rel
+            )
+            assert row["payload"]["value"] == pytest.approx(expected, abs=1e-12)
+            assert row["payload"]["quantized"] is True
+            assert row["payload"]["valid"] is True
+    # Public record delivery carries both latency stages exactly once.
+    rec_rows = [
+        r
+        for r in client.get(
+            "/network/experiments/eng-adc/branches/main/results?kind=record&limit=1000"
+        ).json()["rows"]
+        if r["channel"] == "hd.eng"
+    ]
+    by_slot = {r["payload"]["slot"]: r for r in rec_rows}
+    assert set(by_slot) == {0, 1, 2}
+    assert by_slot[0]["payload"]["measured_s"] == pytest.approx(40e-9)
+    assert by_slot[0]["payload"]["available_s"] == pytest.approx(45e-9)
+    assert by_slot[0]["payload"]["quantized"] is True
+    assert by_slot[0]["payload"]["unit"] == "voltage"
+
+    # Export at the fixed commit includes ADC waveform blocks and checksum.
+    exported = client.get(
+        f"/network/experiments/eng-adc/branches/main/export?commit_id={fixed_commit}&format=json"
+    )
+    assert exported.status_code == 200, exported.text
+    payload = exported.json()
+    assert payload["bound_commit_id"] == fixed_commit
+    assert payload["checksum"]["value"] == export_checksum(payload)
+    assert payload["waveform_count"] == 3
+    exported_blocks = payload.get("waveform_blocks", [])
+    assert len(exported_blocks) == 3
+    assert all(
+        b["payload"]["adc"]["bits"] == 8 and b["payload"]["quantized"] is True
+        for b in exported_blocks
+    )
