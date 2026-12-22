@@ -29,6 +29,13 @@ MODE_FUNCTION_ALIASES = {
     "fourier_mode": "fourier_mode",
 }
 CONTAINER_MEMBERS = {"discrete_orthogonal": {"slot_rect"}}
+# No polarization token is treated as a wildcard: "matched" is the literal
+# catalog default (unspecified on both sides), and "any"/"*" must be declared
+# consistently like any other value.
+POLARIZATION_WILDCARDS: frozenset[str] = frozenset()
+# The LO source port marks shared phase provenance while mixer ports declare
+# the generic optical input reference plane; both refer to the same plane.
+PHASE_REFERENCE_ALIASES = {"shared_lo": "optical_input"}
 
 
 def canonical_mode_identity(value: Any) -> tuple[str, str]:
@@ -40,13 +47,13 @@ def canonical_mode_identity(value: Any) -> tuple[str, str]:
         return "container", BASIS_CONTAINERS[key]
     if key in MODE_FUNCTION_ALIASES:
         return "mode", MODE_FUNCTION_ALIASES[key]
-    return "other", raw
+    return "unknown", raw
 
 
 def mode_identity_matches(a: Any, b: Any) -> bool:
     ka, ca = canonical_mode_identity(a)
     kb, cb = canonical_mode_identity(b)
-    if ka == "missing" or kb == "missing":
+    if ka not in {"mode", "container"} or kb not in {"mode", "container"}:
         return False
     if ca == cb:
         return True
@@ -55,6 +62,33 @@ def mode_identity_matches(a: Any, b: Any) -> bool:
     if kb == "container" and ka == "mode":
         return ca in CONTAINER_MEMBERS.get(cb, set())
     return False
+
+
+def canonical_polarization(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def polarization_matches(a: Any, b: Any) -> bool:
+    pa = canonical_polarization(a)
+    pb = canonical_polarization(b)
+    if not pa or not pb:
+        return False
+    if pa.lower() in POLARIZATION_WILDCARDS or pb.lower() in POLARIZATION_WILDCARDS:
+        return True
+    return pa == pb
+
+
+def canonical_phase_reference(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    return PHASE_REFERENCE_ALIASES.get(raw.lower(), raw)
+
+
+def phase_reference_matches(a: Any, b: Any) -> bool:
+    pa = canonical_phase_reference(a)
+    pb = canonical_phase_reference(b)
+    return bool(pa) and bool(pb) and pa == pb
 
 
 class TemporalModeError(TdmError):

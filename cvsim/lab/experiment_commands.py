@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import hashlib
 import json
 import os
@@ -84,6 +85,23 @@ class CommandError(TdmError):
         self.message = message
         self.details = dict(details or {})
         super().__init__(message)
+
+
+class _StoredPlanView:
+    """Minimal plan view rebuilt from a persisted recompute context."""
+
+    def __init__(self, data: Mapping[str, Any]) -> None:
+        self._data = copy.deepcopy(dict(data))
+        self.category = str(self._data.get("category") or "")
+        self.execution = str(self._data.get("execution") or "")
+        self.operation = str(self._data.get("operation") or self.category)
+        self.preview_kind = str(self._data.get("preview_kind") or "")
+        self.requires_new_experiment = bool(
+            self._data.get("requires_new_experiment", False)
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return copy.deepcopy(self._data)
 
 
 @dataclass(frozen=True)
@@ -782,6 +800,7 @@ class CommandService:
         plan: Any,
         detail: Mapping[str, Any],
         duplicate: bool = False,
+        cursor: Mapping[str, Any] | None = None,
     ) -> CommandReceipt:
         return CommandReceipt(
             command_id=command_id,
@@ -791,7 +810,9 @@ class CommandService:
             commit_id=head.get("commit_id"),
             parent_commit_id=head.get("commit_id"),
             version=int(head.get("version", 0) or 0),
-            cursor=_cursor_from_session(session),
+            cursor=(
+                dict(cursor) if cursor is not None else _cursor_from_session(session)
+            ),
             request_digest=digest,
             duplicate=duplicate,
             detail={
@@ -819,6 +840,7 @@ class CommandService:
         status: str,
         receipt: CommandReceipt | None,
         error: Mapping[str, Any] | None = None,
+        cursor: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         return {
             "command_id": command_id,
@@ -830,7 +852,9 @@ class CommandService:
             "commit_id": head.get("commit_id"),
             "parent_commit_id": head.get("commit_id"),
             "version": int(head.get("version", 0) or 0),
-            "cursor": _cursor_from_session(session),
+            "cursor": (
+                dict(cursor) if cursor is not None else _cursor_from_session(session)
+            ),
             "receipt": receipt.to_dict() if receipt is not None else None,
             "recompute_context": dict(context),
             "error": dict(error) if error else None,
@@ -940,6 +964,89 @@ class CommandService:
                 return {"report": item}
         return None
 
+    @staticmethod
+    def _recompute_context_plan(context: Mapping[str, Any]) -> _StoredPlanView:
+        plan_data = context.get("plan")
+        if isinstance(plan_data, Mapping):
+            data = dict(plan_data)
+            for key in ("category", "execution", "operation", "preview_kind",
+                        "requires_new_experiment"):
+                if key in context and key not in data:
+                    data[key] = context[key]
+            return _StoredPlanView(data)
+        category = str(context.get("category") or "")
+        execution = str(context.get("execution") or "")
+        preview_kind = str(context.get("preview_kind") or "")
+        if not preview_kind and execution == "feedback_resim":
+            preview_kind = "feedback_resim"
+        requires_new = (
+            bool(context.get("requires_new_experiment"))
+            if "requires_new_experiment" in context
+            else category == "parameter"
+            or execution == "feedback_resim"
+            or preview_kind == "feedback_resim"
+        )
+        return _StoredPlanView(
+            {
+                "category": category,
+                "execution": execution,
+                "operation": str(context.get("operation") or category),
+                "preview_kind": preview_kind,
+                "requires_new_experiment": requires_new,
+            }
+        )
+
+    @staticmethod
+    def _side_effect_detail(
+        found: Mapping[str, Any], experiment_id: str
+    ) -> dict[str, Any]:
+        if "report" in found:
+            report_item = found["report"]
+            payload = dict(report_item.get("payload") or {})
+            comparison = payload.get("comparison")
+            summary = (comparison or {}).get("summary") or {}
+            detail: dict[str, Any] = {
+                "report_id": report_item.get("report_id"),
+                "report": payload,
+                "comparison": comparison,
+                "fallback_position": summary.get("fallback_position"),
+                "first_divergence": summary.get("first_divergence"),
+            }
+            if "new_experiment_id" in found:
+                detail["new_experiment_id"] = found.get("new_experiment_id")
+                detail["experiment"] = found.get("experiment")
+                detail["parent"] = (
+                    (found.get("experiment") or {}).get("metadata") or {}
+                ).get("parent")
+            return detail
+        if "branch" in found:
+            child = found["branch"]
+            meta = child.get("metadata") or {}
+            return {
+                "branch": {
+                    "experiment_id": experiment_id,
+                    "branch_id": child["branch_id"],
+                    "branch": child["branch"],
+                    "parent_branch_id": child.get("parent_branch_id"),
+                    "parent_commit_id": child.get("fork_commit_id"),
+                    "start_commit_id": child.get("fork_commit_id"),
+                    "commit_id": child.get("commit_id"),
+                    "version": child.get("version"),
+                    "policy": meta.get("policy"),
+                    "policy_version": meta.get("policy_version"),
+                    "random_policy": meta.get("random_policy"),
+                    "metadata": meta,
+                },
+                "parent": meta.get("parent"),
+            }
+        return {
+            "new_experiment_id": found.get("new_experiment_id"),
+            "parent": (
+                (found.get("experiment") or {}).get("metadata") or {}
+            ).get("parent"),
+            "experiment": found.get("experiment"),
+        }
+
     def _persist_recompute_result(
         self,
         *,
@@ -953,6 +1060,7 @@ class CommandService:
         plan: Any,
         detail: Mapping[str, Any],
         duplicate: bool = False,
+        cursor: Mapping[str, Any] | None = None,
     ) -> CommandReceipt:
         receipt = self._recompute_receipt(
             command_id=command_id,
@@ -965,6 +1073,7 @@ class CommandService:
             plan=plan,
             detail=detail,
             duplicate=duplicate,
+            cursor=cursor,
         )
         record = self._recompute_record(
             command_id=command_id,
@@ -976,6 +1085,7 @@ class CommandService:
             context=context,
             status="completed",
             receipt=receipt,
+            cursor=cursor,
         )
         self._store_recompute_record(experiment_id, branch_key, command_id, digest, record)
         return receipt
@@ -1370,11 +1480,47 @@ class CommandService:
                 raise CommandError("branch_busy", "分支正在后台推进，不能执行重算")
             branch = self._resolve_branch(experiment_id, branch_key)
             session, head = self._load_current(experiment_id, branch)
-            self._check_expected(session, head, command)
+            stored_context: dict[str, Any] | None = None
             if existing is not None and existing.get("recompute_context"):
+                stored_context = dict(existing["recompute_context"])
+                stored_plan = self._recompute_context_plan(stored_context)
+                found = self._find_recompute_side_effect(
+                    experiment_id=experiment_id,
+                    branch=branch,
+                    command_id=command_id,
+                    digest=digest,
+                    context=stored_context,
+                    plan=stored_plan,
+                )
+                if found is not None:
+                    # Same command id/digest already produced its side effect:
+                    # return the original result even if the branch head moved.
+                    recovered_head = {
+                        "commit_id": existing.get("commit_id", head.get("commit_id")),
+                        "version": int(
+                            existing.get("version", head.get("version", 0)) or 0
+                        ),
+                    }
+                    return self._persist_recompute_result(
+                        experiment_id=experiment_id,
+                        branch_key=branch_key,
+                        command_id=command_id,
+                        digest=digest,
+                        head=recovered_head,
+                        session=session,
+                        context=stored_context,
+                        plan=stored_plan,
+                        detail=self._side_effect_detail(found, experiment_id),
+                        duplicate=True,
+                        cursor=existing.get("cursor")
+                        if isinstance(existing.get("cursor"), Mapping)
+                        else None,
+                    )
+            self._check_expected(session, head, command)
+            if stored_context is not None:
                 # A previous attempt persisted the intent before its side
-                # effect; reconcile using the stored context.
-                context = dict(existing["recompute_context"])
+                # effect; revalidate against the current head before executing.
+                context = stored_context
                 change = context.get("change")
                 source_mapping = context.get("source")
                 windows = context.get("windows")
@@ -1388,77 +1534,6 @@ class CommandService:
                 plan, source_mapping, change, windows, actual_digest = self._validate_recompute(
                     experiment_id, branch, replay_command
                 )
-                found = self._find_recompute_side_effect(
-                    experiment_id=experiment_id,
-                    branch=branch,
-                    command_id=command_id,
-                    digest=digest,
-                    context=context,
-                    plan=plan,
-                )
-                if found is not None:
-                    if "report" in found:
-                        report_item = found["report"]
-                        payload = dict(report_item.get("payload") or {})
-                        comparison = payload.get("comparison")
-                        detail = {
-                            "report_id": report_item.get("report_id"),
-                            "report": payload,
-                            "comparison": comparison,
-                            "fallback_position": (comparison or {}).get("summary", {}).get(
-                                "fallback_position"
-                            ),
-                            "first_divergence": (comparison or {}).get("summary", {}).get(
-                                "first_divergence"
-                            ),
-                        }
-                        if "new_experiment_id" in found:
-                            detail["new_experiment_id"] = found.get("new_experiment_id")
-                            detail["experiment"] = found.get("experiment")
-                            detail["parent"] = (
-                                (found.get("experiment") or {}).get("metadata") or {}
-                            ).get("parent")
-                    elif "branch" in found:
-                        child = found["branch"]
-                        meta = child.get("metadata") or {}
-                        detail = {
-                            "branch": {
-                                "experiment_id": experiment_id,
-                                "branch_id": child["branch_id"],
-                                "branch": child["branch"],
-                                "parent_branch_id": child.get("parent_branch_id"),
-                                "parent_commit_id": child.get("fork_commit_id"),
-                                "start_commit_id": child.get("fork_commit_id"),
-                                "commit_id": child.get("commit_id"),
-                                "version": child.get("version"),
-                                "policy": meta.get("policy"),
-                                "policy_version": meta.get("policy_version"),
-                                "random_policy": meta.get("random_policy"),
-                                "metadata": meta,
-                            },
-                            "parent": meta.get("parent"),
-                        }
-                    else:
-                        detail = {
-                            "new_experiment_id": found.get("new_experiment_id"),
-                            "parent": (
-                                (found.get("experiment") or {}).get("metadata") or {}
-                            ).get("parent"),
-                            "experiment": found.get("experiment"),
-                        }
-                    return self._persist_recompute_result(
-                        experiment_id=experiment_id,
-                        branch_key=branch_key,
-                        command_id=command_id,
-                        digest=digest,
-                        head=head,
-                        session=session,
-                        context=context,
-                        plan=plan,
-                        detail=detail,
-                        duplicate=True,
-                    )
-                # No side effect yet: continue with normal execution below.
                 validated = (plan, source_mapping, change, windows, actual_digest)
             else:
                 validated = self._validate_recompute(experiment_id, branch, command)
@@ -1473,6 +1548,10 @@ class CommandService:
                 "branch_name": command.get("branch_name"),
                 "preview_digest": actual_digest,
                 "category": plan.category,
+                "operation": plan.operation,
+                "preview_kind": plan.preview_kind,
+                "requires_new_experiment": bool(plan.requires_new_experiment),
+                "plan": plan.to_dict(),
                 "execution": plan.execution,
             }
             pending = self._recompute_record(

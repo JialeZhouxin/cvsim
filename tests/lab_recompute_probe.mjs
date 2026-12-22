@@ -112,6 +112,51 @@ function check(name, ok, detail = "") {
   return Boolean(ok);
 }
 
+function parseCsvRows(text) {
+  const rows = [];
+  let row = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          quoted = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      quoted = true;
+    } else if (ch === ",") {
+      row.push(field);
+      field = "";
+    } else if (ch === "\n") {
+      row.push(field);
+      field = "";
+      rows.push(row);
+      row = [];
+    } else if (ch === "\r") {
+      if (text[i + 1] === "\n") i += 1;
+      row.push(field);
+      field = "";
+      rows.push(row);
+      row = [];
+    } else {
+      field += ch;
+    }
+  }
+  if (field !== "" || row.length) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows.filter((cells) => !(cells.length === 1 && cells[0] === ""));
+}
+
 async function waitHttp(url, timeoutMs = 60000) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
@@ -569,7 +614,7 @@ try {
   await click(s, "#analysis-preview-btn");
   await s.waitFor(`(document.getElementById("analysis-preview")?.textContent || "").includes("类别 readout") && !document.getElementById("analysis-execute-btn")?.disabled`, 20000);
   await click(s, "#analysis-execute-btn");
-  const execDone = await s.waitFor(`(document.getElementById("analysis-notice")?.textContent || "").includes("重算完成")`, 30000);
+  const execDone = await s.waitFor(`(document.getElementById("analysis-notice")?.textContent || "").includes("本次重算已完成")`, 30000);
   await sleep(400);
   const compareSummary = await text(s, "#analysis-compare-summary");
   const compareRows = await s.eval(`document.querySelectorAll("#analysis-compare-table tbody tr.analysis-compare-row").length`);
@@ -865,7 +910,7 @@ try {
   const dualPreviewOk = await s.waitFor(`(document.getElementById("analysis-preview")?.textContent || "").includes("操作 control_window")`, 30000);
   const dualPreviewText = await text(s, "#analysis-preview");
   await click(s, "#analysis-execute-btn");
-  const dualExecOk = await s.waitFor(`(document.getElementById("analysis-notice")?.textContent || "").includes("重算完成")`, 60000);
+  const dualExecOk = await s.waitFor(`(document.getElementById("analysis-notice")?.textContent || "").includes("本次重算已完成")`, 60000);
   await sleep(700);
   const p82Requests = await s.eval(`window.__p82Requests || []`);
   await s.eval(`(() => { if (window.__p82Fetch) window.fetch = window.__p82Fetch; return true; })()`);
@@ -954,10 +999,10 @@ try {
   await click(s, "#analysis-export-csv-btn");
   const dualCsvFile = await waitDownload(downloads, (f) => f === "p82-probe-main-analysis.csv", 12000);
   const dualCsvText = dualCsvFile ? fs.readFileSync(dualCsvFile, "utf8") : "";
-  const dualCsvLines = dualCsvText.trim().split(/\r?\n/);
-  const dualCsvHeader = (dualCsvLines[0] || "").split(",");
+  const dualCsvRows = parseCsvRows(dualCsvText);
+  const dualCsvHeader = dualCsvRows[0] || [];
   const csvCol = (name) => dualCsvHeader.indexOf(name);
-  const sharedCsvCells = dualCsvLines.slice(1).map((line) => line.split(",")).find((cells) =>
+  const sharedCsvCells = dualCsvRows.slice(1).find((cells) =>
     cells[csvCol("slot")] === "2" && cells[csvCol("window")] === "shared");
   const dualCsvOk = Boolean(sharedCsvCells)
     && nearP82(Number(sharedCsvCells[csvCol("new")]), -0.56640625, 1e-12)
@@ -971,7 +1016,7 @@ try {
     reportOk: Boolean(reopenedDualReport),
     rowsEqual: JSON.stringify(canonP82(reopenedDualReport?.rows)) === JSON.stringify(canonP82(dualReport?.rows)),
     opticalEqual: JSON.stringify(canonP82(reopenedDualReport?.recompute?.optical_records)) === JSON.stringify(canonP82(dualReport?.recompute?.optical_records)),
-    csvLenOk: dualCsvLines.length === 1 + dualRows.length * ((dualRows[0]?.windows || []).length),
+    csvLenOk: dualCsvRows.length === 1 + dualRows.length * ((dualRows[0]?.windows || []).length),
     csvOk: dualCsvOk,
   };
   check("p82-dual-reopen: 刷新重开报告与 JSON/CSV 导出数值一致",
@@ -981,10 +1026,227 @@ try {
       reportId: targetDualReportId,
       options: dualReportOptions.length,
       rows: dualReopenedRows,
-      csvLines: dualCsvLines.length,
+      csvLines: dualCsvRows.length,
       sharedCsv: sharedCsvCells,
       reopenedSummary: dualReopenedSummary.slice(-260),
     });
+
+  // 7. P8.3: lost reply after a real successful write, unchanged re-preview
+  // and retry must keep the same command_id and produce one derived result.
+  stepLabel = "p83-retry-create";
+  await s.send("Page.navigate", { url: `${BASE}/network.html` });
+  await boot(s);
+  await loadInputFile(s, dualPath);
+  await s.waitFor(`document.querySelectorAll(".network-node").length >= 6`, 10000);
+  await s.waitFor(`document.querySelectorAll("#analysis-detector-select option").length >= 1`, 10000);
+  await click(s, "#eng-validate-btn");
+  const p83Valid = await s.waitFor(`(document.getElementById("eng-status")?.textContent || "").includes("校验通过")`, 30000);
+  await typeInto(s, "#experiment-id-input", "p83-probe");
+  await typeInto(s, "#setting-acquisition", "6");
+  await click(s, "#eng-create-btn");
+  const p83Created = await s.waitFor(`(document.getElementById("eng-notice")?.textContent || "").includes("已创建工程实验 p83-probe")`, 30000);
+  await click(s, "#eng-run-btn");
+  const p83Done = await s.waitFor(`(document.getElementById("exp-status")?.textContent || "").includes("阶段 已完成")`, 120000);
+  check("p83-retry: 独立双链改窗实验创建并完成", p83Valid && p83Created && p83Done,
+    { valid: p83Valid, created: p83Created, done: p83Done, notice: await text(s, "#eng-notice") });
+
+  stepLabel = "p83-retry-window";
+  await s.waitFor(`[...document.querySelectorAll("#analysis-detector-select option")].some((o) => o.value === "hd2")`, 10000);
+  await selectValue(s, "#analysis-detector-select", "hd2");
+  await typeInto(s, "#analysis-slot-start", "2");
+  await typeInto(s, "#analysis-slot-stop", "4");
+  await selectValue(s, "#analysis-change-kind", "window");
+  await typeInto(s, "#analysis-window-name-0", "shared");
+  await typeInto(s, "#analysis-window-start-0", "10");
+  await typeInto(s, "#analysis-window-stop-0", "30");
+  const p83ParentBefore = await serverGet("/network/experiments/p83-probe");
+  const p83ParentCommitBefore = p83ParentBefore.body?.branches?.find((b) => b.branch === "main")?.commit_id
+    || p83ParentBefore.body?.branches?.[0]?.commit_id;
+  const p83ExperimentsBefore = await serverGet("/network/experiments");
+  const p83ExperimentIdsBefore = (p83ExperimentsBefore.body?.experiments || []).map((item) => item.experiment_id).sort();
+  const p83ReportsBefore = await serverGet("/network/experiments/p83-probe/branches/main/recompute/reports");
+  const p83ReportIdsBefore = (p83ReportsBefore.body?.reports || []).map((item) => item.report_id).sort();
+  await s.eval(`(() => {
+    window.__p83Fetch = window.fetch;
+    window.__p83Requests = [];
+    window.__p83ExecResults = [];
+    window.__p83DropOnce = true;
+    window.fetch = async (...args) => {
+      const url = String(args[0] || "");
+      const opts = args[1];
+      const method = String(opts?.method || "GET").toUpperCase();
+      let body = null;
+      try { body = opts?.body ? JSON.parse(opts.body) : null; } catch { body = null; }
+      if (method === "POST" && (url.includes("/recompute/preview") || url.includes("/recompute/execute"))) {
+        window.__p83Requests.push({ url, method, body });
+      }
+      const response = await window.__p83Fetch(...args);
+      if (method === "POST" && url.includes("/recompute/execute")) {
+        let data = null;
+        try { data = await response.clone().json(); } catch { data = null; }
+        window.__p83ExecResults.push({ url, status: response.status, body, data });
+        if (window.__p83DropOnce) {
+          window.__p83DropOnce = false;
+          throw new TypeError("Failed to fetch");
+        }
+      }
+      return response;
+    };
+    return true;
+  })()`);
+  let p83Requests = [];
+  let p83ExecResults = [];
+  let p83NetworkNotice = "";
+  let p83RetryPreviewText = "";
+  let p83RetryNotice = "";
+  let p83RetryButton = {};
+  let p83Recovery = {};
+  try {
+    await click(s, "#analysis-preview-btn");
+    const p83PreviewOk = await s.waitFor(`(document.getElementById("analysis-preview")?.textContent || "").includes("操作 control_window")`, 30000);
+    if (!p83PreviewOk) throw new Error("p83 preview not ready");
+    await click(s, "#analysis-execute-btn");
+    const p83NetworkShown = await s.waitFor(`(document.getElementById("analysis-notice")?.textContent || "").includes("网络错误")`, 30000);
+    p83NetworkNotice = await text(s, "#analysis-notice");
+    if (!p83NetworkShown) throw new Error("p83 lost reply notice not shown");
+    // The real server write already happened; query it while the page is in error state.
+    const midExperiments = await serverGet("/network/experiments");
+    const midIds = (midExperiments.body?.experiments || []).map((item) => item.experiment_id).sort();
+    const midReports = await serverGet("/network/experiments/p83-probe/branches/main/recompute/reports");
+    const midReportIds = (midReports.body?.reports || []).map((item) => item.report_id).sort();
+    p83Recovery.mid = {
+      new_experiments: midIds.filter((id) => !p83ExperimentIdsBefore.includes(id)),
+      new_reports: midReportIds.filter((id) => !p83ReportIdsBefore.includes(id)),
+    };
+
+    // Unchanged re-preview then retry must keep the pending command id.
+    await click(s, "#analysis-preview-btn");
+    const p83RepreviewOk = await s.waitFor(`(document.getElementById("analysis-preview")?.textContent || "").includes("操作 control_window") && (document.getElementById("analysis-notice")?.textContent || "").includes("预览完成")`, 30000);
+    p83RetryPreviewText = await text(s, "#analysis-preview");
+    p83Recovery.repreview_disabled = await s.eval(`Boolean(document.getElementById("analysis-execute-btn")?.disabled)`);
+    if (!p83RepreviewOk) throw new Error("p83 re-preview not ready");
+    await click(s, "#analysis-execute-btn");
+    const retryDone = await s.waitFor(`(document.getElementById("analysis-notice")?.textContent || "").includes("本次重算已完成")`, 60000);
+    p83RetryNotice = await text(s, "#analysis-notice");
+    p83RetryButton = await s.eval(`({
+      disabled: Boolean(document.getElementById("analysis-execute-btn")?.disabled),
+      title: document.getElementById("analysis-execute-btn")?.title || "",
+    })`);
+    if (!retryDone) throw new Error("p83 retry did not complete");
+    await sleep(400);
+    p83Requests = await s.eval(`window.__p83Requests || []`);
+    p83ExecResults = await s.eval(`window.__p83ExecResults || []`);
+    const afterExperiments = await serverGet("/network/experiments");
+    const afterIds = (afterExperiments.body?.experiments || []).map((item) => item.experiment_id).sort();
+    const afterReports = await serverGet("/network/experiments/p83-probe/branches/main/recompute/reports");
+    const afterReportIds = (afterReports.body?.reports || []).map((item) => item.report_id).sort();
+    const parentAfter = await serverGet("/network/experiments/p83-probe");
+    const parentCommitAfter = parentAfter.body?.branches?.find((b) => b.branch === "main")?.commit_id
+      || parentAfter.body?.branches?.[0]?.commit_id;
+    p83Recovery.after = {
+      new_experiments: afterIds.filter((id) => !p83ExperimentIdsBefore.includes(id)),
+      new_reports: afterReportIds.filter((id) => !p83ReportIdsBefore.includes(id)),
+      parent_commit_unchanged: parentCommitAfter === p83ParentCommitBefore,
+    };
+  } finally {
+    await s.eval(`(() => { if (window.__p83Fetch) window.fetch = window.__p83Fetch; return true; })()`);
+  }
+  const p83Previews = p83Requests.filter((r) => r.url.includes("/recompute/preview"));
+  const p83Executes = p83Requests.filter((r) => r.url.includes("/recompute/execute"));
+  const p83SameBody = p83Executes.length === 2
+    && JSON.stringify(canonP82(p83Executes[0].body)) === JSON.stringify(canonP82(p83Executes[1].body));
+  const p83SameCommand = p83Executes.length === 2
+    && Boolean(p83Executes[0].body?.command_id)
+    && p83Executes[0].body.command_id === p83Executes[1].body.command_id;
+  const p83PreviewNoCommand = p83Previews.length >= 2
+    && p83Previews.every((r) => r.body && !("command_id" in r.body));
+  const p83PreviewSame = p83Previews.length === 2
+    && JSON.stringify(canonP82(p83Previews[0].body)) === JSON.stringify(canonP82(p83Previews[1].body));
+  const firstExec = p83ExecResults[0]?.data || null;
+  const secondExec = p83ExecResults[1]?.data || null;
+  const firstDetail = firstExec?.detail || {};
+  const secondDetail = secondExec?.detail || {};
+  const p83ReceiptOk = Boolean(firstExec && secondExec)
+    && firstExec.command_id === secondExec.command_id
+    && firstExec.command_id === p83Executes[0]?.body?.command_id
+    && firstExec.status === "completed" && firstExec.duplicate === false
+    && secondExec.status === "completed" && secondExec.duplicate === true
+    && Boolean(firstDetail.report_id)
+    && firstDetail.report_id === secondDetail.report_id
+    && Boolean(firstDetail.new_experiment_id)
+    && firstDetail.new_experiment_id === secondDetail.new_experiment_id
+    && JSON.stringify(canonP82(firstDetail.report)) === JSON.stringify(canonP82(secondDetail.report));
+  const p83CountsOk = p83Recovery.mid?.new_experiments?.length === 1
+    && p83Recovery.mid?.new_reports?.length === 1
+    && p83Recovery.mid.new_reports[0] === firstDetail.report_id
+    && p83Recovery.mid.new_experiments[0] === firstDetail.new_experiment_id
+    && p83Recovery.after?.new_experiments?.length === 1
+    && p83Recovery.after?.new_reports?.length === 1
+    && p83Recovery.after.new_reports[0] === firstDetail.report_id
+    && p83Recovery.after.new_experiments[0] === firstDetail.new_experiment_id
+    && p83Recovery.after.parent_commit_unchanged === true;
+  const p83NoticeButtonOk = p83NetworkNotice.includes("重试将复用命令标识")
+    && p83NetworkNotice.includes(p83Executes[0]?.body?.command_id || "__missing__")
+    && p83RetryPreviewText.includes("操作 control_window")
+    && p83Recovery.repreview_disabled === false
+    && p83RetryNotice.includes("本次重算已完成。修改参数并重新预览后可再次执行。")
+    && p83RetryNotice.includes("原实验未改")
+    && p83RetryButton.disabled === true
+    && p83RetryButton.title === "本次重算已完成。修改参数并重新预览后可再次执行。";
+  check("p83-retry: 回包丢失后原样预览再执行同号同内容，只写入一份结果与报告",
+    p83PreviewNoCommand && p83PreviewSame && p83SameCommand && p83SameBody
+      && p83ReceiptOk && p83CountsOk && p83NoticeButtonOk,
+    {
+      previews: p83Previews.map((r) => ({ has_command: r.body && "command_id" in r.body, digest: r.body?.preview_digest })),
+      executes: p83Executes.map((r) => ({
+        command_id: r.body?.command_id,
+        preview_digest: r.body?.preview_digest,
+        change: r.body?.change,
+      })),
+      exec_results: p83ExecResults.map((r) => ({
+        status: r.status,
+        command_id: r.data?.command_id,
+        duplicate: r.data?.duplicate,
+        report_id: r.data?.detail?.report_id,
+        new_experiment_id: r.data?.detail?.new_experiment_id,
+        body_status: r.status,
+      })),
+      recovery: p83Recovery,
+      network_notice: p83NetworkNotice.slice(0, 180),
+      retry_notice: p83RetryNotice.slice(0, 220),
+      retry_button: p83RetryButton,
+      flags: {
+        preview_no_command: p83PreviewNoCommand,
+        preview_same: p83PreviewSame,
+        same_command: p83SameCommand,
+        same_body: p83SameBody,
+        receipt: p83ReceiptOk,
+        counts: p83CountsOk,
+        notice_button: p83NoticeButtonOk,
+      },
+    });
+  evidence.p83_retry = {
+    command_id: p83Executes[0]?.body?.command_id,
+    preview_digest: p83Executes[0]?.body?.preview_digest,
+    report_id: firstDetail.report_id,
+    new_experiment_id: firstDetail.new_experiment_id,
+    recovery: p83Recovery,
+    requests: p83Requests.map((r) => ({
+      url: r.url,
+      command_id: r.body?.command_id,
+      change: r.body?.change,
+    })),
+    exec_results: p83ExecResults.map((r) => ({
+      status: r.status,
+      command_id: r.data?.command_id,
+      duplicate: r.data?.duplicate,
+      report_id: r.data?.detail?.report_id,
+      new_experiment_id: r.data?.detail?.new_experiment_id,
+    })),
+    network_notice: p83NetworkNotice,
+    retry_notice: p83RetryNotice,
+    retry_button: p83RetryButton,
+  };
 
   check("select: 原生键盘选择无回退", selectFallbacks === 0, { selectFallbacks });
   await click(s, "#analysis-recompute-section");

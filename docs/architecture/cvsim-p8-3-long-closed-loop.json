@@ -1,0 +1,885 @@
+{
+  "format": "cvsim_p8_3_four_way_closed_loop_v1",
+  "note": "合成参数，仅用于软件验证；四路共享本振两级分束树、HD_A 窗口驱动 pm_fb.theta、共享 AR(1)+四路独立过程；x/p 各 257 槽，槽 129 暂停重启；不替代短例独立严格对照",
+  "feedback_mode": "closed_loop",
+  "fixture": "tests/fixtures/p8/four_way_shared_lo.json -> v2 copy",
+  "settings": [
+    "x",
+    "p"
+  ],
+  "slots": 257,
+  "resume_slot": 129,
+  "seed": 0,
+  "repeat": 0,
+  "gain": 2.0,
+  "driver_delay_s": 5e-08,
+  "observe": [],
+  "budget_bytes": 536870912,
+  "control_targets": 1,
+  "actual_controls": {
+    "scheduled": 510,
+    "applied": 508,
+    "per_setting": {
+      "x": {
+        "window_control_scheduled": 255,
+        "total": 509,
+        "window_control_applied": 254
+      },
+      "p": {
+        "window_control_scheduled": 255,
+        "total": 509,
+        "window_control_applied": 254
+      }
+    }
+  },
+  "continuous": {
+    "feedback_mode": "closed_loop",
+    "per_setting": {
+      "x": {
+        "deliveries": {
+          "records": 1024,
+          "windows": 1028,
+          "waveforms": 1024,
+          "controls": 0,
+          "events": 1284,
+          "delivered_windows": 1020,
+          "window_controls": 509
+        },
+        "controls": {
+          "window_control_scheduled": 255,
+          "total": 509,
+          "window_control_applied": 254
+        },
+        "tail_pending": {
+          "progress_pending": {
+            "HD_A": [
+              {
+                "record_id": "HD_A:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": 0.06873353748961278,
+                "quantized": true,
+                "saturated": false
+              }
+            ],
+            "HD_B": [
+              {
+                "record_id": "HD_B:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": -1.9080657188575656,
+                "quantized": true,
+                "saturated": false
+              }
+            ],
+            "HD_C": [
+              {
+                "record_id": "HD_C:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": -1.158907226702961,
+                "quantized": true,
+                "saturated": false
+              }
+            ],
+            "HD_D": [
+              {
+                "record_id": "HD_D:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": 0.8748112453213841,
+                "quantized": true,
+                "saturated": false
+              }
+            ]
+          },
+          "pending_delivery_primary": [
+            {
+              "id": "HD_A:window:256",
+              "slot": 256,
+              "available_s": 1.0283e-05,
+              "value": 0.06873353748961278
+            }
+          ],
+          "pending_windows": [
+            {
+              "event_id": "d762b6f4480ff7a7b599e0a46e63b72ad856c259cc8f3d7d2137edeffcb5ae3a",
+              "channel": "HD_A",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.3583984374999986,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "a56c14ed08bdd1a1d7c3ec20ba552e7ad238a8f66949ba7ca81bfcf72be585a3",
+              "channel": "HD_B",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.02441406250000083,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "98ca1867bbc02ba7b5f72f7dabe4ca12aa4945a57715454761114c248b213c5d",
+              "channel": "HD_C",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": -0.3920898437499966,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "7c78940c1d75a0d7d931f322ac63519a43d16d720667bc870d4d4a37dc2b83b9",
+              "channel": "HD_D",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.33398437500000105,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "68c74e48291026529b9c2d698c2abc68b16df8fc88914751d8605e0027769675",
+              "channel": "HD_A",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.02587890625000406,
+              "available_s": 1.0283e-05
+            },
+            {
+              "event_id": "1f95a47626c3fe6d9e446b0e3326c98682a5a245a1694d2563d556e8d95894e2",
+              "channel": "HD_B",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": -0.4760742187499963,
+              "available_s": 1.0283e-05
+            },
+            {
+              "event_id": "3acf1a8299bce7eb2197fac473d53cb8c472ad169b4f73bf891fd0ff32af1d94",
+              "channel": "HD_C",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": -0.29443359375,
+              "available_s": 1.0283e-05
+            },
+            {
+              "event_id": "0e8bdc414145a887d0ad2c6da7740edb43e8ade1573c223e80b92074840c760b",
+              "channel": "HD_D",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.21630859374999992,
+              "available_s": 1.0283e-05
+            }
+          ]
+        },
+        "tail_controls": [
+          {
+            "binding_id": "b_phase",
+            "source_channel": "HD_A",
+            "source_slot": 254,
+            "window_name": "full",
+            "value": 0.25390624999999667,
+            "target_instance": "pm_fb",
+            "target_param": "theta",
+            "target_slot": 257,
+            "issuance_slot": 256,
+            "earliest_effective_s": 1.0253e-05
+          }
+        ],
+        "completed_slots": 257
+      },
+      "p": {
+        "deliveries": {
+          "records": 1024,
+          "windows": 1028,
+          "waveforms": 1024,
+          "controls": 0,
+          "events": 1284,
+          "delivered_windows": 1020,
+          "window_controls": 509
+        },
+        "controls": {
+          "window_control_scheduled": 255,
+          "total": 509,
+          "window_control_applied": 254
+        },
+        "tail_pending": {
+          "progress_pending": {
+            "HD_A": [
+              {
+                "record_id": "HD_A:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": -0.43806951443341746,
+                "quantized": true,
+                "saturated": false
+              }
+            ],
+            "HD_B": [
+              {
+                "record_id": "HD_B:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": -1.9156795523678227,
+                "quantized": true,
+                "saturated": false
+              }
+            ],
+            "HD_C": [
+              {
+                "record_id": "HD_C:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": 0.4560736296337455,
+                "quantized": true,
+                "saturated": false
+              }
+            ],
+            "HD_D": [
+              {
+                "record_id": "HD_D:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": 2.4249457583676346,
+                "quantized": true,
+                "saturated": false
+              }
+            ]
+          },
+          "pending_delivery_primary": [
+            {
+              "id": "HD_A:window:256",
+              "slot": 256,
+              "available_s": 1.0283e-05,
+              "value": -0.43806951443341746
+            }
+          ],
+          "pending_windows": [
+            {
+              "event_id": "5012d60549df5b808891d985ced0ea38de7806a4342c92efa17f36b2472abf91",
+              "channel": "HD_A",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.40332031249999817,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "55bffba76b19dd257c9036645f6628bd3ee20faff6be04b8e90add9948df5f28",
+              "channel": "HD_B",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": -0.05126953124999712,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "83941e1fb2e2001997b9598500bcd215a21f2f75d41ab6f79709886819993c34",
+              "channel": "HD_C",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": -0.2104492187500003,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "9ec5d1864dcf58ee31fcd9adfeb8cf779ca79477ed21102af715a9a83f86f686",
+              "channel": "HD_D",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.4819335937499991,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "d490cae692a3a2125ec3f046822770d462cbd6784419854c62fb52a01ebe838b",
+              "channel": "HD_A",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": -0.08837890624999442,
+              "available_s": 1.0283e-05
+            },
+            {
+              "event_id": "462874c71a292fd709cceae0b3a92648c07a843c7ab8ec14d5404bde4a5474b6",
+              "channel": "HD_B",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": -0.47851562499999667,
+              "available_s": 1.0283e-05
+            },
+            {
+              "event_id": "cd60c135a1256f8addd966a975c067b83212916287d7d2e270f9456b9f857e36",
+              "channel": "HD_C",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.09277343749999747,
+              "available_s": 1.0283e-05
+            },
+            {
+              "event_id": "f37c650ad7267a6348f2d63aff779e43e9bff3cd1bf29389c9617569c729ce08",
+              "channel": "HD_D",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.6035156249999989,
+              "available_s": 1.0283e-05
+            }
+          ]
+        },
+        "tail_controls": [
+          {
+            "binding_id": "b_phase",
+            "source_channel": "HD_A",
+            "source_slot": 254,
+            "window_name": "full",
+            "value": 0.17480468749999445,
+            "target_instance": "pm_fb",
+            "target_param": "theta",
+            "target_slot": 257,
+            "issuance_slot": 256,
+            "earliest_effective_s": 1.0253e-05
+          }
+        ],
+        "completed_slots": 257
+      }
+    },
+    "content_sha256": "1e11b5b19e031d5ad1ed3a65c7e0a0cc61d553e2bd53b8a9eb9ba451fa6b0f23",
+    "slot_timing": {
+      "count": 514,
+      "median_s": 0.10888154999884136,
+      "p95_s": 0.16072110000095563,
+      "min_s": 0.05060040000171284,
+      "max_s": 0.30637040000146953,
+      "mean_s": 0.11122514513618742,
+      "total_s": 57.169724600000336
+    },
+    "timing": {
+      "count": 1,
+      "median_s": 58.167291900001146,
+      "p95_s": 58.167291900001146,
+      "min_s": 58.167291900001146,
+      "max_s": 58.167291900001146,
+      "mean_s": 58.167291900001146,
+      "total_s": 58.167291900001146
+    },
+    "restored_at": null,
+    "recovery_differences": {},
+    "checkpoint": {
+      "single_checkpoint_bytes": 0,
+      "checkpoint_bundle_bytes": 0,
+      "encode_s": 0.0,
+      "decode_s": 0.0,
+      "commit_s": 0.0
+    },
+    "recovery_timing": {
+      "count": 1,
+      "median_s": 0.0,
+      "p95_s": 0.0,
+      "min_s": 0.0,
+      "max_s": 0.0,
+      "mean_s": 0.0,
+      "total_s": 0.0
+    },
+    "continue_timing": {
+      "count": 1,
+      "median_s": 58.167291900001146,
+      "p95_s": 58.167291900001146,
+      "min_s": 58.167291900001146,
+      "max_s": 58.167291900001146,
+      "mean_s": 58.167291900001146,
+      "total_s": 58.167291900001146
+    },
+    "prefix_wall_s": 0.0,
+    "checkpoint_database_delta": {
+      "statistics": {},
+      "file_bytes": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      }
+    },
+    "database_total_delta": {
+      "statistics": {},
+      "file_bytes": {
+        "before": 0,
+        "after": 0,
+        "delta": 0
+      }
+    }
+  },
+  "resumed": {
+    "feedback_mode": "closed_loop",
+    "per_setting": {
+      "x": {
+        "deliveries": {
+          "records": 1024,
+          "windows": 1028,
+          "waveforms": 1024,
+          "controls": 0,
+          "events": 1284,
+          "delivered_windows": 1020,
+          "window_controls": 509
+        },
+        "controls": {
+          "window_control_scheduled": 255,
+          "total": 509,
+          "window_control_applied": 254
+        },
+        "tail_pending": {
+          "progress_pending": {
+            "HD_A": [
+              {
+                "record_id": "HD_A:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": 0.06873353748961278,
+                "quantized": true,
+                "saturated": false
+              }
+            ],
+            "HD_B": [
+              {
+                "record_id": "HD_B:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": -1.9080657188575656,
+                "quantized": true,
+                "saturated": false
+              }
+            ],
+            "HD_C": [
+              {
+                "record_id": "HD_C:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": -1.158907226702961,
+                "quantized": true,
+                "saturated": false
+              }
+            ],
+            "HD_D": [
+              {
+                "record_id": "HD_D:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": 0.8748112453213841,
+                "quantized": true,
+                "saturated": false
+              }
+            ]
+          },
+          "pending_delivery_primary": [
+            {
+              "id": "HD_A:window:256",
+              "slot": 256,
+              "available_s": 1.0283e-05,
+              "value": 0.06873353748961278
+            }
+          ],
+          "pending_windows": [
+            {
+              "event_id": "d762b6f4480ff7a7b599e0a46e63b72ad856c259cc8f3d7d2137edeffcb5ae3a",
+              "channel": "HD_A",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.3583984374999986,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "a56c14ed08bdd1a1d7c3ec20ba552e7ad238a8f66949ba7ca81bfcf72be585a3",
+              "channel": "HD_B",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.02441406250000083,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "98ca1867bbc02ba7b5f72f7dabe4ca12aa4945a57715454761114c248b213c5d",
+              "channel": "HD_C",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": -0.3920898437499966,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "7c78940c1d75a0d7d931f322ac63519a43d16d720667bc870d4d4a37dc2b83b9",
+              "channel": "HD_D",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.33398437500000105,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "68c74e48291026529b9c2d698c2abc68b16df8fc88914751d8605e0027769675",
+              "channel": "HD_A",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.02587890625000406,
+              "available_s": 1.0283e-05
+            },
+            {
+              "event_id": "1f95a47626c3fe6d9e446b0e3326c98682a5a245a1694d2563d556e8d95894e2",
+              "channel": "HD_B",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": -0.4760742187499963,
+              "available_s": 1.0283e-05
+            },
+            {
+              "event_id": "3acf1a8299bce7eb2197fac473d53cb8c472ad169b4f73bf891fd0ff32af1d94",
+              "channel": "HD_C",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": -0.29443359375,
+              "available_s": 1.0283e-05
+            },
+            {
+              "event_id": "0e8bdc414145a887d0ad2c6da7740edb43e8ade1573c223e80b92074840c760b",
+              "channel": "HD_D",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.21630859374999992,
+              "available_s": 1.0283e-05
+            }
+          ]
+        },
+        "tail_controls": [
+          {
+            "binding_id": "b_phase",
+            "source_channel": "HD_A",
+            "source_slot": 254,
+            "window_name": "full",
+            "value": 0.25390624999999667,
+            "target_instance": "pm_fb",
+            "target_param": "theta",
+            "target_slot": 257,
+            "issuance_slot": 256,
+            "earliest_effective_s": 1.0253e-05
+          }
+        ],
+        "completed_slots": 257
+      },
+      "p": {
+        "deliveries": {
+          "records": 1024,
+          "windows": 1028,
+          "waveforms": 1024,
+          "controls": 0,
+          "events": 1284,
+          "delivered_windows": 1020,
+          "window_controls": 509
+        },
+        "controls": {
+          "window_control_scheduled": 255,
+          "total": 509,
+          "window_control_applied": 254
+        },
+        "tail_pending": {
+          "progress_pending": {
+            "HD_A": [
+              {
+                "record_id": "HD_A:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": -0.43806951443341746,
+                "quantized": true,
+                "saturated": false
+              }
+            ],
+            "HD_B": [
+              {
+                "record_id": "HD_B:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": -1.9156795523678227,
+                "quantized": true,
+                "saturated": false
+              }
+            ],
+            "HD_C": [
+              {
+                "record_id": "HD_C:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": 0.4560736296337455,
+                "quantized": true,
+                "saturated": false
+              }
+            ],
+            "HD_D": [
+              {
+                "record_id": "HD_D:window:256",
+                "slot": 256,
+                "measured_s": 1.028e-05,
+                "available_s": 1.0283e-05,
+                "value": 2.4249457583676346,
+                "quantized": true,
+                "saturated": false
+              }
+            ]
+          },
+          "pending_delivery_primary": [
+            {
+              "id": "HD_A:window:256",
+              "slot": 256,
+              "available_s": 1.0283e-05,
+              "value": -0.43806951443341746
+            }
+          ],
+          "pending_windows": [
+            {
+              "event_id": "5012d60549df5b808891d985ced0ea38de7806a4342c92efa17f36b2472abf91",
+              "channel": "HD_A",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.40332031249999817,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "55bffba76b19dd257c9036645f6628bd3ee20faff6be04b8e90add9948df5f28",
+              "channel": "HD_B",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": -0.05126953124999712,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "83941e1fb2e2001997b9598500bcd215a21f2f75d41ab6f79709886819993c34",
+              "channel": "HD_C",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": -0.2104492187500003,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "9ec5d1864dcf58ee31fcd9adfeb8cf779ca79477ed21102af715a9a83f86f686",
+              "channel": "HD_D",
+              "slot": 255,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.4819335937499991,
+              "available_s": 1.0243e-05
+            },
+            {
+              "event_id": "d490cae692a3a2125ec3f046822770d462cbd6784419854c62fb52a01ebe838b",
+              "channel": "HD_A",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": -0.08837890624999442,
+              "available_s": 1.0283e-05
+            },
+            {
+              "event_id": "462874c71a292fd709cceae0b3a92648c07a843c7ab8ec14d5404bde4a5474b6",
+              "channel": "HD_B",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": -0.47851562499999667,
+              "available_s": 1.0283e-05
+            },
+            {
+              "event_id": "cd60c135a1256f8addd966a975c067b83212916287d7d2e270f9456b9f857e36",
+              "channel": "HD_C",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.09277343749999747,
+              "available_s": 1.0283e-05
+            },
+            {
+              "event_id": "f37c650ad7267a6348f2d63aff779e43e9bff3cd1bf29389c9617569c729ce08",
+              "channel": "HD_D",
+              "slot": 256,
+              "window_name": "full",
+              "valid": true,
+              "value": 0.6035156249999989,
+              "available_s": 1.0283e-05
+            }
+          ]
+        },
+        "tail_controls": [
+          {
+            "binding_id": "b_phase",
+            "source_channel": "HD_A",
+            "source_slot": 254,
+            "window_name": "full",
+            "value": 0.17480468749999445,
+            "target_instance": "pm_fb",
+            "target_param": "theta",
+            "target_slot": 257,
+            "issuance_slot": 256,
+            "earliest_effective_s": 1.0253e-05
+          }
+        ],
+        "completed_slots": 257
+      }
+    },
+    "content_sha256": "1e11b5b19e031d5ad1ed3a65c7e0a0cc61d553e2bd53b8a9eb9ba451fa6b0f23",
+    "slot_timing": {
+      "count": 514,
+      "median_s": 0.1094124000010197,
+      "p95_s": 0.16616269999940414,
+      "min_s": 0.04505989999961457,
+      "max_s": 0.42187230000126874,
+      "mean_s": 0.11245436867711796,
+      "total_s": 57.80154550003863
+    },
+    "timing": {
+      "count": 1,
+      "median_s": 61.05612619999738,
+      "p95_s": 61.05612619999738,
+      "min_s": 61.05612619999738,
+      "max_s": 61.05612619999738,
+      "mean_s": 61.05612619999738,
+      "total_s": 61.05612619999738
+    },
+    "restored_at": 129,
+    "recovery_differences": {
+      "decoded_matches_paused": true,
+      "loaded_matches_paused": true,
+      "loaded_phase": "paused",
+      "resumed_matches_paused": true,
+      "resumed_phase": "acquisition"
+    },
+    "checkpoint": {
+      "single_checkpoint_bytes": 3799948,
+      "checkpoint_bundle_bytes": 3660655,
+      "encode_s": 0.19695489999867277,
+      "decode_s": 0.5912988999989466,
+      "commit_s": 0.4278863999970781
+    },
+    "recovery_timing": {
+      "count": 1,
+      "median_s": 0.83195379999961,
+      "p95_s": 0.83195379999961,
+      "min_s": 0.83195379999961,
+      "max_s": 0.83195379999961,
+      "mean_s": 0.83195379999961,
+      "total_s": 0.83195379999961
+    },
+    "continue_timing": {
+      "count": 1,
+      "median_s": 48.24126640000031,
+      "p95_s": 48.24126640000031,
+      "min_s": 48.24126640000031,
+      "max_s": 48.24126640000031,
+      "mean_s": 48.24126640000031,
+      "total_s": 48.24126640000031
+    },
+    "prefix_wall_s": 10.617520399999194,
+    "checkpoint_database_delta": {
+      "statistics": {
+        "experiments": 0,
+        "branches": 0,
+        "commits": 1,
+        "state_arrays": 776,
+        "state_bytes": 553152,
+        "results": 0,
+        "commands": 0,
+        "machines": 0,
+        "waveform_blocks": 0
+      },
+      "file_bytes": {
+        "before": 325296,
+        "after": 4004456,
+        "delta": 3679160,
+        "components_before": {
+          "main": 4096,
+          "wal": 288432,
+          "shm": 32768
+        },
+        "components_after": {
+          "main": 4096,
+          "wal": 3967592,
+          "shm": 32768
+        }
+      }
+    },
+    "database_total_delta": {
+      "statistics": {
+        "experiments": 0,
+        "branches": 0,
+        "commits": 2,
+        "state_arrays": 2320,
+        "state_bytes": 1124736,
+        "results": 0,
+        "commands": 0,
+        "machines": 0,
+        "waveform_blocks": 0
+      },
+      "file_bytes": {
+        "before": 325296,
+        "after": 17673608,
+        "delta": 17348312
+      },
+      "resumed_at_slot": 129
+    }
+  },
+  "content_matches": true,
+  "records_match": true,
+  "controls_match": true,
+  "windows_match": true,
+  "tail_controls_match": true,
+  "per_setting_equal": {
+    "x": {
+      "deliveries": true,
+      "controls": true,
+      "tail_pending": true,
+      "tail_controls": true
+    },
+    "p": {
+      "deliveries": true,
+      "controls": true,
+      "tail_pending": true,
+      "tail_controls": true
+    }
+  },
+  "recovery_differences": {
+    "decoded_matches_paused": true,
+    "loaded_matches_paused": true,
+    "loaded_phase": "paused",
+    "resumed_matches_paused": true,
+    "resumed_phase": "acquisition"
+  },
+  "peak_working_set_before_bytes": 64360448,
+  "peak_working_set_bytes": 188715008,
+  "peak_pagefile_bytes": 211169280,
+  "peak_measurement": "process_high_water_in_process",
+  "wall_seconds": 120.51259840000057,
+  "repeats": 1,
+  "warmup": 0
+}

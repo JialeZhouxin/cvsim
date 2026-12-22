@@ -30,6 +30,9 @@ from cvsim.tdm.digitizer import (
 from cvsim.tdm.errors import TdmError
 
 DELIVERED_WINDOW_VERSION = "delivered_window_v1"
+# Whole-slot control targets beyond this bound are rejected fast instead of
+# letting an extreme delay produce an unbounded slot index.
+MAX_TARGET_SLOT = 1_000_000
 
 
 class WindowControlError(TdmError):
@@ -699,6 +702,66 @@ def _resolve_period(binding: Mapping[str, Any], policy: Mapping[str, Any]) -> fl
     return period_val
 
 
+def _bounded_target_slot(
+    source_slot: int,
+    earliest_s: float,
+    period_s: float,
+    *,
+    eps: float = 1e-18,
+) -> int:
+    """First whole slot after source_slot reaching earliest_s - eps.
+
+    Uses O(1) arithmetic and the same tolerance predicate as the historical
+    incremental loop, then rejects targets beyond ``MAX_TARGET_SLOT`` instead
+    of materializing an unbounded slot index.
+    """
+
+    base = int(source_slot) + 1
+    threshold = earliest_s - eps
+    ratio = threshold / period_s
+    if not math.isfinite(ratio):
+        raise WindowControlError(
+            "控制目标槽超出允许上限",
+            code="target_slot_too_large",
+            details={
+                "source_slot": int(source_slot),
+                "max_target_slot": MAX_TARGET_SLOT,
+                "earliest_effective_s": float(earliest_s),
+                "period_s": float(period_s),
+            },
+        )
+    candidate = max(base, int(math.ceil(ratio)))
+    if candidate > MAX_TARGET_SLOT + 2:
+        raise WindowControlError(
+            f"控制目标槽 {candidate} 超过允许上限 {MAX_TARGET_SLOT}",
+            code="target_slot_too_large",
+            details={
+                "target_slot": int(candidate),
+                "source_slot": int(source_slot),
+                "max_target_slot": MAX_TARGET_SLOT,
+                "earliest_effective_s": float(earliest_s),
+                "period_s": float(period_s),
+            },
+        )
+    while candidate > base and (candidate - 1) * period_s >= threshold:
+        candidate -= 1
+    while candidate * period_s < threshold:
+        candidate += 1
+    if candidate > MAX_TARGET_SLOT:
+        raise WindowControlError(
+            f"控制目标槽 {candidate} 超过允许上限 {MAX_TARGET_SLOT}",
+            code="target_slot_too_large",
+            details={
+                "target_slot": int(candidate),
+                "source_slot": int(source_slot),
+                "max_target_slot": MAX_TARGET_SLOT,
+                "earliest_effective_s": float(earliest_s),
+                "period_s": float(period_s),
+            },
+        )
+    return candidate
+
+
 def schedule_window_control(
     binding: Any,
     delivered: Any,
@@ -879,9 +942,9 @@ def schedule_window_control(
 
     earliest_effective_s = available_s + control_delay_s
     eps = 1e-18
-    target_slot = source_slot + 1
-    while target_slot * period_s < earliest_effective_s - eps:
-        target_slot += 1
+    target_slot = _bounded_target_slot(
+        source_slot, earliest_effective_s, period_s, eps=eps
+    )
 
     required_effective_raw = pol.get(
         "required_effective_s",
@@ -890,12 +953,30 @@ def schedule_window_control(
     if required_effective_raw is not None:
         required_effective_s = _finite(required_effective_raw, "required_effective_s")
         ratio = required_effective_s / period_s
+        if not math.isfinite(ratio):
+            raise WindowControlError(
+                "要求的目标槽超出允许上限",
+                code="target_slot_too_large",
+                details={
+                    "required_effective_s": float(required_effective_s),
+                    "max_target_slot": MAX_TARGET_SLOT,
+                },
+            )
         if abs(ratio - round(ratio)) * period_s > 1e-15 * max(1.0, abs(required_effective_s)):
             raise WindowControlError(
                 f"要求的生效时刻 {required_effective_s} s 位于槽内，无法用整槽保持表达",
                 code="unsupported_subslot_control",
             )
         required_slot = int(round(ratio))
+        if required_slot > MAX_TARGET_SLOT:
+            raise WindowControlError(
+                f"要求的目标槽 {required_slot} 超过允许上限 {MAX_TARGET_SLOT}",
+                code="target_slot_too_large",
+                details={
+                    "required_slot": required_slot,
+                    "max_target_slot": MAX_TARGET_SLOT,
+                },
+            )
         if required_effective_s < earliest_effective_s - eps or required_slot < source_slot + 1:
             raise WindowControlError(
                 f"窗口在要求的目标槽 {required_slot} 开始后才可用（最早 {earliest_effective_s} s）",
@@ -923,6 +1004,15 @@ def schedule_window_control(
         ):
             raise WindowControlError("target_slot 必须是整数", code="invalid_slot")
         required_target = int(required_target_raw)
+        if required_target > MAX_TARGET_SLOT:
+            raise WindowControlError(
+                f"目标槽 {required_target} 超过允许上限 {MAX_TARGET_SLOT}",
+                code="target_slot_too_large",
+                details={
+                    "required_target_slot": required_target,
+                    "max_target_slot": MAX_TARGET_SLOT,
+                },
+            )
         if required_target < source_slot + 1 or required_target < target_slot:
             raise WindowControlError(
                 f"窗口控制最早只能在槽 {target_slot} 生效，不能用于槽 {required_target}",
@@ -930,6 +1020,19 @@ def schedule_window_control(
                 details={"required_target_slot": required_target, "target_slot": target_slot},
             )
         target_slot = required_target
+
+    issuance_slot_value = None if issuance_slot is None else int(issuance_slot)
+    if issuance_slot_value is not None and int(target_slot) < issuance_slot_value:
+        raise WindowControlError(
+            f"迟到窗口事件只能在槽 {int(target_slot)} 生效，"
+            f"早于发令槽 {issuance_slot_value}",
+            code="control_arrives_late",
+            details={
+                "target_slot": int(target_slot),
+                "issuance_slot": issuance_slot_value,
+                "binding_id": binding_id,
+            },
+        )
 
     policy_version = str(
         pol.get(
@@ -973,7 +1076,7 @@ def schedule_window_control(
         target_slot=int(target_slot),
         hold=hold,
         unit=unit,
-        issuance_slot=None if issuance_slot is None else int(issuance_slot),
+        issuance_slot=issuance_slot_value,
     )
 
 
@@ -1000,11 +1103,17 @@ def select_boundary_controls(
     if not items:
         return None, []
 
-    def sort_key(item: Mapping[str, Any]) -> tuple[float, int, str]:
+    def sort_key(item: Mapping[str, Any]) -> tuple[float, int, str, str, str, str]:
         delivered = item.get("delivered_s", item.get("available_s", 0.0))
+        # Tie-break on stable source identity before generated control_id:
+        # control_id hashes include branch/session fingerprints, so using it
+        # first would pick different equal-valued windows across reruns.
         return (
             float(delivered),
             int(item.get("source_slot", 0)),
+            str(item.get("window_source_device") or ""),
+            str(item.get("window_name") or ""),
+            str(item.get("binding_id") or ""),
             str(item.get("control_id", item.get("record_id", item.get("id", "")))),
         )
 

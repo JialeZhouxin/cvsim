@@ -1397,7 +1397,7 @@ try {
 
   stepLabel = "window-execute";
   await click(s, "#analysis-execute-btn");
-  const windowExecOk = await s.waitFor(`(document.getElementById("analysis-notice")?.textContent || "").includes("重算完成")`, 120000);
+  const windowExecOk = await s.waitFor(`(document.getElementById("analysis-notice")?.textContent || "").includes("本次重算已完成")`, 120000);
   await sleep(700);
   const windowNotice = await text(s, "#analysis-notice");
   const windowCompareSummary = await text(s, "#analysis-compare-summary");

@@ -143,6 +143,7 @@ export function createAnalysisView(context = null) {
     previewStale: false,
     previewContextKey: null,
     executePending: false,
+    executedRequestKey: null,
     execution: null,
     comparison: null,
     childBranch: null,
@@ -174,6 +175,7 @@ export function syncAnalysisContext(view, ctx) {
         previewStale: false,
         previewContextKey: null,
         executePending: false,
+        executedRequestKey: null,
         execution: null,
         childBranch: null,
         childExperiment: null,
@@ -202,6 +204,7 @@ export function syncAnalysisContext(view, ctx) {
     previewStale: false,
     previewContextKey: null,
     executePending: false,
+    executedRequestKey: null,
     execution: null,
     comparison: null,
     childBranch: null,
@@ -680,12 +683,79 @@ export function acceptPreviewResponse(view, token, result) {
   };
 }
 
+export const EXECUTE_COMPLETED_NOTICE = "本次重算已完成。修改参数并重新预览后可再次执行。";
+
+function canonicalJsonValue(value) {
+  if (Array.isArray(value)) return value.map((item) => canonicalJsonValue(item));
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const key of Object.keys(value).sort()) {
+      if (value[key] === undefined) continue;
+      out[key] = canonicalJsonValue(value[key]);
+    }
+    return out;
+  }
+  return value;
+}
+
+function executeRequestParts(view, ctx, change, source = null) {
+  const src = source || {
+    detector: view?.detector || undefined,
+    slot_start: Number(view?.slotStart),
+    slot_stop: Number(view?.slotStop),
+    setting: ctx?.setting || undefined,
+    repeat: ctx?.repeat,
+    commit_id: ctx?.commitId,
+  };
+  if (!src.detector) delete src.detector;
+  const body = {
+    op: "recompute",
+    change: change ?? null,
+    source: src,
+    preview_digest: view?.preview?.preview_digest ?? null,
+    expected_head: {
+      commit_id: ctx?.commitId ?? null,
+      version: Number(ctx?.version ?? 0),
+      cursor: ctx?.cursor ?? null,
+    },
+  };
+  if (change?.branch_name) body.branch_name = change.branch_name;
+  const path = `/network/experiments/${encodeURIComponent(ctx?.experimentId ?? "")}/branches/${encodeURIComponent(ctx?.branch ?? "")}/recompute/execute`;
+  return { path, body };
+}
+
+export function executeRequestKey(view, change, ctx = {}) {
+  const parts = executeRequestParts(view, ctx, change);
+  return JSON.stringify(canonicalJsonValue(parts));
+}
+
+export function resolveExecuteCommand(view, ctx, change, pendingExecute, allocateCommandId) {
+  const key = executeRequestKey(view, change, ctx);
+  if (view?.executedRequestKey && view.executedRequestKey === key) {
+    return {
+      ok: false,
+      key,
+      pendingExecute,
+      error: EXECUTE_COMPLETED_NOTICE,
+    };
+  }
+  if (pendingExecute && pendingExecute.key === key && pendingExecute.commandId) {
+    return { ok: true, key, pendingExecute };
+  }
+  const commandId = typeof allocateCommandId === "function" ? allocateCommandId() : null;
+  if (!commandId) return { ok: false, key, pendingExecute, error: "缺少命令标识" };
+  return { ok: true, key, pendingExecute: { key, commandId } };
+}
+
 export function buildExecuteCommand(view, ctx, change, commandId, source = null) {
   if (!view?.preview?.preview_digest) {
     return { ok: false, error: "请先执行重算预览，再执行重算" };
   }
   if (view.previewStale) {
     return { ok: false, error: "预览已过期，请重新预览后再执行" };
+  }
+  if (view.executedRequestKey && view.executedRequestKey === executeRequestKey(view, change, ctx)) {
+    return { ok: false, error: EXECUTE_COMPLETED_NOTICE };
   }
   if (!ctx?.experimentId || !ctx?.branch || !ctx?.commitId) {
     return { ok: false, error: "请先选择持久实验与分支" };
@@ -694,36 +764,18 @@ export function buildExecuteCommand(view, ctx, change, commandId, source = null)
     return { ok: false, error: "缺少当前分支游标，无法校验执行位置" };
   }
   if (!commandId) return { ok: false, error: "缺少命令标识" };
-  const src = source || {
-    detector: view.detector || undefined,
-    slot_start: Number(view.slotStart),
-    slot_stop: Number(view.slotStop),
-    setting: ctx.setting || undefined,
-    repeat: ctx.repeat,
-    commit_id: ctx.commitId,
-  };
-  if (!src.detector) delete src.detector;
-  const body = {
-    command_id: String(commandId),
-    op: "recompute",
-    change,
-    source: src,
-    preview_digest: view.preview.preview_digest,
-    expected_head: {
-      commit_id: ctx.commitId,
-      version: Number(ctx.version ?? 0),
-      cursor: ctx.cursor,
-    },
-  };
-  if (change?.branch_name) body.branch_name = change.branch_name;
+  const parts = executeRequestParts(view, ctx, change, source);
   return {
     ok: true,
-    path: `/network/experiments/${encodeURIComponent(ctx.experimentId)}/branches/${encodeURIComponent(ctx.branch)}/recompute/execute`,
-    body,
+    path: parts.path,
+    body: {
+      command_id: String(commandId),
+      ...parts.body,
+    },
   };
 }
 
-export function beginExecute(view, ctx) {
+export function beginExecute(view, ctx, requestKey = null) {
   const seq = view.seq + 1;
   return {
     view: {
@@ -739,6 +791,7 @@ export function beginExecute(view, ctx) {
       contextKey: contextKey(ctx),
       requestContextKey: contextKey(ctx),
       kind: "execute",
+      requestKey,
     },
   };
 }
@@ -788,13 +841,13 @@ export function acceptExecuteResponse(view, token, result) {
     : null;
   let notice;
   if (report) {
-    notice = `重算完成：报告 ${String(detail.report_id || report.report_id || "").slice(0, 8)} · 类别 ${detail.category || report?.recompute?.execution || "-"} · 原实验未改`;
+    notice = `${EXECUTE_COMPLETED_NOTICE}报告 ${String(detail.report_id || report.report_id || "").slice(0, 8)} · 类别 ${detail.category || report?.recompute?.execution || "-"} · 原实验未改`;
   } else if (childBranch) {
-    notice = `已创建子分支 ${childBranch.branch}（${childBranch.branch_id}）；可在实验面板切换到该分支运行、暂停并对比`;
+    notice = `${EXECUTE_COMPLETED_NOTICE}已创建子分支 ${childBranch.branch}（${childBranch.branch_id}）；可在实验面板切换到该分支运行、暂停并对比`;
   } else if (childExperiment) {
-    notice = `已新建带父来源的实验 ${childExperiment.new_experiment_id}；原实验保持不变`;
+    notice = `${EXECUTE_COMPLETED_NOTICE}已新建带父来源的实验 ${childExperiment.new_experiment_id}；原实验保持不变`;
   } else {
-    notice = `重算命令完成：${receipt.command_id || ""}`;
+    notice = `${EXECUTE_COMPLETED_NOTICE}命令 ${receipt.command_id || ""}`;
   }
   return {
     accepted: true,
@@ -803,6 +856,7 @@ export function acceptExecuteResponse(view, token, result) {
       ...view,
       executePending: false,
       requestContextKey: null,
+      executedRequestKey: token.requestKey || view.executedRequestKey || null,
       execution: receipt,
       report: report || (childBranch || childExperiment ? null : view.report),
       comparison: comparison || (childBranch || childExperiment ? null : view.comparison),
@@ -935,8 +989,12 @@ export function originalRecordSummary(report) {
 function csvCell(value) {
   if (value === null || value === undefined) return "";
   if (typeof value === "boolean") return value ? "true" : "false";
-  const text = String(value);
-  if (/[",\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  if (typeof value === "number") return String(value);
+  let text = String(value);
+  // Prevent spreadsheet formula injection on string cells while keeping
+  // numeric cells (including negative numbers) as plain numbers.
+  if (/^[=+\-@\t\r]/.test(text) || /^\s+[=+\-@]/.test(text)) text = `'${text}`;
+  if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
   return text;
 }
 

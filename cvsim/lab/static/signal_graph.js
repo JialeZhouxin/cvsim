@@ -995,41 +995,48 @@ export function expandReceiverChain(graph, config, design, receiverId, options =
     takenConn.add(id);
     return id;
   };
+  const photodiodeDevice = (id, pdCfg = {}) => {
+    const params = {
+      responsivity_a_per_w: finiteNumber(pdCfg?.responsivity_a_per_w) ?? 1.0,
+      polarity: pdCfg?.polarity ?? 1,
+      reference_plane: pdCfg?.reference_plane || "pd_output",
+      dark_current_a: 0.0,
+    };
+    const bandwidth = finiteNumber(pdCfg?.bandwidth_hz);
+    if (bandwidth !== null) params.bandwidth_hz = bandwidth;
+    const darkCurrent = finiteNumber(pdCfg?.dark_current_a);
+    if (darkCurrent !== null) params.dark_current_a = darkCurrent;
+    const device = { id, kind: "photodiode", params };
+    if (typeof pdCfg?.source === "string" && pdCfg.source) device.source = pdCfg.source;
+    if (typeof pdCfg?.calibration_version === "string" && pdCfg.calibration_version) {
+      device.calibration_version = pdCfg.calibration_version;
+    }
+    return device;
+  };
+  const mixerDevice = {
+    id: ids.mix,
+    kind: "mixer_beamsplitter",
+    physical_ref: receiverId,
+    params: {
+      T: finiteNumber(cfg.beam_splitter?.T) ?? 0.5,
+      phi: finiteNumber(cfg.beam_splitter?.phi) ?? 0.0,
+      port_order: cfg.beam_splitter?.port_order || "signal_to_diff",
+    },
+    source: cfg.source || "synthetic",
+    calibration_version: cfg.calibration_version || "synthetic-v1",
+    reference_plane: cfg.reference_plane || "optical_input",
+  };
+  // Keep calibration claims and free-form notes on the mixer device so the
+  // backend can fold them back into the receiver chain without losing them.
+  if (cfg.efficiency !== undefined && cfg.efficiency !== null) {
+    mixerDevice.efficiency = clone(cfg.efficiency);
+  }
+  if (typeof cfg.note === "string") mixerDevice.note = cfg.note;
   const devices = [
     { id: ids.lo, kind: "lo_source", params: {} },
-    {
-      id: ids.mix,
-      kind: "mixer_beamsplitter",
-      physical_ref: receiverId,
-      params: {
-        T: finiteNumber(cfg.beam_splitter?.T) ?? 0.5,
-        phi: finiteNumber(cfg.beam_splitter?.phi) ?? 0.0,
-        port_order: cfg.beam_splitter?.port_order || "signal_to_diff",
-      },
-      source: cfg.source || "synthetic",
-      calibration_version: cfg.calibration_version || "synthetic-v1",
-      reference_plane: cfg.reference_plane || "optical_input",
-    },
-    {
-      id: ids.pdm,
-      kind: "photodiode",
-      params: {
-        responsivity_a_per_w: finiteNumber(cfg.pd_minus?.responsivity_a_per_w) ?? 1.0,
-        polarity: cfg.pd_minus?.polarity ?? 1,
-        reference_plane: "pd_output",
-        dark_current_a: 0.0,
-      },
-    },
-    {
-      id: ids.pdp,
-      kind: "photodiode",
-      params: {
-        responsivity_a_per_w: finiteNumber(cfg.pd_plus?.responsivity_a_per_w) ?? 1.0,
-        polarity: cfg.pd_plus?.polarity ?? 1,
-        reference_plane: "pd_output",
-        dark_current_a: 0.0,
-      },
-    },
+    mixerDevice,
+    photodiodeDevice(ids.pdm, cfg.pd_minus),
+    photodiodeDevice(ids.pdp, cfg.pd_plus),
     { id: ids.diff, kind: "differential_amplifier", params: { gain: 1.0 } },
     {
       id: ids.tia,
@@ -1185,24 +1192,30 @@ export function collapseReceiverChain(graph, config, design, receiverId) {
   const tia = chainDevices.find((d) => d.kind === "transimpedance");
   const filt = chainDevices.find((d) => d.kind === "linear_filter");
   const adc = chainDevices.find((d) => d.kind === "adc");
+  const pdEntry = (pd) => {
+    const entry = {
+      responsivity_a_per_w: finiteNumber(pd?.params?.responsivity_a_per_w) ?? 1.0,
+      polarity: pd?.params?.polarity ?? 1,
+      reference_plane: pd?.params?.reference_plane || "pd_output",
+      source: pd?.source || "synthetic",
+    };
+    const bandwidth = finiteNumber(pd?.params?.bandwidth_hz);
+    if (bandwidth !== null) entry.bandwidth_hz = bandwidth;
+    const darkCurrent = finiteNumber(pd?.params?.dark_current_a);
+    if (darkCurrent !== null && darkCurrent !== 0) entry.dark_current_a = darkCurrent;
+    if (typeof pd?.calibration_version === "string" && pd.calibration_version) {
+      entry.calibration_version = pd.calibration_version;
+    }
+    return entry;
+  };
   const receiverCfg = {
     beam_splitter: {
       T: finiteNumber(mixerDev.params?.T) ?? 0.5,
       phi: finiteNumber(mixerDev.params?.phi) ?? 0.0,
       port_order: mixerDev.params?.port_order || "signal_to_diff",
     },
-    pd_minus: {
-      responsivity_a_per_w: finiteNumber(pdm?.params?.responsivity_a_per_w) ?? 1.0,
-      polarity: pdm?.params?.polarity ?? 1,
-      reference_plane: pdm?.params?.reference_plane || "pd_output",
-      source: "synthetic",
-    },
-    pd_plus: {
-      responsivity_a_per_w: finiteNumber(pdp?.params?.responsivity_a_per_w) ?? 1.0,
-      polarity: pdp?.params?.polarity ?? 1,
-      reference_plane: pdp?.params?.reference_plane || "pd_output",
-      source: "synthetic",
-    },
+    pd_minus: pdEntry(pdm),
+    pd_plus: pdEntry(pdp),
     electronic: {
       transimpedance_ohm: finiteNumber(tia?.params?.transimpedance_ohm) ?? 1000.0,
       bandwidth_hz: finiteNumber(filt?.params?.fc_hz)
@@ -1215,6 +1228,10 @@ export function collapseReceiverChain(graph, config, design, receiverId) {
     calibration_version: mixerDev.calibration_version || "synthetic-v1",
     source: mixerDev.source || "synthetic",
   };
+  if (mixerDev.efficiency !== undefined && mixerDev.efficiency !== null) {
+    receiverCfg.efficiency = clone(mixerDev.efficiency);
+  }
+  if (typeof mixerDev.note === "string") receiverCfg.note = mixerDev.note;
   if (adc) {
     receiverCfg.adc = {
       bits: adc.params?.bits,

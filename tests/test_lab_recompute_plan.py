@@ -152,7 +152,10 @@ def test_preview_does_not_run_physics(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(store_module.ExperimentStore, "create_branch", forbid)
     for change in (
         {"kind": "layout"},
-        {"kind": "window"},
+        {
+            "kind": "window",
+            "windows": [{"name": "full", "start_s": 0.0, "stop_s": PERIOD}],
+        },
         {"kind": "readout", "channel": "hd", "patch": {"bandwidth_hz": 5e7}},
         {"kind": "readout", "channel": "hd", "patch": {"clock": {"period_s": 0.5e-9}}},
         {
@@ -331,7 +334,14 @@ def test_checkpoint_must_precede_first_affected_event(tmp_path: Path) -> None:
     [
         ({"kind": "layout"}, "none", "noop"),
         ({"kind": "colour"}, "none", "noop"),
-        ({"kind": "window"}, "offline_analysis", "window"),
+        (
+            {
+                "kind": "window",
+                "windows": [{"name": "full", "start_s": 0.0, "stop_s": PERIOD}],
+            },
+            "offline_analysis",
+            "window",
+        ),
         (
             {"kind": "readout", "channel": "hd", "patch": {"bandwidth_hz": 5e7}},
             "local",
@@ -979,3 +989,63 @@ def test_p82_frozen_pairing_scope_independent_of_selection(tmp_path: Path) -> No
     assert second_data["display_range"] == [4, 6]
     assert first_data["actual_compute_range"] == [0, 8]
     assert second_data["actual_compute_range"] == [0, 8]
+
+
+def test_window_preview_validates_windows_and_slot_bounds(tmp_path: Path) -> None:
+    store, _ = _build_engineering_store(tmp_path, exp_id="p7-winval", slots=6)
+    source = _source(store, "p7-winval", start=4, stop=6)
+    legal = [
+        {
+            "name": "inner",
+            "start_s": 10e-9,
+            "stop_s": 30e-9,
+            "integration": "rectangular",
+        }
+    ]
+    legal_plan = plan_recompute(store, source, {"kind": "window", "windows": legal})
+    assert legal_plan.category == "window"
+    assert legal_plan.preview_kind == "offline_window"
+    assert legal_plan.execution == "offline_analysis"
+    full_plan = plan_recompute(
+        store,
+        source,
+        {
+            "kind": "window",
+            "windows": [{"name": "full", "start_s": 0.0, "stop_s": PERIOD}],
+        },
+    )
+    assert full_plan.execution == "offline_analysis"
+
+    cases = [
+        ({"kind": "window"}, "invalid_windows"),
+        ({"kind": "window", "windows": []}, "invalid_windows"),
+        (
+            {
+                "kind": "window",
+                "windows": [{"name": "inner", "start_s": 30e-9, "stop_s": 10e-9}],
+            },
+            "invalid_window",
+        ),
+        (
+            {
+                "kind": "window",
+                "windows": [{"name": "inner", "start_s": -1e-9, "stop_s": 10e-9}],
+            },
+            "invalid_window",
+        ),
+        (
+            {
+                "kind": "window",
+                "windows": [
+                    {"name": "inner", "start_s": 10e-9, "stop_s": PERIOD + 1e-9}
+                ],
+            },
+            "invalid_window",
+        ),
+    ]
+    before = _snapshot(store)
+    for change, code in cases:
+        with pytest.raises(RecomputeError) as invalid:
+            plan_recompute(store, source, change)
+        assert invalid.value.code == code
+    assert _snapshot(store) == before

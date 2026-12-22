@@ -231,6 +231,78 @@ test("expand_and_collapse_receiver_chain_preserves_other_receivers", () => {
   assert.equal(addBind.graph.bindings.length, 2);
 });
 
+test("expand_and_collapse_preserves_efficiency_and_calibration_declarations", () => {
+  const design = opticalDesign();
+  const config = JSON.parse(JSON.stringify(receiverConfig(true)));
+  const receiver = config.receivers.hd1;
+  receiver.source = "calibrated";
+  receiver.calibration_version = "cal-v2";
+  receiver.reference_plane = "optical_input";
+  receiver.note = "lab calibrated receiver";
+  receiver.efficiency = {
+    value: 0.87,
+    already_included_in_optical_path: false,
+    assumed_balanced: false,
+    assumed_pd_equal: true,
+    pd_responsivity: { pd_minus: 2e-8, pd_plus: 2.1e-8 },
+    pd_polarity: { pd_minus: 1, pd_plus: -1 },
+    source: "measured",
+    calibration_version: "cal-v2",
+  };
+  receiver.pd_minus.source = "measured";
+  receiver.pd_minus.calibration_version = "pd-cal-1";
+  receiver.pd_minus.reference_plane = "pd_input";
+  receiver.pd_minus.bandwidth_hz = 2e8;
+  receiver.pd_plus.source = "measured";
+  receiver.pd_plus.calibration_version = "pd-cal-2";
+  receiver.pd_plus.reference_plane = "pd_output";
+  receiver.pd_plus.bandwidth_hz = 3e8;
+
+  const expanded = expandReceiverChain(emptySignalGraph(40e-9), config, design, "hd1", {
+    windowName: "slot",
+    targetInstance: "pm1",
+  });
+  assert.equal(expanded.ok, true, expanded.error);
+  const mixer = expanded.graph.devices.find((d) => d.kind === "mixer_beamsplitter");
+  assert.deepEqual(mixer.efficiency, receiver.efficiency);
+  assert.equal(mixer.note, "lab calibrated receiver");
+  assert.equal(mixer.source, "calibrated");
+  assert.equal(mixer.calibration_version, "cal-v2");
+  assert.equal(mixer.reference_plane, "optical_input");
+  const pdMinus = expanded.graph.devices.find((d) => d.id === expanded.info.ids.pdm);
+  const pdPlus = expanded.graph.devices.find((d) => d.id === expanded.info.ids.pdp);
+  assert.ok(pdMinus && pdPlus);
+  assert.equal(pdMinus.params.reference_plane, "pd_input");
+  assert.equal(pdMinus.params.bandwidth_hz, 2e8);
+  assert.equal(pdMinus.source, "measured");
+  assert.equal(pdMinus.calibration_version, "pd-cal-1");
+  assert.equal(pdPlus.params.reference_plane, "pd_output");
+  assert.equal(pdPlus.params.bandwidth_hz, 3e8);
+  assert.equal(pdPlus.source, "measured");
+  assert.equal(pdPlus.calibration_version, "pd-cal-2");
+
+  const collapsed = collapseReceiverChain(expanded.graph, expanded.config, design, "hd1");
+  assert.equal(collapsed.ok, true, collapsed.error);
+  const restored = collapsed.config.receivers.hd1;
+  assert.deepEqual(restored.efficiency, receiver.efficiency);
+  assert.equal(restored.note, "lab calibrated receiver");
+  assert.equal(restored.source, "calibrated");
+  assert.equal(restored.calibration_version, "cal-v2");
+  assert.deepEqual(restored.pd_minus, receiver.pd_minus);
+  assert.deepEqual(restored.pd_plus, receiver.pd_plus);
+
+  // Re-expanding the collapsed chain keeps the same calibration declaration.
+  const reexpanded = expandReceiverChain(collapsed.graph, collapsed.config, design, "hd1", {
+    windowName: "slot",
+    targetInstance: "pm1",
+  });
+  assert.equal(reexpanded.ok, true, reexpanded.error);
+  assert.deepEqual(
+    reexpanded.graph.devices.find((d) => d.kind === "mixer_beamsplitter").efficiency,
+    receiver.efficiency,
+  );
+});
+
 test("display_conversions_do_not_roundtrip_write_back", () => {
   const design = opticalDesign();
   const graph = addSignalDevice(emptySignalGraph(40e-9), "linear_filter").graph;

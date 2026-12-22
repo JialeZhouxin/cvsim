@@ -396,3 +396,50 @@ def test_p82_mixer_signal_lo_match(env: dict[str, Any]) -> None:
     assert summary["error"]["code"] == "mode_mismatch"
     diag_text = json.dumps(summary["diagnostics"][0], ensure_ascii=False)
     assert "偏振" in diag_text or "polarization" in diag_text
+
+
+def test_p82_explicit_850nm_project_and_binding_port_validation() -> None:
+    doc = _doc()
+    for device in doc["signal_graph"]["devices"]:
+        if device["id"] == "lo":
+            device["port_metadata"] = {
+                "out": {"wavelength_m": 850e-9, "polarization": "H"}
+            }
+        elif device["id"] == "mix":
+            device["port_metadata"] = {
+                "lo": {"wavelength_m": 850e-9, "polarization": "H"},
+                "signal": {"wavelength_m": 850e-9, "polarization": "H"},
+            }
+    preview = client.post(
+        "/network/projects/validate",
+        json={"project": doc, "settings": _settings()},
+    )
+    assert preview.status_code == 200, preview.text
+    summary = preview.json()
+    assert summary["can_run"] is True, summary.get("error")
+    receiver = summary["signal_plan"]["lo"]["reference"]["receivers"]["hd1"]
+    assert receiver["signal"]["wavelength_m"] == pytest.approx(850e-9)
+    assert receiver["signal"]["polarization"] == "H"
+
+    conflict = copy.deepcopy(doc)
+    for device in conflict["signal_graph"]["devices"]:
+        if device["id"] == "mix":
+            device["port_metadata"]["signal"]["wavelength_m"] = 1.55e-6
+    bad_signal = client.post(
+        "/network/projects/validate",
+        json={"project": conflict, "settings": _settings()},
+    )
+    bad_summary = bad_signal.json()
+    assert bad_summary["can_run"] is False
+    assert bad_summary["error"]["code"] == "mode_mismatch"
+    assert bad_summary["diagnostics"][0]["port"] == "mix.signal"
+
+    bad_bind = copy.deepcopy(doc)
+    bad_bind["signal_graph"]["bindings"][0]["physical_port"] = "out"
+    bad_bind_response = client.post(
+        "/network/projects/validate",
+        json={"project": bad_bind, "settings": _settings()},
+    )
+    bind_summary = bad_bind_response.json()
+    assert bind_summary["can_run"] is False
+    assert bind_summary["error"]["code"] == "invalid_physical_binding"

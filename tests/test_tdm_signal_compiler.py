@@ -465,3 +465,166 @@ def test_p82_mixer_signal_basis_alias_and_compile_evidence() -> None:
             propagate_reference(compiled, 0, period_s=PERIOD)
         assert exc.value.code == "mode_mismatch"
         assert exc.value.details["port"] == "mix.signal"
+
+
+def test_p82_definition_binding_compiles_control_target() -> None:
+    from tests.test_tdm_signal_graph import _definition_graph
+
+    compiled = compile_signal_graph(parse_signal_graph(_definition_graph()), _p8_plan())
+    assert len(compiled.control_targets) == 1
+    target = compiled.control_targets[0]
+    assert target["physical_leaf"] == "pm1"
+    assert target["param"] == "theta"
+    assert target["controller_device"] == "wrap.ctrl_inner"
+    assert target["controller_gain"] == pytest.approx(2.0)
+    assert target["controller_offset"] == pytest.approx(0.1)
+    assert "b_def_phase" in {b["id"] for b in compiled.bindings_resolved}
+
+
+def _p8_850_doc() -> dict[str, Any]:
+    doc = json.loads((P8 / "two_branch_v2.json").read_text(encoding="utf-8"))
+    for device in doc["signal_graph"]["devices"]:
+        if device["id"] == "lo":
+            device["port_metadata"] = {
+                "out": {"wavelength_m": 850e-9, "polarization": "H"}
+            }
+        elif device["id"] == "mix":
+            device["port_metadata"] = {
+                "lo": {"wavelength_m": 850e-9, "polarization": "H"},
+                "signal": {"wavelength_m": 850e-9, "polarization": "H"},
+            }
+    return doc
+
+
+def test_p82_explicit_850nm_signal_evidence_and_binding_port_validation() -> None:
+    from cvsim.tdm.reference_field import ReferenceFieldError, propagate_reference
+    from cvsim.tdm.temporal_modes import MODE_BASIS_VERSION
+
+    doc = _p8_850_doc()
+    graph = parse_signal_graph(doc["signal_graph"])
+    plan = _optical_plan_from(doc)
+    compiled = compile_signal_graph(graph, plan)
+    evidence = compiled.to_dict()["lo"]["reference"]["receivers"]["hd1"]["signal"]
+    assert evidence["physical_port"] == "in"
+    assert evidence["basis"] == "discrete_orthogonal"
+    assert evidence["width_s"] == pytest.approx(PERIOD)
+    assert evidence["basis_version"] == MODE_BASIS_VERSION
+    assert evidence["wavelength_m"] == pytest.approx(850e-9)
+    assert evidence["polarization"] == "H"
+    fields = propagate_reference(compiled, 0, period_s=PERIOD)
+    assert fields["hd1"].wavelength_m == pytest.approx(850e-9)
+    assert fields["hd1"].polarization == "H"
+
+    # Signal-side port conflict still rejects before sampling.
+    conflict = copy.deepcopy(doc)
+    for device in conflict["signal_graph"]["devices"]:
+        if device["id"] == "mix":
+            device["port_metadata"]["signal"] = {
+                "wavelength_m": 1.55e-6,
+                "polarization": "H",
+            }
+    compiled_conflict = compile_signal_graph(
+        parse_signal_graph(conflict["signal_graph"]), _optical_plan_from(conflict)
+    )
+    with pytest.raises(ReferenceFieldError) as exc:
+        propagate_reference(compiled_conflict, 0, period_s=PERIOD)
+    assert exc.value.code == "mode_mismatch"
+    assert exc.value.details["port"] == "mix.signal"
+
+    # The physical leaf's declared port basis is preserved, not DEFAULT_BASIS.
+    basis_doc = copy.deepcopy(doc)
+    basis_doc["project"]["network"]["bases"].append(
+        {
+            "name": "fourier_mode",
+            "kind": "discrete",
+            "orthogonal": True,
+            "windows": [[0, 1]],
+            "period_s": None,
+        }
+    )
+    for instance in basis_doc["project"]["network"]["instances"]:
+        if instance["id"] in {"sig_src", "hd1"}:
+            instance["basis"] = "fourier_mode"
+    compiled_basis = compile_signal_graph(
+        parse_signal_graph(basis_doc["signal_graph"]), _optical_plan_from(basis_doc)
+    )
+    evidence_basis = compiled_basis.to_dict()["lo"]["reference"]["receivers"]["hd1"][
+        "signal"
+    ]
+    assert evidence_basis["basis"] == "fourier_mode"
+
+    # Optical bindings must target a physical port with matching direction/signal.
+    for physical_instance, physical_port in (("hd1", "out"), ("probe_src", "out")):
+        bad = copy.deepcopy(doc["signal_graph"])
+        bad["bindings"][0]["physical_instance"] = physical_instance
+        bad["bindings"][0]["physical_port"] = physical_port
+        with pytest.raises(SignalCompileError) as exc2:
+            compile_signal_graph(parse_signal_graph(bad), plan)
+        assert exc2.value.code == "invalid_physical_binding"
+
+
+def test_p82_control_delay_chain_preserves_controller_and_delay() -> None:
+    from cvsim.lab.engineering_run import prepare_engineering_run
+
+    doc = json.loads((P8 / "two_branch_v2.json").read_text(encoding="utf-8"))
+    graph = doc["signal_graph"]
+    for device in graph["devices"]:
+        if device["id"] == "ctrl":
+            device["params"] = {
+                "gain": 3.0,
+                "offset": 0.2,
+                "computation_delay_s": 10e-9,
+            }
+        elif device["id"] == "drv":
+            device["params"] = {"delay_s": 2e-9, "hold": "slot_hold"}
+    graph["devices"].append(
+        {
+            "id": "cdelay",
+            "kind": "control_delay",
+            "params": {"delay_slots": 1, "delay_s": 5e-9},
+        }
+    )
+    for conn in graph["connections"]:
+        if conn["id"] == "c_ctrl":
+            conn["source"] = ["cdelay", "out"]
+    graph["connections"].append(
+        {"id": "c_ctrl_delay", "source": ["ctrl", "out"], "target": ["cdelay", "in"]}
+    )
+    compiled = compile_signal_graph(
+        parse_signal_graph(graph), _optical_plan_from(doc)
+    )
+    assert len(compiled.control_targets) == 1
+    target = compiled.control_targets[0]
+    expected_delay = 10e-9 + (1 * PERIOD + 5e-9) + 2e-9
+    assert target["controller_device"] == "ctrl"
+    assert target["controller_gain"] == pytest.approx(3.0)
+    assert target["controller_offset"] == pytest.approx(0.2)
+    assert target["computation_delay_s"] == pytest.approx(10e-9)
+    assert target["driver_delay_s"] == pytest.approx(2e-9)
+    assert target["control_delay_s"] == pytest.approx(expected_delay)
+    assert compiled.capabilities["engineering_window_control"]["available"] is True
+    bindings = compiled.window_control_bindings
+    assert bindings
+    assert all(item["controller_device"] == "ctrl" for item in bindings)
+    assert all(item["controller_gain"] == pytest.approx(3.0) for item in bindings)
+    assert all(item["control_delay_s"] == pytest.approx(expected_delay) for item in bindings)
+
+    settings = {
+        "mode": "sample",
+        "warmup_slots": 0,
+        "acquisition_slots": 2,
+        "history": "bounded",
+        "budget_bytes": 64 * 1024 * 1024,
+        "seed": 0,
+        "repeat": 0,
+        "gate_impl": "local",
+        "check_policy": "slot",
+        "quadratures": ["x"],
+    }
+    run = prepare_engineering_run(doc, settings)
+    assert run.signal_plan is not None
+    assert run.signal_plan.capabilities["engineering_window_control"]["available"] is True
+    assert run.signal_plan.control_targets[0]["controller_device"] == "ctrl"
+    assert run.signal_plan.control_targets[0]["control_delay_s"] == pytest.approx(
+        expected_delay
+    )

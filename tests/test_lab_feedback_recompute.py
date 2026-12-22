@@ -8,6 +8,7 @@ import dataclasses
 import io
 import json
 import math
+import time
 from pathlib import Path
 from typing import Any
 
@@ -3364,3 +3365,1267 @@ def test_p82_retry_after_report_insert_failure(tmp_path: Path) -> None:
     conflict_compat = assess_report_compatibility(conflicting)
     assert conflict_compat["needs_recompute"] is True
     assert any(item["code"] == "source_conflict" for item in conflict_compat["reasons"])
+
+
+def test_feedback_readout_bandwidth_dual_chain_only_target_filter_changes(
+    tmp_path: Path,
+) -> None:
+    doc = _dual_chain_doc(slots=8)
+    store, run, _session = _make_store(
+        tmp_path, exp_id="dual-bw-same", slots=8, doc=doc
+    )
+    before = _parent_snapshot(store, "dual-bw-same")
+    preview = _preview(
+        store,
+        "dual-bw-same",
+        {"kind": "readout", "channel": "hd1", "patch": {"bandwidth_hz": 5e7}},
+    )
+    assert preview.preview_kind == "feedback_resim"
+    report = recompute_feedback_session(
+        store, preview, experiment_id="dual-bw-same-derived"
+    ).to_dict()
+    meta = report["recompute"]
+    assert meta["derived_experiment"]["variant"]["changed_channels"] == ["hd1"]
+    assert meta["change_summary"]["patch_summary"]["bandwidth_hz"]["new"] == 5e7
+    derived = store.get_engineering_prepared("dual-bw-same-derived")
+    assert derived is not None
+    assert derived.channels["hd1"].response_plan is not None
+    assert derived.channels["hd1"].response_plan.fc_hz == pytest.approx(5e7)
+    assert derived.channels["hd2"].response_plan is not None
+    assert derived.channels["hd2"].response_plan.fc_hz == pytest.approx(
+        run.channels["hd2"].response_plan.fc_hz
+    )
+    devices = {
+        dev["id"]: dev for dev in derived.stored_config["signal_graph"]["devices"]
+    }
+    assert devices["filt"]["params"]["fc_hz"] == pytest.approx(5e7)
+    assert devices["filt2"]["params"]["fc_hz"] == pytest.approx(1e8)
+    assert _parent_snapshot(store, "dual-bw-same") == before
+
+
+def test_feedback_readout_bandwidth_dual_chain_different_bandwidth_only_target_changes(
+    tmp_path: Path,
+) -> None:
+    doc = _dual_chain_doc(slots=8)
+    for dev in doc["signal_graph"]["devices"]:
+        if dev["id"] == "filt2":
+            dev["params"]["fc_hz"] = 2e8
+    store, run, _session = _make_store(
+        tmp_path, exp_id="dual-bw-diff", slots=8, doc=doc
+    )
+    assert run.channels["hd2"].response_plan.fc_hz == pytest.approx(2e8)
+    preview = _preview(
+        store,
+        "dual-bw-diff",
+        {"kind": "readout", "channel": "hd1", "patch": {"bandwidth_hz": 5e7}},
+    )
+    recompute_feedback_session(
+        store, preview, experiment_id="dual-bw-diff-hd1"
+    )
+    derived = store.get_engineering_prepared("dual-bw-diff-hd1")
+    assert derived is not None
+    assert derived.channels["hd1"].response_plan.fc_hz == pytest.approx(5e7)
+    assert derived.channels["hd2"].response_plan.fc_hz == pytest.approx(2e8)
+    devices = {
+        dev["id"]: dev for dev in derived.stored_config["signal_graph"]["devices"]
+    }
+    assert devices["filt"]["params"]["fc_hz"] == pytest.approx(5e7)
+    assert devices["filt2"]["params"]["fc_hz"] == pytest.approx(2e8)
+
+    preview_hd2 = _preview(
+        store,
+        "dual-bw-diff",
+        {"kind": "readout", "channel": "hd2", "patch": {"bandwidth_hz": 3e7}},
+    )
+    recompute_feedback_session(
+        store, preview_hd2, experiment_id="dual-bw-diff-hd2"
+    )
+    derived_hd2 = store.get_engineering_prepared("dual-bw-diff-hd2")
+    assert derived_hd2 is not None
+    assert derived_hd2.channels["hd1"].response_plan.fc_hz == pytest.approx(1e8)
+    assert derived_hd2.channels["hd2"].response_plan.fc_hz == pytest.approx(3e7)
+    devices_hd2 = {
+        dev["id"]: dev
+        for dev in derived_hd2.stored_config["signal_graph"]["devices"]
+    }
+    assert devices_hd2["filt"]["params"]["fc_hz"] == pytest.approx(1e8)
+    assert devices_hd2["filt2"]["params"]["fc_hz"] == pytest.approx(3e7)
+
+
+def test_feedback_readout_legacy_target_bandwidth_does_not_touch_signal_filter(
+    tmp_path: Path,
+) -> None:
+    from cvsim.lab.engineering_local import build_feedback_run_variant
+
+    doc = _doc(slots=8)
+    run = _prepare(doc, slots=8)
+    variant, meta = build_feedback_run_variant(
+        run,
+        run.prepared,
+        {"kind": "readout", "channel": "hd2", "patch": {"bandwidth_hz": 5e7}},
+    )
+    assert meta["changed_channels"] == ["hd2"]
+    assert variant.channels["hd2"].response_plan.fc_hz == pytest.approx(5e7)
+    assert variant.channels["hd1"].response_plan.fc_hz == pytest.approx(1e8)
+    devices = {
+        dev["id"]: dev for dev in variant.stored_config["signal_graph"]["devices"]
+    }
+    assert devices["filt"]["params"]["fc_hz"] == pytest.approx(1e8)
+
+
+def _single_channel_feedback_doc(slots: int = 6) -> dict[str, Any]:
+    doc = json.loads((P8 / "two_path_loop_v2.json").read_text(encoding="utf-8"))
+    doc["project"]["run_defaults"]["acquisition_slots"] = slots
+    return doc
+
+
+def _single_channel_preview(
+    store: ExperimentStore, exp_id: str, change: dict[str, Any]
+) -> Any:
+    return plan_recompute(
+        store,
+        {
+            "experiment_id": exp_id,
+            "branch": "main",
+            "detector": "hd",
+            "slot_start": 2,
+            "slot_stop": 4,
+        },
+        change,
+    )
+
+
+def test_feedback_readout_clock_single_channel_preview_execute_reopen(
+    tmp_path: Path,
+) -> None:
+    doc = _single_channel_feedback_doc(slots=6)
+    store, run, _session = _make_store(
+        tmp_path, exp_id="clock-single", slots=6, doc=doc
+    )
+    assert sorted(run.channels) == ["hd"]
+    change = {
+        "kind": "readout",
+        "channel": "hd",
+        "patch": {
+            "clock": {
+                "period_s": 5e-10,
+                "origin_s": 1e-10,
+                "jitter": {"1": 1e-11},
+                "missing": [5],
+            }
+        },
+    }
+    preview = _single_channel_preview(store, "clock-single", change)
+    assert preview.preview_kind == "feedback_resim"
+    assert preview.change_summary["patch_summary"]["clock"]["new_period_s"] == pytest.approx(5e-10)
+    report = recompute_feedback_session(
+        store, preview, experiment_id="clock-single-derived"
+    ).to_dict()
+    assert report["recompute"]["new_experiment_id"] == "clock-single-derived"
+    derived = store.get_engineering_prepared("clock-single-derived")
+    assert derived is not None
+    clock = derived.channels["hd"].clock
+    assert clock.period_s == pytest.approx(5e-10, rel=1e-9)
+    assert clock.origin_s == pytest.approx(1e-10)
+    assert clock.drift == 0.0
+    assert clock.jitter[1] == pytest.approx(1e-11)
+    assert tuple(clock.missing) == (5,)
+    assert derived.channels["hd"].response_plan is not None
+    assert derived.channels["hd"].response_plan.dt == pytest.approx(5e-10, rel=1e-9)
+    time_base = derived.stored_config["config"]["time_base"]
+    assert time_base["sample_rate_hz"] == pytest.approx(2e9)
+    assert time_base["sample_clock"]["origin_s"] == pytest.approx(1e-10)
+
+    store.close()
+    reopened = ExperimentStore(tmp_path / "clock-single.db")
+    try:
+        reopened_run = reopened.get_engineering_prepared("clock-single-derived")
+        assert reopened_run is not None
+        assert reopened_run.channels["hd"].clock.period_s == pytest.approx(
+            5e-10, rel=1e-9
+        )
+        assert reopened_run.channels["hd"].clock.origin_s == pytest.approx(1e-10)
+        assert tuple(reopened_run.channels["hd"].clock.missing) == (5,)
+        assert reopened_run.channels["hd"].response_plan is not None
+        assert reopened_run.channels["hd"].response_plan.dt == pytest.approx(
+            5e-10, rel=1e-9
+        )
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize(
+    "clock_patch",
+    [
+        {"drift": 0.01},
+        {"allow_reversal": True},
+        {"version": "clock_v2", "period_s": 5e-10},
+    ],
+)
+def test_feedback_readout_clock_unpersistable_fields_rejected_consistently(
+    tmp_path: Path, clock_patch: dict[str, Any]
+) -> None:
+    from cvsim.lab.engineering_local import (
+        LocalRefinementError,
+        build_feedback_run_variant,
+    )
+
+    doc = _single_channel_feedback_doc(slots=4)
+    store, run, _session = _make_store(
+        tmp_path, exp_id="clock-unsupported", slots=4, doc=doc
+    )
+    with pytest.raises(RecomputeError) as preview_exc:
+        _single_channel_preview(
+            store,
+            "clock-unsupported",
+            {"kind": "readout", "channel": "hd", "patch": {"clock": clock_patch}},
+        )
+    assert preview_exc.value.code == "unsupported_readout_change"
+    with pytest.raises(LocalRefinementError) as variant_exc:
+        build_feedback_run_variant(
+            run,
+            run.prepared,
+            {"kind": "readout", "channel": "hd", "patch": {"clock": clock_patch}},
+        )
+    assert variant_exc.value.code == "unsupported_readout_change"
+    assert variant_exc.value.details == preview_exc.value.details
+
+
+def test_feedback_readout_dual_chain_clock_rejected_consistently(
+    tmp_path: Path,
+) -> None:
+    from cvsim.lab.engineering_local import (
+        LocalRefinementError,
+        build_feedback_run_variant,
+    )
+
+    doc = _dual_chain_doc(slots=8)
+    store, run, _session = _make_store(
+        tmp_path, exp_id="dual-clock", slots=8, doc=doc
+    )
+    change = {
+        "kind": "readout",
+        "channel": "hd1",
+        "patch": {"clock": {"sample_rate_hz": 2e9}},
+    }
+    with pytest.raises(RecomputeError) as preview_exc:
+        _preview(store, "dual-clock", change)
+    assert preview_exc.value.code == "unsupported_readout_change"
+    assert preview_exc.value.details["channel"] == "hd1"
+    with pytest.raises(LocalRefinementError) as variant_exc:
+        build_feedback_run_variant(run, run.prepared, change)
+    assert variant_exc.value.code == "unsupported_readout_change"
+    assert variant_exc.value.details == preview_exc.value.details
+
+
+def _dual_integrator_same_channel_doc(slots: int = 8) -> dict[str, Any]:
+    """Same readout chain hd1 driven by two integrators with same-named windows."""
+
+    doc = _doc(slots=slots)
+    net = doc["project"]["network"]
+    net["instances"].append(
+        {
+            "id": "pm2",
+            "kind": "phase",
+            "version": 1,
+            "basis": "discrete_orthogonal",
+            "params": {"theta": 0.0},
+        }
+    )
+    for conn in net["connections"]:
+        if conn["id"] == "w2":
+            conn["target"] = ["pm2", "in"]
+    net["connections"].append(
+        {"id": "w2b", "source": ["pm2", "out"], "target": ["hd2", "in"]}
+    )
+    sg = doc["signal_graph"]
+    # Let the two photodiode branches terminate at separate integrators on the
+    # same receiver chain: pd_minus -> tia/filter/adc -> integ and pd_plus ->
+    # integ2.  The compiler walks both photodiode outputs independently.
+    sg["devices"] = [dev for dev in sg["devices"] if dev["id"] != "diff"]
+    sg["connections"] = [
+        conn
+        for conn in sg["connections"]
+        if conn["id"] not in {"c_pdm", "c_pdp", "c_diff_out"}
+    ]
+    sg["connections"].extend(
+        [
+            {"id": "c_pdm_tia", "source": ["pd_minus", "out"], "target": ["tia", "in"]},
+            {"id": "c_pdp_integ2", "source": ["pd_plus", "out"], "target": ["integ2", "in"]},
+        ]
+    )
+    sg["devices"].extend(
+        [
+            {
+                "id": "integ2",
+                "kind": "integrator",
+                "params": {
+                    "windows": [
+                        {
+                            "name": "full",
+                            "start_s": 10e-9,
+                            "stop_s": 30e-9,
+                            "integration": "rectangular",
+                        }
+                    ]
+                },
+            },
+            {
+                "id": "ctrl2",
+                "kind": "linear_controller",
+                "params": {"gain": 2.0, "offset": 0.1},
+            },
+            {
+                "id": "drv2",
+                "kind": "phase_driver",
+                "params": {"delay_s": 0.0, "hold": "slot_hold"},
+            },
+        ]
+    )
+    sg["connections"].extend(
+        [
+            {"id": "c_integ2", "source": ["integ2", "out"], "target": ["ctrl2", "in"]},
+            {"id": "c_ctrl2", "source": ["ctrl2", "out"], "target": ["drv2", "in"]},
+        ]
+    )
+    sg["bindings"].append(
+        {
+            "id": "b_pm2",
+            "device": "drv2",
+            "port": "out",
+            "physical_instance": "pm2",
+            "physical_port": "theta",
+        }
+    )
+    return doc
+
+
+def test_p82_same_channel_dual_integrator_same_name_window(tmp_path: Path) -> None:
+    from cvsim.lab.experiment_export import (
+        analysis_report_to_csv,
+        export_analysis_report,
+    )
+
+    doc = _dual_integrator_same_channel_doc(slots=8)
+    store, run, _session = _make_store(
+        tmp_path, exp_id="p82-same-channel", slots=8, doc=doc
+    )
+    assert run.signal_plan is not None
+    bindings = {
+        (b["binding_id"], b["window_source_device"], b["window_name"])
+        for b in run.signal_plan.window_control_bindings
+    }
+    assert bindings >= {
+        ("b_phase", "integ", "full"),
+        ("b_pm2", "integ2", "full"),
+    }
+    source = {
+        "experiment_id": "p82-same-channel",
+        "branch": "main",
+        "detector": "hd1",
+        "slot_start": 2,
+        "slot_stop": 4,
+    }
+    preview = plan_recompute(
+        store,
+        source,
+        {
+            "kind": "window",
+            "binding_id": "b_phase",
+            "windows": [copy.deepcopy(FULL_WINDOW)],
+        },
+    )
+    assert preview.execution == "feedback_resim"
+    report = recompute_feedback_session(
+        store, preview, experiment_id="p82-same-channel-same"
+    ).to_dict()
+    assert len(report["rows"]) == 2
+    for offset, row in enumerate(report["rows"]):
+        slot = 2 + offset
+        full_rows = [w for w in row["windows"] if w["name"] == "full"]
+        assert len(full_rows) == 2, row["windows"]
+        by_source = {w["window_source_device"]: w for w in full_rows}
+        assert set(by_source) == {"integ", "integ2"}
+        for source_device, expected_start, expected_stop in (
+            ("integ", slot * PERIOD, (slot + 1) * PERIOD),
+            ("integ2", slot * PERIOD + 10e-9, slot * PERIOD + 30e-9),
+        ):
+            item = by_source[source_device]
+            assert item["original_valid"] is True
+            assert item["new_valid"] is True
+            assert item["original"] is not None and item["new"] is not None
+            assert item["difference"] == pytest.approx(0.0, abs=1e-12)
+            assert item["difference_reason"] is None
+            assert item["start_s"] == pytest.approx(expected_start, abs=1e-18)
+            assert item["stop_s"] == pytest.approx(expected_stop, abs=1e-18)
+            assert item["original_window"]["window_source_device"] == source_device
+            assert item["original_window"]["start_s"] == pytest.approx(
+                expected_start, abs=1e-18
+            )
+            assert item["original_window"]["stop_s"] == pytest.approx(
+                expected_stop, abs=1e-18
+            )
+            assert item["delivery"]["delivered"] is True
+    exported = export_analysis_report(report)
+    assert [len(row["windows"]) for row in exported["report"]["rows"]] == [2, 2]
+    for row in exported["report"]["rows"]:
+        assert {
+            w["window_source_device"] for w in row["windows"] if w["name"] == "full"
+        } == {"integ", "integ2"}
+    csv_rows = list(csv.reader(io.StringIO(analysis_report_to_csv(report))))
+    header, body = csv_rows[0], csv_rows[1:]
+    assert len(body) == len(report["rows"]) * 2
+    per_slot: dict[int, list[dict[str, str]]] = {}
+    for cells in body:
+        record = dict(zip(header, cells, strict=True))
+        assert record["window"] == "full"
+        assert record["detector"] == "hd1"
+        per_slot.setdefault(int(record["slot"]), []).append(record)
+    for slot in (2, 3):
+        rows = per_slot[slot]
+        assert len(rows) == 2
+        intervals = sorted(
+            (float(record["start_s"]), float(record["stop_s"])) for record in rows
+        )
+        assert intervals[0] == pytest.approx(
+            (slot * PERIOD, (slot + 1) * PERIOD), abs=1e-18
+        )
+        assert intervals[1] == pytest.approx(
+            (slot * PERIOD + 10e-9, slot * PERIOD + 30e-9), abs=1e-18
+        )
+        assert all(
+            float(record["difference"]) == pytest.approx(0.0, abs=1e-12)
+            for record in rows
+        )
+
+
+def test_p82_same_channel_dual_integrator_readout_report(tmp_path: Path) -> None:
+    from cvsim.lab.experiment_recompute import recompute_readout
+
+    doc = _dual_integrator_same_channel_doc(slots=8)
+    doc["signal_graph"]["bindings"] = [
+        binding
+        for binding in doc["signal_graph"]["bindings"]
+        if binding["id"] not in {"b_phase", "b_pm2"}
+    ]
+    store, run, _session = _make_store(
+        tmp_path, exp_id="p82-same-channel-readout", slots=8, doc=doc
+    )
+    assert run.signal_plan is not None
+    assert not run.signal_plan.window_control_bindings
+    preview = plan_recompute(
+        store,
+        {
+            "experiment_id": "p82-same-channel-readout",
+            "branch": "main",
+            "detector": "hd1",
+            "slot_start": 2,
+            "slot_stop": 4,
+        },
+        {"kind": "readout", "channel": "hd1", "patch": {"bandwidth_hz": 5e7}},
+    )
+    assert preview.execution in {"local", "full_recompute"}
+    report = recompute_readout(store, preview).to_dict()
+    assert len(report["rows"]) == 2
+    for row in report["rows"]:
+        full_rows = [w for w in row["windows"] if w["name"] == "full"]
+        assert len(full_rows) == 2, row["windows"]
+        assert {
+            w["window_source_device"] for w in full_rows
+        } == {"integ", "integ2"}
+        assert all(w["new_valid"] is True for w in full_rows)
+        assert all(w["original_valid"] is True for w in full_rows)
+
+
+def test_feedback_control_preview_rejects_huge_delay_fast(tmp_path: Path) -> None:
+    doc = _doc(slots=8)
+    store, _run, _session = _make_store(
+        tmp_path, exp_id="p82-huge-delay", slots=8, doc=doc
+    )
+    source = {
+        "experiment_id": "p82-huge-delay",
+        "branch": "main",
+        "detector": "hd1",
+        "slot_start": 2,
+        "slot_stop": 4,
+    }
+    started = time.perf_counter()
+    with pytest.raises(RecomputeError) as exc:
+        plan_recompute(
+            store,
+            source,
+            {
+                "kind": "feedback_delay",
+                "binding_id": "b_phase",
+                "value": 1e15,
+            },
+        )
+    elapsed = time.perf_counter() - started
+    assert exc.value.code == "target_slot_too_large"
+    assert elapsed < 1.0
+
+
+def test_p82_preview_target_uses_effective_overrides(tmp_path: Path) -> None:
+    doc = _doc(slots=8)
+    for dev in doc["signal_graph"]["devices"]:
+        if dev["id"] == "ctrl":
+            dev["params"]["computation_delay_s"] = 50e-9
+    store, _run, _session = _make_store(
+        tmp_path, exp_id="p82-override-preview", slots=8, doc=doc
+    )
+    source = {
+        "experiment_id": "p82-override-preview",
+        "branch": "main",
+        "detector": "hd1",
+        "slot_start": 2,
+        "slot_stop": 4,
+    }
+    zero = plan_recompute(
+        store,
+        source,
+        {"kind": "feedback_delay", "binding_id": "b_phase", "value": 0},
+    ).to_dict()
+    expected_zero = {
+        "computation_delay_s": 0.0,
+        "driver_delay_s": 0.0,
+        "control_delay_s": 0.0,
+    }
+    assert zero["change_summary"]["control_delay"]["new"] == expected_zero
+    zero_target = zero["first_affected_control_target"]
+    assert zero_target["target_slot"] == 2
+    for key, expected in expected_zero.items():
+        assert zero_target[key] == pytest.approx(expected, abs=1e-18)
+    assert zero_target["earliest_effective_s"] == pytest.approx(
+        zero_target["available_s"], abs=1e-18
+    )
+    assert zero["affected_controls"][0]["target_slot"] == 2
+    assert zero["affected_controls"][0]["control_delay_s"] == pytest.approx(
+        0.0, abs=1e-18
+    )
+    assert zero["affected_controls"][0]["computation_delay_s"] == pytest.approx(
+        0.0, abs=1e-18
+    )
+    assert zero["affected_controls"][0]["driver_delay_s"] == pytest.approx(
+        0.0, abs=1e-18
+    )
+    assert any(
+        item["computation_delay_s"] == pytest.approx(50e-9, abs=1e-18)
+        for item in zero["affected_controls"]
+    )
+
+    driver_only = plan_recompute(
+        store,
+        source,
+        {"kind": "feedback_delay", "binding_id": "b_phase", "driver_delay_s": 0},
+    ).to_dict()
+    driver_target = driver_only["first_affected_control_target"]
+    assert driver_target["target_slot"] == 3
+    assert driver_target["computation_delay_s"] == pytest.approx(50e-9, abs=1e-18)
+    assert driver_target["driver_delay_s"] == pytest.approx(0.0, abs=1e-18)
+    assert driver_target["control_delay_s"] == pytest.approx(50e-9, abs=1e-18)
+
+    gain = plan_recompute(
+        store,
+        source,
+        {
+            "kind": "control_gain",
+            "binding_id": "b_phase",
+            "gain": 6.0,
+            "offset": 0.0,
+        },
+    ).to_dict()
+    gain_target = gain["first_affected_control_target"]
+    assert gain_target["controller_gain"] == pytest.approx(6.0)
+    assert gain_target["controller_offset"] == pytest.approx(0.0)
+    assert gain_target["target_slot"] == 3
+    assert gain_target["computation_delay_s"] == pytest.approx(50e-9, abs=1e-18)
+    assert gain_target["control_delay_s"] == pytest.approx(50e-9, abs=1e-18)
+    assert gain["affected_controls"][0]["controller_gain"] == pytest.approx(6.0)
+    assert gain["affected_controls"][0]["controller_offset"] == pytest.approx(0.0)
+
+
+def test_p82_control_difference_schedule_fields_and_overridden_entries() -> None:
+    from cvsim.lab.experiment_recompute import (
+        _collect_control_instructions,
+        _first_control_difference,
+    )
+
+    def entry(kind: str, control_id: str, **overrides: Any) -> dict[str, Any]:
+        base: dict[str, Any] = {
+            "kind": kind,
+            "control_id": control_id,
+            "binding_id": "b_phase",
+            "source_channel": "hd1",
+            "source_slot": 0,
+            "window_name": "full",
+            "window_source_device": "integ",
+            "value": 1.0,
+            "gain": 2.0,
+            "offset": 0.1,
+            "target_instance": "pm1",
+            "target_param": "theta",
+            "target_slot": 3,
+            "available_s": 43e-9,
+            "delivered_s": 43e-9,
+            "earliest_effective_s": 93e-9,
+            "compute_delay_s": 50e-9,
+            "driver_delay_s": 0.0,
+            "control_delay_s": 50e-9,
+            "issuance_slot": 2,
+        }
+        base.update(overrides)
+        return base
+
+    base_map = _collect_control_instructions(
+        [entry("window_control_scheduled", "c-base")], period_s=PERIOD
+    )
+    split_map = _collect_control_instructions(
+        [
+            entry(
+                "window_control_scheduled",
+                "c-base",
+                compute_delay_s=0.0,
+                driver_delay_s=50e-9,
+                control_delay_s=50e-9,
+            )
+        ],
+        period_s=PERIOD,
+    )
+    first, diffs = _first_control_difference(split_map, base_map, total_slots=8)
+    assert first is not None and len(diffs) == 1
+    assert first["change"] == "changed"
+    assert set(first["changed_fields"]) == {"compute_delay_s", "driver_delay_s"}
+    assert first["changed_fields"]["compute_delay_s"]["original"] == pytest.approx(
+        50e-9, abs=1e-18
+    )
+    assert first["changed_fields"]["compute_delay_s"]["new"] == 0.0
+    assert first["changed_fields"]["driver_delay_s"]["original"] == 0.0
+    assert first["changed_fields"]["driver_delay_s"]["new"] == pytest.approx(
+        50e-9, abs=1e-18
+    )
+
+    issuance_map = _collect_control_instructions(
+        [entry("window_control_scheduled", "c-base", issuance_slot=4)],
+        period_s=PERIOD,
+    )
+    first_issuance, _ = _first_control_difference(issuance_map, base_map, total_slots=8)
+    assert first_issuance is not None
+    assert first_issuance["change"] == "changed"
+    assert first_issuance["changed_fields"]["issuance_slot"] == {
+        "original": 2,
+        "new": 4,
+    }
+
+    total_map = _collect_control_instructions(
+        [
+            entry(
+                "window_control_scheduled",
+                "c-base",
+                driver_delay_s=10e-9,
+                control_delay_s=60e-9,
+                earliest_effective_s=103e-9,
+            )
+        ],
+        period_s=PERIOD,
+    )
+    first_total, _ = _first_control_difference(total_map, base_map, total_slots=8)
+    assert first_total is not None
+    assert set(first_total["changed_fields"]) == {"driver_delay_s", "control_delay_s"}
+    assert first_total["changed_fields"]["control_delay_s"]["original"] == pytest.approx(
+        50e-9, abs=1e-18
+    )
+    assert first_total["changed_fields"]["control_delay_s"]["new"] == pytest.approx(
+        60e-9, abs=1e-18
+    )
+
+    overridden_map = _collect_control_instructions(
+        [
+            entry("window_control_scheduled", "c-win", value=2.0, source_slot=0),
+            entry(
+                "window_control_overridden",
+                "c-win",
+                value=2.0,
+                source_slot=0,
+                status="overridden",
+                superseded_by="c-keep",
+            ),
+            entry("window_control_scheduled", "c-keep", value=1.0, source_slot=1),
+            entry("window_control_applied", "c-keep", value=1.0, source_slot=1),
+        ],
+        period_s=PERIOD,
+    )
+    applied_map = _collect_control_instructions(
+        [
+            entry("window_control_scheduled", "c-keep", value=1.0, source_slot=1),
+            entry("window_control_applied", "c-keep", value=1.0, source_slot=1),
+        ],
+        period_s=PERIOD,
+    )
+    assert len(overridden_map) == 1
+    assert next(iter(overridden_map.values()))["applied"] is True
+    assert _first_control_difference(overridden_map, applied_map, total_slots=8) == (
+        None,
+        [],
+    )
+
+
+def test_policy_branch_partial_commit_retry_matches_baseline(tmp_path: Path) -> None:
+    """P8.2: partial policy branch commits recover by isolated replay."""
+    import shutil
+
+    from cvsim.lab.experiment_store import StoreError
+
+    change = {
+        "kind": "policy",
+        "policy_patch": {"controls": {"pm1.theta": {"gain": 3.0, "offset": 0.0}}},
+        "effective_from_slot": 4,
+        "random_policy": "same",
+    }
+    setup = tmp_path / "setup"
+    setup.mkdir()
+    setup_store, _setup_run, _setup_session = _make_store(
+        setup, exp_id="pol", slots=8, committed=4
+    )
+    db_path = setup_store.path
+    setup_store.close()
+    base_db = tmp_path / "baseline.db"
+    fail_db = tmp_path / "fail.db"
+    shutil.copyfile(db_path, base_db)
+    shutil.copyfile(db_path, fail_db)
+
+    base_store = ExperimentStore(base_db)
+    base_plan = _preview(base_store, "pol", change)
+    baseline = recompute_feedback_session(
+        base_store,
+        base_plan,
+        command_id="cmd-pol",
+        digest="digest-pol",
+        branch_name="child",
+    ).to_dict()
+    base_meta = baseline["recompute"]
+    assert base_meta["first_actual_difference"]["slot"] == 4
+    assert base_meta["first_actual_difference"]["phase"]["slot"] == 4
+    assert base_meta["first_actual_difference"]["measurement"]["slot"] == 4
+    base_slots = {
+        int(rec.get("slot", -1))
+        for rec in base_meta["optical_records"]
+        if isinstance(rec.get("slot"), int)
+    }
+    assert {4, 5} <= base_slots
+
+    store = ExperimentStore(fail_db)
+    parent_before = _parent_snapshot(store, "pol")
+    parent_before_core = {
+        "branch": parent_before["branch"],
+        "lineage": parent_before["lineage"],
+        "result_count": parent_before["result_count"],
+        "reports": parent_before["reports"],
+        "metadata": parent_before["experiment"]["metadata"],
+    }
+    plan = _preview(store, "pol", change)
+    original_commit = store.commit
+    state = {"calls": 0}
+
+    def flaky_commit(expected_head, transition, command=None):
+        state["calls"] += 1
+        if state["calls"] == 3:
+            raise StoreError("storage_failure", "simulated commit failure")
+        return original_commit(expected_head, transition, command)
+
+    store.commit = flaky_commit  # type: ignore[method-assign]
+    try:
+        with pytest.raises(RecomputeError) as failed:
+            recompute_feedback_session(
+                store,
+                plan,
+                command_id="cmd-pol",
+                digest="digest-pol",
+                branch_name="child",
+            )
+    finally:
+        store.commit = original_commit  # type: ignore[method-assign]
+    assert failed.value.code == "storage_failure"
+    partial_child = store.get_branch("child", "pol")
+    partial_head = store.load_committed(
+        partial_child["branch_id"], partial_child["commit_id"]
+    )
+    assert int(partial_head.completed_slots) == 5
+
+    recovered = recompute_feedback_session(
+        store,
+        plan,
+        command_id="cmd-pol",
+        digest="digest-pol",
+        branch_name="child",
+    ).to_dict()
+    recovered_meta = recovered["recompute"]
+    assert _p82_physical_report(recovered) == _p82_physical_report(baseline)
+    assert recovered_meta["first_actual_difference"]["slot"] == 4
+    assert recovered_meta["first_actual_difference"]["phase"]["slot"] == 4
+    assert recovered_meta["first_actual_difference"]["measurement"]["slot"] == 4
+    assert recovered_meta["optical_records"] == base_meta["optical_records"]
+    recovered_slots = {
+        int(rec.get("slot", -1))
+        for rec in recovered_meta["optical_records"]
+        if isinstance(rec.get("slot"), int)
+    }
+    assert {4, 5} <= recovered_slots
+    for slot_key, phase_value in base_meta["phase_by_slot"].items():
+        got_phase = recovered_meta["phase_by_slot"][slot_key]
+        assert got_phase["phase_increments"] == pytest.approx(
+            phase_value["phase_increments"], abs=1e-12
+        )
+        assert got_phase["lo_phases"] == pytest.approx(
+            phase_value["lo_phases"], abs=1e-12
+        )
+    assert recovered_meta["pending_controls"] == base_meta["pending_controls"]
+    assert recovered_meta["pending_windows"] == base_meta["pending_windows"]
+    assert recovered_meta["final_readouts"] == base_meta["final_readouts"]
+    final_child = store.get_branch("child", "pol")
+    lineage = store.resolve_lineage("pol", final_child["branch_id"])["lineage"]
+    base_child = base_store.get_branch("child", "pol")
+    base_lineage = base_store.resolve_lineage("pol", base_child["branch_id"])["lineage"]
+    assert len(lineage) == len(base_lineage)
+    assert sorted(item["branch"] for item in store.list_branches("pol")) == [
+        "child",
+        "main",
+    ]
+    parent_after = _parent_snapshot(store, "pol")
+    assert {
+        "branch": parent_after["branch"],
+        "lineage": parent_after["lineage"],
+        "result_count": parent_after["result_count"],
+        "reports": parent_after["reports"],
+        "metadata": parent_after["experiment"]["metadata"],
+    } == parent_before_core
+
+    # Fully committed policy branch retry recovers the same report id and does
+    # not append duplicate commits or rows.
+    third = recompute_feedback_session(
+        store,
+        plan,
+        command_id="cmd-pol",
+        digest="digest-pol",
+        branch_name="child",
+    ).to_dict()
+    assert third["report_id"] == recovered["report_id"]
+    assert _p82_physical_report(third) == _p82_physical_report(recovered)
+    assert (
+        len(store.resolve_lineage("pol", final_child["branch_id"])["lineage"])
+        == len(lineage)
+    )
+    assert sorted(item["branch"] for item in store.list_branches("pol")) == [
+        "child",
+        "main",
+    ]
+
+    conflict_plan = _preview(
+        store,
+        "pol",
+        {
+            "kind": "policy",
+            "policy_patch": {"controls": {"pm1.theta": {"gain": 4.0, "offset": 0.0}}},
+            "effective_from_slot": 4,
+            "random_policy": "same",
+        },
+    )
+    with pytest.raises(RecomputeError) as conflict:
+        recompute_feedback_session(
+            store, conflict_plan, command_id="cmd-pol", digest="digest-pol", branch_name="child"
+        )
+    assert conflict.value.code == "branch_conflict"
+    assert _parent_snapshot(store, "pol")["branch"] == parent_before["branch"]
+    base_store.close()
+    store.close()
+
+
+def test_p82_moment_results_retry_recovers_with_tolerance(tmp_path: Path) -> None:
+    """P8.2: committed moment rows are part of isolated recovery verification."""
+    import cvsim.lab.experiment_session as session_module
+    from cvsim.lab.experiment_store import StoreError
+
+    change = {
+        "kind": "control_gain",
+        "binding_id": "b_phase",
+        "gain": 6.0,
+        "offset": 0.0,
+    }
+    base_store, _base_run, _base_session = _four_setting_store(
+        tmp_path / "moment-base", "xpm", quadratures=("x", "p"), slots=6
+    )
+    fail_store, _fail_run, _fail_session = _four_setting_store(
+        tmp_path / "moment-fail", "xpm", quadratures=("x", "p"), slots=6
+    )
+    source = {
+        "experiment_id": "xpm",
+        "branch": "main",
+        "detector": "hd1",
+        "setting": "x",
+        "slot_start": 2,
+        "slot_stop": 4,
+    }
+    base_plan = plan_recompute(base_store, source, change)
+    fail_plan = plan_recompute(fail_store, source, change)
+    original_advance = session_module.advance
+
+    def moment_advance(session: Any, **kwargs: Any) -> Any:
+        transition = original_advance(session, **kwargs)
+        slot = int(
+            transition.slot
+            if transition.slot is not None
+            else transition.session.run_state.slot
+        )
+        moment = {
+            "query": "observations",
+            "start_slot": max(0, slot - 1),
+            "end_slot": slot,
+            "target_names": ["q0", "q1"],
+            "mean": [0.1 * (slot + 1), -0.2 * (slot + 1)],
+            "covariance": [[1.0 + 0.01 * slot, 0.0], [0.0, 2.0 + 0.02 * slot]],
+            "valid": True,
+            "reason": "",
+        }
+        return dataclasses.replace(transition, moment_results=(moment,))
+
+    session_module.advance = moment_advance
+    try:
+        baseline = recompute_feedback_session(
+            base_store,
+            base_plan,
+            command_id="cmd-moment",
+            digest="digest-moment",
+            experiment_id="xpm~fb~moment",
+        ).to_dict()
+        original_commit = fail_store.commit
+        state = {"calls": 0}
+
+        def flaky_commit(expected_head, transition, command=None):
+            state["calls"] += 1
+            if state["calls"] == 4:
+                raise StoreError("storage_failure", "simulated commit failure")
+            return original_commit(expected_head, transition, command)
+
+        fail_store.commit = flaky_commit  # type: ignore[method-assign]
+        try:
+            with pytest.raises(RecomputeError) as failed:
+                recompute_feedback_session(
+                    fail_store,
+                    fail_plan,
+                    command_id="cmd-moment",
+                    digest="digest-moment",
+                    experiment_id="xpm~fb~moment",
+                )
+        finally:
+            fail_store.commit = original_commit  # type: ignore[method-assign]
+        assert failed.value.code == "storage_failure"
+        derived_branch = fail_store.get_branch("main", "xpm~fb~moment")
+        partial_moments = _query_rows(
+            fail_store,
+            "xpm~fb~moment",
+            derived_branch["branch_id"],
+            kind="moment",
+        )
+        assert partial_moments
+        # Tolerate a tiny floating perturbation in a committed moment row.
+        first_moment = partial_moments[0]
+        perturbed = copy.deepcopy(first_moment["payload"])
+        perturbed["mean"][0] = float(perturbed["mean"][0]) + 1e-13
+        fail_store._execute(
+            "UPDATE results SET payload_json=? WHERE commit_id=? AND row_index=?",
+            (
+                json.dumps(perturbed, sort_keys=True, separators=(",", ":")),
+                first_moment["commit_id"],
+                first_moment["row_index"],
+            ),
+        )
+        recovered = recompute_feedback_session(
+            fail_store,
+            fail_plan,
+            command_id="cmd-moment",
+            digest="digest-moment",
+            experiment_id="xpm~fb~moment",
+        ).to_dict()
+        assert _p82_physical_report(recovered) == _p82_physical_report(baseline)
+        moments_after = _query_rows(
+            fail_store,
+            "xpm~fb~moment",
+            derived_branch["branch_id"],
+            kind="moment",
+        )
+        base_branch = base_store.get_branch("main", "xpm~fb~moment")
+        base_moments = _query_rows(
+            base_store, "xpm~fb~moment", base_branch["branch_id"], kind="moment"
+        )
+        assert len(moments_after) == len(base_moments) == 12
+        # Fully committed retry also recovers moment evidence without appending.
+        repeated = recompute_feedback_session(
+            fail_store,
+            fail_plan,
+            command_id="cmd-moment",
+            digest="digest-moment",
+            experiment_id="xpm~fb~moment",
+        ).to_dict()
+        assert repeated["report_id"] == recovered["report_id"]
+        assert _p82_physical_report(repeated) == _p82_physical_report(recovered)
+        assert (
+            len(
+                _query_rows(
+                    fail_store,
+                    "xpm~fb~moment",
+                    derived_branch["branch_id"],
+                    kind="moment",
+                )
+            )
+            == 12
+        )
+    finally:
+        session_module.advance = original_advance
+        base_store.close()
+        fail_store.close()
+
+
+def test_p82_recovery_rows_moment_tolerance_and_deterministic_fields() -> None:
+    from cvsim.lab.experiment_recompute import _recovery_rows_match
+
+    expected = [
+        (
+            "moment",
+            "x",
+            {
+                "query": "observations",
+                "start_slot": 0,
+                "end_slot": 2,
+                "target_names": ["q0"],
+                "mean": [0.25],
+                "covariance": [[1.5]],
+                "valid": True,
+                "reason": "",
+            },
+        )
+    ]
+    within = copy.deepcopy(expected)
+    within[0][2]["mean"][0] += 1e-13  # type: ignore[index]
+    assert _recovery_rows_match(within, expected)
+    beyond = copy.deepcopy(expected)
+    beyond[0][2]["mean"][0] += 1e-6  # type: ignore[index]
+    assert not _recovery_rows_match(beyond, expected)
+    wrong_reason = copy.deepcopy(expected)
+    wrong_reason[0][2]["reason"] = "invalid"  # type: ignore[index]
+    assert not _recovery_rows_match(wrong_reason, expected)
+    wrong_slot = copy.deepcopy(expected)
+    wrong_slot[0][2]["start_slot"] = 1  # type: ignore[index]
+    assert not _recovery_rows_match(wrong_slot, expected)
+
+
+def test_feedback_report_rejects_incomplete_reference_evidence(tmp_path: Path) -> None:
+    from cvsim.lab.experiment_store import StoreError
+
+    change = {
+        "kind": "control_gain",
+        "binding_id": "b_phase",
+        "gain": 6.0,
+        "offset": 0.0,
+    }
+    store, _run, _session = _make_store(
+        tmp_path / "ref-fail", exp_id="ref-fail", slots=6, committed=4
+    )
+    source = {
+        "experiment_id": "ref-fail",
+        "branch": "main",
+        "detector": "hd1",
+        "slot_start": 2,
+        "slot_stop": 4,
+    }
+    plan = plan_recompute(store, source, change)
+    original_load = store.load_committed
+
+    def flaky_load(
+        branch_id: str,
+        commit_id: str | None = "HEAD",
+        *,
+        experiment_id: str | None = None,
+    ) -> Any:
+        if branch_id == plan.branch_id:
+            raise StoreError("storage_failure", "simulated parent load failure")
+        return original_load(branch_id, commit_id, experiment_id=experiment_id)
+
+    store.load_committed = flaky_load  # type: ignore[method-assign]
+    try:
+        with pytest.raises(RecomputeError) as failed:
+            recompute_feedback_session(
+                store,
+                plan,
+                command_id="cmd-ref-load",
+                digest="digest-ref-load",
+                experiment_id="ref-fail-derived",
+            )
+    finally:
+        store.load_committed = original_load  # type: ignore[method-assign]
+    assert failed.value.code == "reference_recovery_failed"
+    store.close()
+
+    # Parent replay failure also fails explicitly instead of emitting a partial
+    # comparison as a successful report.
+    import cvsim.lab.experiment_session as session_module
+
+    replay_store, replay_run, _replay_session = _make_store(
+        tmp_path / "ref-replay", exp_id="ref-replay", slots=6, committed=4
+    )
+    replay_plan = plan_recompute(
+        replay_store,
+        {
+            "experiment_id": "ref-replay",
+            "branch": "main",
+            "detector": "hd1",
+            "slot_start": 2,
+            "slot_stop": 4,
+        },
+        change,
+    )
+    original_open = session_module.open_session
+    parent_identity = str(replay_run.identity)
+
+    def flaky_open(prepared: Any, machine: Any = None, start: Any = None) -> Any:
+        if str(getattr(prepared, "identity", "")) == parent_identity:
+            raise RuntimeError("simulated parent replay failure")
+        return original_open(prepared, machine, start)
+
+    session_module.open_session = flaky_open
+    try:
+        with pytest.raises(RecomputeError) as replay_failed:
+            recompute_feedback_session(
+                replay_store,
+                replay_plan,
+                command_id="cmd-ref-replay",
+                digest="digest-ref-replay",
+                experiment_id="ref-replay-derived",
+            )
+    finally:
+        session_module.open_session = original_open
+        replay_store.close()
+    assert replay_failed.value.code == "reference_recovery_failed"
+
+
+def test_report_snapshot_recovery_rejects_setting_or_repeat_mismatch(
+    tmp_path: Path,
+) -> None:
+    from cvsim.lab.experiment_recompute import _recover_lineage_report_snapshot
+
+    store, _run, _session = _four_setting_store(
+        tmp_path / "snapshots", "snaps", quadratures=("x", "p"), slots=4
+    )
+    branch = store.get_branch("main", "snaps")
+    ok = _recover_lineage_report_snapshot(
+        store, "snaps", branch["branch_id"], "x", 0
+    )
+    assert ok["setting"] == "x"
+    assert ok["repeat"] == 0
+    assert ok["settled"] is True
+    assert int(ok["completed_slots"]) == 4
+    with pytest.raises(RecomputeError) as repeat_mismatch:
+        _recover_lineage_report_snapshot(
+            store, "snaps", branch["branch_id"], "x", 1
+        )
+    assert repeat_mismatch.value.code == "report_snapshot_mismatch"
+    with pytest.raises(RecomputeError) as missing_setting:
+        _recover_lineage_report_snapshot(
+            store, "snaps", branch["branch_id"], "missing", 0
+        )
+    assert missing_setting.value.code == "report_snapshot_unavailable"
+    store.close()
+
+
+def test_p82_feedback_window_preview_rejects_invalid_windows(tmp_path: Path) -> None:
+    store, _run, _session = _make_store(
+        tmp_path / "winval", exp_id="winval", slots=8
+    )
+    before = _parent_snapshot(store, "winval")
+    source = {
+        "experiment_id": "winval",
+        "branch": "main",
+        "detector": "hd1",
+        "slot_start": 2,
+        "slot_stop": 4,
+    }
+
+    def preview(change: dict[str, Any]) -> Any:
+        return plan_recompute(store, source, change)
+
+    legal = preview(
+        {
+            "kind": "window",
+            "windows": [
+                {
+                    "name": "full",
+                    "start_s": 0.0,
+                    "stop_s": 30e-9,
+                    "integration": "rectangular",
+                }
+            ],
+        }
+    )
+    assert legal.preview_kind == "feedback_resim"
+    assert legal.execution == "feedback_resim"
+    full_slot = preview(
+        {
+            "kind": "window",
+            "windows": [
+                {
+                    "name": "full",
+                    "start_s": 0.0,
+                    "stop_s": PERIOD,
+                    "integration": "rectangular",
+                }
+            ],
+        }
+    )
+    assert full_slot.preview_kind == "feedback_resim"
+    cases = [
+        ({"kind": "window", "windows": []}, "invalid_windows"),
+        (
+            {
+                "kind": "window",
+                "windows": [{"name": "full", "start_s": 30e-9, "stop_s": 10e-9}],
+            },
+            "invalid_window",
+        ),
+        (
+            {
+                "kind": "window",
+                "windows": [
+                    {"name": "full", "start_s": 0.0, "stop_s": PERIOD + 1e-9}
+                ],
+            },
+            "invalid_window",
+        ),
+        (
+            {
+                "kind": "window",
+                "windows": [{"name": "full", "start_s": -1e-9, "stop_s": 10e-9}],
+            },
+            "invalid_window",
+        ),
+        ({"kind": "feedback_window", "binding_id": "b_phase"}, "missing_field"),
+        (
+            {
+                "kind": "window",
+                "windows": [
+                    {"name": "inner", "start_s": 0.0, "stop_s": PERIOD + 1e-9}
+                ],
+            },
+            "invalid_window",
+        ),
+        (
+            {
+                "kind": "window",
+                "windows": [{"name": "inner", "start_s": 30e-9, "stop_s": 10e-9}],
+            },
+            "invalid_window",
+        ),
+    ]
+    for change, code in cases:
+        with pytest.raises(RecomputeError) as invalid:
+            preview(change)
+        assert invalid.value.code == code
+    assert _parent_snapshot(store, "winval") == before
+    store.close()

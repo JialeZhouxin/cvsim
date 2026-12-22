@@ -305,12 +305,14 @@ class _Expander:
             self._expand_device(child, path + (child.id,), merged_phys)
         # Resolve definition external ports to leaf endpoints.
         for p in definition.ports:
-            internal = p.metadata.get("internal") if isinstance(p.metadata, Mapping) else None
+            internal = p.internal
             # internal endpoint is stored in raw definition port; recover from raw
             if internal is None:
                 for raw_port in definition.raw.get("ports", []) or []:
                     if isinstance(raw_port, Mapping) and raw_port.get("name") == p.name:
-                        internal = raw_port.get("internal")
+                        raw_internal = raw_port.get("internal")
+                        if isinstance(raw_internal, (list, tuple)) and len(raw_internal) == 2:
+                            internal = (str(raw_internal[0]), str(raw_internal[1]))
                         break
             if not isinstance(internal, (list, tuple)) or len(internal) != 2:
                 raise SignalCompileError(
@@ -324,9 +326,8 @@ class _Expander:
             self.component_ports[(path, p.name)] = resolved
         for conn in definition.connections:
             self._add_connection(conn, path, scope_devices)
-        for binding in getattr(definition, "bindings", ()) or ():
-            if isinstance(binding, ExternalBinding):
-                self._add_binding(binding, path, scope_devices)
+        for binding in definition.bindings:
+            self._add_binding(binding, path, scope_devices)
 
 
 def _hash_payload(payload: Any) -> str:
@@ -355,41 +356,53 @@ def _extract_optical_instances(optical_plan: Any) -> dict[str, dict[str, Any]]:
     catalog = device_catalog()["devices"]
     out: dict[str, dict[str, Any]] = {}
     for item in raw_instances or []:
-        basis: Any = None
+        ports: dict[str, dict[str, Any]] = {}
         if isinstance(item, Mapping):
             ident = str(item.get("id"))
             kind = str(item.get("kind"))
             basis = item.get("basis")
             params = dict(item.get("params", {}) or {})
-            ports: dict[str, dict[str, Any]] = {}
-            for p in item.get("ports", []) or []:
+            raw_ports = item.get("ports", []) or []
+            if isinstance(raw_ports, Mapping):
+                port_items: list[Any] = [
+                    {"name": str(pname), **(dict(meta) if isinstance(meta, Mapping) else {})}
+                    for pname, meta in raw_ports.items()
+                ]
+            elif isinstance(raw_ports, Sequence) and not isinstance(raw_ports, (str, bytes)):
+                port_items = list(raw_ports)
+            else:
+                port_items = []
+            for p in port_items:
                 if isinstance(p, Mapping):
                     ports[str(p.get("name"))] = {
                         "direction": p.get("direction"),
                         "signal": p.get("signal"),
+                        "basis": p.get("basis"),
                     }
             if not ports and kind in catalog:
                 for p in catalog[kind]["ports"]:
                     ports[str(p["name"])] = {
                         "direction": p.get("direction"),
                         "signal": p.get("signal"),
+                        "basis": basis,
                     }
         else:
             ident = str(getattr(item, "id", ""))
             kind = str(getattr(item, "kind", ""))
             basis = getattr(item, "basis", None)
             params = dict(getattr(item, "params", {}) or {})
-            ports = {}
             for p in getattr(item, "ports", ()) or ():
                 ports[str(getattr(p, "name", ""))] = {
                     "direction": getattr(p, "direction", None),
                     "signal": getattr(p, "signal", None),
+                    "basis": getattr(p, "basis", None),
                 }
             if not ports and kind in catalog:
                 for p in catalog[kind]["ports"]:
                     ports[str(p["name"])] = {
                         "direction": p.get("direction"),
                         "signal": p.get("signal"),
+                        "basis": basis,
                     }
         out[ident] = {"kind": kind, "params": params, "ports": ports, "basis": basis}
     return out
@@ -1134,6 +1147,7 @@ def _compile_controls(
         visited2: set[tuple[str, str]] = set()
         cursor_dev = driver
         cursor_port = "in"
+        extra_control_delay_s = 0.0
         while True:
             if (cursor_dev.name, cursor_port) in visited2:
                 break
@@ -1153,8 +1167,15 @@ def _compile_controls(
                 controller = next_dev
                 break
             if next_dev.kind == "control_delay":
+                params_delay = next_dev.device.params
+                delay_slots = int(params_delay.get("delay_slots", 0) or 0)
+                delay_value = float(params_delay.get("delay_s", 0.0) or 0.0)
+                extra_control_delay_s += delay_slots * clock_period_s + delay_value
+                delay_input = next(
+                    (p.name for p in next_dev.ports if p.direction == "in"), "in"
+                )
                 cursor_dev = next_dev
-                cursor_port = src_port
+                cursor_port = delay_input
                 continue
             break
         delay_s = float(driver.device.params.get("delay_s", 0.0))
@@ -1182,7 +1203,7 @@ def _compile_controls(
             else 0.0,
             "computation_delay_s": compute_delay_s,
             "driver_delay_s": delay_s,
-            "control_delay_s": compute_delay_s + delay_s,
+            "control_delay_s": compute_delay_s + extra_control_delay_s + delay_s,
             "hold": hold,
             "wired": False,
         }
@@ -1327,15 +1348,34 @@ def _lo_summary(
                 if optical_instances is not None
                 else None
             )
-            physical_basis = (physical or {}).get("basis") or DEFAULT_BASIS
+            physical_ports = (physical or {}).get("ports") or {}
+            bound_port_meta = physical_ports.get(signal_binding.physical_port)
+            physical_basis: Any = None
+            if isinstance(bound_port_meta, Mapping):
+                physical_basis = bound_port_meta.get("basis")
+            if not physical_basis:
+                physical_basis = (physical or {}).get("basis")
+            if not physical_basis:
+                physical_basis = DEFAULT_BASIS
+            width_raw = signal_port_meta.get("width_s")
+            if width_raw is None:
+                width_raw = signal_port_meta.get("mode_width_s")
+            if width_raw is None and period_s is not None:
+                width_raw = float(period_s)
             signal_evidence = {
                 "input": list(signal_input) if signal_input else None,
                 "binding_id": signal_binding.binding.id,
                 "physical_instance": physical_name,
                 "physical_port": signal_binding.physical_port,
                 "basis": str(physical_basis),
-                "width_s": float(period_s) if period_s is not None else None,
-                "basis_version": MODE_BASIS_VERSION,
+                "width_s": None if width_raw is None else float(width_raw),
+                "basis_version": str(
+                    signal_port_meta.get("basis_version")
+                    or signal_port_meta.get("mode_basis_version")
+                    or MODE_BASIS_VERSION
+                ),
+                "wavelength_m": signal_port_meta.get("wavelength_m"),
+                "polarization": signal_port_meta.get("polarization"),
             }
         elif signal_input is not None:
             signal_evidence = {"input": list(signal_input)}
@@ -1410,10 +1450,11 @@ def compile_signal_graph(
         physical = optical_instances.get(physical_name)
         if physical is not None:
             ports = physical.get("ports") or {}
+            params_map = physical.get("params") or {}
             if (
                 ports
                 and fb.physical_port not in ports
-                and fb.physical_port not in {str(p) for p in (physical.get("params") or {})}
+                and fb.physical_port not in {str(p) for p in params_map}
             ):
                 raise SignalCompileError(
                     f"外部绑定 {fb.binding.id} 引用了物理实例 {physical_name!r} "
@@ -1423,6 +1464,60 @@ def compile_signal_graph(
                     target_instance=physical_name,
                     target_port=fb.physical_port,
                 )
+            flat_device = flat.get(".".join(fb.device_path))
+            graph_port = (
+                flat_device.device.port(fb.port) if flat_device is not None else None
+            )
+            if graph_port is not None and graph_port.signal == "optical":
+                physical_port = ports.get(fb.physical_port) if ports else None
+                if not isinstance(physical_port, Mapping):
+                    raise SignalCompileError(
+                        f"外部绑定 {fb.binding.id} 把光学端口 {graph_port.name} "
+                        f"绑定到物理实例 {physical_name!r} 的非端口目标 "
+                        f"{fb.physical_port!r}",
+                        code="invalid_physical_binding",
+                        location=fb.binding.id,
+                        source_instance=fb.binding.device,
+                        source_port=fb.binding.port,
+                        target_instance=physical_name,
+                        target_port=fb.physical_port,
+                    )
+                physical_direction = physical_port.get("direction")
+                physical_signal = physical_port.get("signal")
+                if physical_direction != graph_port.direction:
+                    raise SignalCompileError(
+                        f"外部绑定 {fb.binding.id} 方向不匹配: 信号端口 "
+                        f"{fb.binding.device}.{fb.binding.port} ({graph_port.direction}) "
+                        f"不能绑定到物理端口 {physical_name}.{fb.physical_port} "
+                        f"({physical_direction})",
+                        code="invalid_physical_binding",
+                        location=fb.binding.id,
+                        source_instance=fb.binding.device,
+                        source_port=fb.binding.port,
+                        target_instance=physical_name,
+                        target_port=fb.physical_port,
+                        details={
+                            "graph_direction": graph_port.direction,
+                            "physical_direction": physical_direction,
+                        },
+                    )
+                if physical_signal != graph_port.signal:
+                    raise SignalCompileError(
+                        f"外部绑定 {fb.binding.id} 信号种类不匹配: 信号端口 "
+                        f"{fb.binding.device}.{fb.binding.port} ({graph_port.signal}) "
+                        f"不能绑定到物理端口 {physical_name}.{fb.physical_port} "
+                        f"({physical_signal})",
+                        code="invalid_physical_binding",
+                        location=fb.binding.id,
+                        source_instance=fb.binding.device,
+                        source_port=fb.binding.port,
+                        target_instance=physical_name,
+                        target_port=fb.physical_port,
+                        details={
+                            "graph_signal": graph_port.signal,
+                            "physical_signal": physical_signal,
+                        },
+                    )
 
     diagnostics: list[dict[str, Any]] = []
     dep_map: dict[str, list[tuple[str, str, bool, float, bool]]] = {}
@@ -1480,7 +1575,9 @@ def compile_signal_graph(
         if not start_name or start_name not in flat:
             continue
         reachable: set[str] = set()
-        stack: list[tuple[str, str]] = [(str(start_name), "in")]
+        start_dev = flat[str(start_name)]
+        start_ports = [p.name for p in start_dev.ports if p.direction == "in"] or ["in"]
+        stack: list[tuple[str, str]] = [(str(start_name), port) for port in start_ports]
         seen: set[tuple[str, str]] = set()
         while stack:
             node = stack.pop()
@@ -1489,7 +1586,12 @@ def compile_signal_graph(
             seen.add(node)
             for src_name, _src_port in incoming.get(node, []):
                 reachable.add(src_name)
-                stack.append((src_name, "out"))
+                src_dev = flat.get(src_name)
+                if src_dev is None:
+                    continue
+                src_inputs = [p.name for p in src_dev.ports if p.direction == "in"] or ["in"]
+                for input_port in src_inputs:
+                    stack.append((src_name, input_port))
         for src in window_sources:
             if src["device"] not in reachable or src.get("channel") is None:
                 continue

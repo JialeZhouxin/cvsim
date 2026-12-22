@@ -47,6 +47,8 @@ from cvsim.tdm.temporal_modes import (
     MODE_BASIS_VERSION,
     canonical_mode_identity,
     mode_identity_matches,
+    phase_reference_matches,
+    polarization_matches,
 )
 
 __all__ = [
@@ -715,13 +717,12 @@ def _source_meta(
     if phase_raw is None:
         phase_raw = config.get("phase", 0.0)
     phase = _finite(phase_raw, f"{device_id}.phase")
-    wavelength_raw = (
-        params.get("wavelength_m")
-        if params.get("wavelength_m") is not None
-        else config.get("wavelength_m")
+    wavelength_raw = _first_present(
+        params.get("wavelength_m"),
+        port_meta.get("wavelength_m"),
+        config.get("wavelength_m"),
+        1.55e-6,
     )
-    if wavelength_raw is None:
-        wavelength_raw = port_meta.get("wavelength_m", 1.55e-6)
     wavelength = _finite(wavelength_raw, f"{device_id}.wavelength_m")
     if wavelength <= 0.0:
         raise ReferenceFieldError("wavelength_m 必须为正", code="invalid_value")
@@ -975,6 +976,16 @@ def _mode_identity_matches(a: Any, b: Any) -> bool:
     return mode_identity_matches(a, b)
 
 
+_TIME_MODE_META_KEYS = (
+    "basis",
+    "mode_identity",
+    "width_s",
+    "mode_width_s",
+    "basis_version",
+    "mode_basis_version",
+)
+
+
 def _time_mode_checks(
     *,
     reference_mode: Any,
@@ -983,7 +994,7 @@ def _time_mode_checks(
     port_meta: Mapping[str, Any],
 ) -> list[str]:
     """Compare declared time-mode identity and physical metadata symmetrically."""
-    if "basis" not in port_meta and "mode_identity" not in port_meta:
+    if not any(key in port_meta for key in _TIME_MODE_META_KEYS):
         return []
     checks: list[str] = []
     raw_expected = port_meta.get("basis", port_meta.get("mode_identity"))
@@ -1040,8 +1051,15 @@ def _time_mode_checks(
     return checks
 
 
+def _is_vacuum_field(field_obj: ReferenceField) -> bool:
+    return field_obj.source_id == "vacuum" or field_obj.source_identity == "vacuum"
+
+
 def _check_field_compatibility(a: ReferenceField, b: ReferenceField) -> None:
-    if abs(a.amplitude) == 0.0 or abs(b.amplitude) == 0.0:
+    # An unconnected simulator input is ideal vacuum and inherits the other
+    # port's mode; real zero-amplitude fields still carry declared metadata and
+    # are checked like any other field.
+    if _is_vacuum_field(a) or _is_vacuum_field(b):
         return
     if not math.isclose(a.wavelength_m, b.wavelength_m, rel_tol=1e-12, abs_tol=0.0):
         raise ReferenceFieldError(
@@ -1049,7 +1067,7 @@ def _check_field_compatibility(a: ReferenceField, b: ReferenceField) -> None:
             code="mode_mismatch",
             details={"field": "wavelength_m", "a": a.wavelength_m, "b": b.wavelength_m},
         )
-    if a.polarization != b.polarization:
+    if not polarization_matches(a.polarization, b.polarization):
         raise ReferenceFieldError(
             f"参考场偏振不匹配: {a.polarization!r} vs {b.polarization!r}",
             code="mode_mismatch",
@@ -1061,19 +1079,41 @@ def _check_field_compatibility(a: ReferenceField, b: ReferenceField) -> None:
             code="mode_mismatch",
             details={"field": "mode_identity", "a": a.mode_identity, "b": b.mode_identity},
         )
-    if a.mode_width_s is not None and b.mode_width_s is not None and not math.isclose(
-        a.mode_width_s, b.mode_width_s, rel_tol=1e-12, abs_tol=0.0
-    ):
+    if a.mode_width_s is None and b.mode_width_s is None:
+        pass
+    elif a.mode_width_s is None or b.mode_width_s is None:
+        missing_side = "a" if a.mode_width_s is None else "b"
+        raise ReferenceFieldError(
+            f"参考场时间模宽度缺失: {a.mode_width_s} s vs {b.mode_width_s} s",
+            code="mode_mismatch",
+            details={
+                "field": "mode_width_s",
+                "a": a.mode_width_s,
+                "b": b.mode_width_s,
+                "missing_side": missing_side,
+            },
+        )
+    elif not math.isclose(a.mode_width_s, b.mode_width_s, rel_tol=1e-12, abs_tol=0.0):
         raise ReferenceFieldError(
             f"参考场时间模宽度不匹配: {a.mode_width_s} s vs {b.mode_width_s} s",
             code="mode_mismatch",
             details={"field": "mode_width_s", "a": a.mode_width_s, "b": b.mode_width_s},
         )
-    if (
-        a.mode_basis_version is not None
-        and b.mode_basis_version is not None
-        and a.mode_basis_version != b.mode_basis_version
-    ):
+    if a.mode_basis_version is None and b.mode_basis_version is None:
+        pass
+    elif a.mode_basis_version is None or b.mode_basis_version is None:
+        missing_side = "a" if a.mode_basis_version is None else "b"
+        raise ReferenceFieldError(
+            f"参考场时间基底版本缺失: {a.mode_basis_version!r} vs {b.mode_basis_version!r}",
+            code="mode_mismatch",
+            details={
+                "field": "mode_basis_version",
+                "a": a.mode_basis_version,
+                "b": b.mode_basis_version,
+                "missing_side": missing_side,
+            },
+        )
+    elif a.mode_basis_version != b.mode_basis_version:
         raise ReferenceFieldError(
             f"参考场时间基底版本不匹配: {a.mode_basis_version!r} vs {b.mode_basis_version!r}",
             code="mode_mismatch",
@@ -1231,13 +1271,17 @@ def _mode_checks(
         ):
             checks.append(f"波长不匹配: 参考场 {field_obj.wavelength_m} m vs 端口 {exp_wl} m")
     expected_pol = port_meta.get("polarization")
-    if (
-        expected_pol is not None
-        and str(expected_pol).lower() not in {"matched", "any", "*"}
-        and field_obj.polarization.lower() not in {"matched", "any", "*"}
-        and str(expected_pol) != field_obj.polarization
+    if expected_pol is not None and not polarization_matches(
+        field_obj.polarization, expected_pol
     ):
         checks.append(f"偏振不匹配: 参考场 {field_obj.polarization!r} vs 端口 {expected_pol!r}")
+    expected_plane = port_meta.get("phase_reference") or port_meta.get("reference_plane")
+    if expected_plane not in (None, "") and not phase_reference_matches(
+        field_obj.reference_plane, expected_plane
+    ):
+        checks.append(
+            f"相位参考不匹配: 参考场 {field_obj.reference_plane!r} vs 端口 {expected_plane!r}"
+        )
     checks.extend(
         _time_mode_checks(
             reference_mode=field_obj.mode_identity,
@@ -1397,6 +1441,18 @@ def validate_reference_mode(
     }
 
 
+def _validate_device_port_metadata(
+    device_id: str,
+    device: Mapping[str, Any],
+    port_name: str,
+    field_obj: ReferenceField,
+) -> None:
+    port_meta = _port_metadata(device, port_name)
+    if not port_meta:
+        return
+    _mode_matches(field_obj, port_meta, port_label=f"{device_id}.{port_name}")
+
+
 def _field_from_mapping(raw: Mapping[str, Any]) -> ReferenceField:
     amp_raw = raw.get("amplitude", raw.get("complex_field", 0j))
     if isinstance(amp_raw, (list, tuple)) and len(amp_raw) == 2:
@@ -1535,6 +1591,8 @@ def propagate_reference(
             in_ports = ["in0", "in1"]
             f0 = _input_field(dev_id, in_ports[0])
             f1 = _input_field(dev_id, in_ports[1])
+            _validate_device_port_metadata(dev_id, device, in_ports[0], f0)
+            _validate_device_port_metadata(dev_id, device, in_ports[1], f1)
             _check_field_compatibility(f0, f1)
             resolved, drift = _resolve_device_params(
                 device_id=dev_id,
@@ -1561,7 +1619,7 @@ def propagate_reference(
                 amp = complex(out_vec[idx])
                 power = float(abs(amp) ** 2)
                 trans = (power / input_power) if input_power > 0.0 else 1.0
-                fields_at[(dev_id, out_port)] = _combine_fields(
+                out_field = _combine_fields(
                     [(in_ports[0], f0), (in_ports[1], f1)],
                     [complex(out_vec[idx])],
                     output_port=out_port,
@@ -1577,6 +1635,8 @@ def propagate_reference(
                         f"T0=cos²θ={math.cos(theta) ** 2:.12g}, 端口顺序 (in0,in1)->(out0,out1)",
                     ),
                 )
+                _validate_device_port_metadata(dev_id, device, out_port, out_field)
+                fields_at[(dev_id, out_port)] = out_field
         elif kind in {"optical_phase", "optical_phase_shifter", "phase_shifter", "phase"}:
             input_port = "in"
             if (dev_id, "in") not in incoming:
@@ -1584,6 +1644,7 @@ def propagate_reference(
                 if candidates:
                     input_port = sorted(candidates)[0]
             f_in = _input_field(dev_id, input_port)
+            _validate_device_port_metadata(dev_id, device, input_port, f_in)
             resolved, drift = _resolve_device_params(
                 device_id=dev_id,
                 kind=kind,
@@ -1606,7 +1667,7 @@ def propagate_reference(
                 amp = -amp
             out_ports = _device_output_ports(device, ["out"])
             out_port = out_ports[0] if out_ports else "out"
-            fields_at[(dev_id, out_port)] = _combine_fields(
+            out_field = _combine_fields(
                 [(input_port, f_in)],
                 [0j, amp],
                 output_port=out_port,
@@ -1622,6 +1683,8 @@ def propagate_reference(
                     f"相移器 {dev_id}: S_phase(theta={theta:.12g} rad)，a→e^{{iθ}}a",
                 ),
             )
+            _validate_device_port_metadata(dev_id, device, out_port, out_field)
+            fields_at[(dev_id, out_port)] = out_field
         elif kind in {"optical_loss", "loss", "attenuator"}:
             input_port = "in"
             if (dev_id, "in") not in incoming:
@@ -1629,6 +1692,7 @@ def propagate_reference(
                 if candidates:
                     input_port = sorted(candidates)[0]
             f_in = _input_field(dev_id, input_port)
+            _validate_device_port_metadata(dev_id, device, input_port, f_in)
             resolved, drift = _resolve_device_params(
                 device_id=dev_id,
                 kind=kind,
@@ -1645,7 +1709,7 @@ def propagate_reference(
             amp = f_in.amplitude * math.sqrt(T) * pol
             out_ports = _device_output_ports(device, ["out"])
             out_port = out_ports[0] if out_ports else "out"
-            fields_at[(dev_id, out_port)] = _combine_fields(
+            out_field = _combine_fields(
                 [(input_port, f_in)],
                 [0j, complex(amp)],
                 output_port=out_port,
@@ -1663,6 +1727,8 @@ def propagate_reference(
                 },
                 assumptions_extra=(f"损耗 {dev_id}: 功率透射率 T={T:.12g}，场幅乘 √T",),
             )
+            _validate_device_port_metadata(dev_id, device, out_port, out_field)
+            fields_at[(dev_id, out_port)] = out_field
         elif kind == "mixer_beamsplitter":
             lo_field = _input_field(dev_id, "lo")
             mixer_fields[dev_id] = lo_field

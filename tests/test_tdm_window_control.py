@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -28,9 +29,11 @@ from cvsim.lab.experiment_session import advance, open_session
 from cvsim.tdm.digitizer import SampleBlock
 from cvsim.tdm.window_control import (
     DeliveredWindow,
+    WindowControlError,
     dedupe_window_events,
     due_window_events,
     make_window_event,
+    schedule_window_control,
     window_control_value,
 )
 
@@ -485,3 +488,92 @@ def test_explicit_signal_binding_marks_only_bound_channel_eligible() -> None:
         assert unbound["available_s"] == pytest.approx(45e-9)
         assert bound["source"]["session_identity"]
         assert bound["hidden"] is False
+
+
+def _schedule_binding(**overrides: Any) -> dict[str, Any]:
+    binding: dict[str, Any] = {
+        "binding_id": "b_phase",
+        "channel": "hd1",
+        "window_name": "full",
+        "target_instance": "pm1",
+        "target_param": "theta",
+        "controller_gain": 2.0,
+        "controller_offset": 0.1,
+        "computation_delay_s": 0.0,
+        "driver_delay_s": 0.0,
+        "period_s": PERIOD,
+        "hold": "slot_hold",
+        "policy_version": "v1",
+    }
+    binding.update(overrides)
+    return binding
+
+
+def _schedule_delivered(
+    *, slot: int = 0, available_s: float = 40e-9, **overrides: Any
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "event_id": f"ev-{slot}",
+        "source": {"experiment_id": "exp"},
+        "setting": "default",
+        "round": 0,
+        "channel": "hd1",
+        "slot": slot,
+        "window_name": "full",
+        "value": 0.25,
+        "unit": "V",
+        "calibration_version": "synthetic-v1",
+        "valid": True,
+        "reason": "",
+        "triggers_control": True,
+        "binding_id": "b_phase",
+        "available_s": available_s,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def test_schedule_window_control_boundaries_limit_and_issuance_slot() -> None:
+    binding = _schedule_binding()
+    cases = [
+        # source_slot, driver_delay_s, available_s, expected target_slot
+        (0, 0.0, 40e-9, 1),
+        (0, 40e-9, 40e-9, 2),
+        (0, 50e-9, 43e-9, 3),
+        (0, 120e-9, 40e-9, 4),
+        (1, 0.0, 80e-9, 2),
+        (2, 0.0, 120e-9, 3),
+    ]
+    for source_slot, delay_s, available_s, expected in cases:
+        scheduled = schedule_window_control(
+            _schedule_binding(driver_delay_s=delay_s),
+            _schedule_delivered(slot=source_slot, available_s=available_s),
+        )
+        assert scheduled is not None
+        assert scheduled.target_slot == expected
+
+    started = time.perf_counter()
+    with pytest.raises(WindowControlError) as huge:
+        schedule_window_control(
+            _schedule_binding(driver_delay_s=1e15), _schedule_delivered()
+        )
+    elapsed = time.perf_counter() - started
+    assert huge.value.code == "target_slot_too_large"
+    assert elapsed < 0.5
+
+    with pytest.raises(WindowControlError) as huge_target:
+        schedule_window_control(
+            binding, _schedule_delivered(), {"required_target_slot": 10**7}
+        )
+    assert huge_target.value.code == "target_slot_too_large"
+
+    with pytest.raises(WindowControlError) as late:
+        schedule_window_control(binding, _schedule_delivered(), issuance_slot=2)
+    assert late.value.code == "control_arrives_late"
+    assert late.value.details["target_slot"] == 1
+    assert late.value.details["issuance_slot"] == 2
+
+    allowed = schedule_window_control(binding, _schedule_delivered(), issuance_slot=1)
+    assert allowed is not None
+    assert allowed.target_slot == 1
+    assert allowed.issuance_slot == 1

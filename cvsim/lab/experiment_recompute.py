@@ -51,6 +51,7 @@ from cvsim.tdm.incremental import Change, IncrementalError, compute_invalidation
 from cvsim.tdm.policy import PolicyError, normalize_control_policy
 from cvsim.tdm.response import ResponseError, ResponsePlan
 from cvsim.tdm.timebase import SampleClock
+from cvsim.tdm.window_control import MAX_TARGET_SLOT
 
 RECOMPUTE_PLAN_VERSION = "recompute_plan_v1"
 
@@ -1253,6 +1254,148 @@ def _windows_from_change(raw: Mapping[str, Any]) -> list[dict[str, Any]] | None:
     return None
 
 
+def _windows_channel_period(
+    run: PreparedEngineeringRun | None,
+    channel_id: str | None,
+    fallback_period: float,
+) -> float:
+    if run is not None and channel_id:
+        channel = run.channels.get(channel_id)
+        if channel is not None:
+            period = float(channel.run_plan.slot_period_s)
+            if period > 0.0:
+                return period
+    return float(fallback_period)
+
+
+def _validate_window_ranges(
+    windows: Sequence[Mapping[str, Any]],
+    *,
+    period_s: float,
+    channel_id: str | None = None,
+) -> None:
+    for index, item in enumerate(windows):
+        start_s = float(item.get("start_s", 0.0))
+        stop_s = float(item.get("stop_s", period_s))
+        if start_s < 0.0 or stop_s > period_s + 1e-18:
+            raise RecomputeError(
+                "invalid_window",
+                f"window[{index}] 必须落在目标通道槽周期 [0, {period_s:g}] 内",
+                details={
+                    "window": index,
+                    "name": item.get("name"),
+                    "start_s": start_s,
+                    "stop_s": stop_s,
+                    "period_s": float(period_s),
+                    "channel": channel_id,
+                    "reason": "window_out_of_slot",
+                },
+            )
+
+
+def _normalize_validated_windows(
+    windows: Any,
+    period_s: float,
+    *,
+    channel_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Normalize windows with the same rules as analysis and enforce slot bounds."""
+
+    try:
+        normalized = normalize_windows(windows, period_s)
+    except AnalysisError as exc:
+        raise RecomputeError(exc.code, exc.message, details=exc.details) from exc
+    _validate_window_ranges(
+        normalized, period_s=period_s, channel_id=channel_id
+    )
+    return normalized
+
+
+def _normalize_report_windows(
+    run: PreparedEngineeringRun,
+    channel_id: str,
+    *,
+    period_s: float,
+    fallback_windows: Sequence[Mapping[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """Normalize per-integrator window templates preserving source identity.
+
+    Same-named windows from different integrators on one channel stay
+    distinct: deduplication and normalization both run per source device, so
+    the report never collapses them into one name or guesses by list order.
+    Legacy channels without compiled window sources keep the global fallback.
+    """
+
+    source_groups = _signal_window_sources_for_channel(run, channel_id)
+    groups: list[tuple[str | None, Sequence[Any]]]
+    if source_groups is not None:
+        groups = list(source_groups)
+    else:
+        groups = [(None, list(fallback_windows or ()))]
+    normalized: list[dict[str, Any]] = []
+    for source_device, templates in groups:
+        deduped: list[dict[str, Any]] = []
+        seen_names: set[str] = set()
+        for item in templates:
+            if not isinstance(item, Mapping):
+                continue
+            name = str(item.get("name", ""))
+            if name and name in seen_names:
+                continue
+            if name:
+                seen_names.add(name)
+            deduped.append(copy.deepcopy(dict(item)))
+        if not deduped:
+            continue
+        for item in normalize_windows(deduped, period_s):
+            if source_device is not None:
+                item["window_source_device"] = str(source_device)
+            normalized.append(item)
+    return normalized
+
+
+def _bounded_preview_target_slot(
+    source_slot: int,
+    earliest_s: float,
+    period_s: float,
+) -> int:
+    """O(1) whole-slot target matching the historical 1e-18 boundary loop."""
+
+    base = int(source_slot) + 1
+    threshold = earliest_s - 1e-18
+    ratio = threshold / period_s
+    details = {
+        "source_slot": int(source_slot),
+        "period_s": float(period_s),
+        "earliest_effective_s": float(earliest_s),
+        "max_target_slot": MAX_TARGET_SLOT,
+    }
+    if not math.isfinite(ratio):
+        raise RecomputeError(
+            "target_slot_too_large",
+            "控制目标槽超出允许上限",
+            details=details,
+        )
+    candidate = max(base, int(math.ceil(ratio)))
+    if candidate > MAX_TARGET_SLOT + 2:
+        raise RecomputeError(
+            "target_slot_too_large",
+            f"控制目标槽 {candidate} 超过允许上限 {MAX_TARGET_SLOT}",
+            details={**details, "target_slot": int(candidate)},
+        )
+    while candidate > base and (candidate - 1) * period_s >= threshold:
+        candidate -= 1
+    while candidate * period_s < threshold:
+        candidate += 1
+    if candidate > MAX_TARGET_SLOT:
+        raise RecomputeError(
+            "target_slot_too_large",
+            f"控制目标槽 {candidate} 超过允许上限 {MAX_TARGET_SLOT}",
+            details={**details, "target_slot": int(candidate)},
+        )
+    return candidate
+
+
 def _preview_control_target(
     run: PreparedEngineeringRun,
     binding: Mapping[str, Any],
@@ -1307,9 +1450,9 @@ def _preview_control_target(
         )
     control_delay_s = float(control_delay_s)
     earliest_s = available_s + control_delay_s
-    target_slot = int(source_slot) + 1
-    while target_slot * period_s < earliest_s - 1e-18:
-        target_slot += 1
+    target_slot = _bounded_preview_target_slot(
+        source_slot, earliest_s, period_s
+    )
     target_instance = str(binding.get("physical_leaf", binding.get("target_instance", "")))
     target_param = str(binding.get("param", binding.get("target_param", "theta")))
     return {
@@ -1382,6 +1525,7 @@ def _feedback_preview_fields(
     control_delay_override: float | None = None
     control_delay_info: dict[str, Any] | None = None
     binding_override: dict[str, Any] | None = None
+    old_delay_binding: dict[str, Any] | None = None
     if change_kind == "readout":
         channel_id = raw.get("channel")
         if not isinstance(channel_id, str) or not channel_id:
@@ -1427,6 +1571,8 @@ def _feedback_preview_fields(
             and float(new_channel.clock.drift) == float(channel.clock.drift)
             and dict(new_channel.clock.jitter) == dict(channel.clock.jitter)
             and tuple(new_channel.clock.missing) == tuple(channel.clock.missing)
+            and bool(new_channel.clock.allow_reversal)
+            == bool(channel.clock.allow_reversal)
         )
         if unchanged and not reset_history:
             return {
@@ -1452,6 +1598,16 @@ def _feedback_preview_fields(
                     {"code": "no_effective_change", "message": "新参数与原配置相同"},
                 ),
             }
+        from cvsim.lab.engineering_local import validate_feedback_readout_overrides
+
+        try:
+            validate_feedback_readout_overrides(run, channel_id, overrides, patch_summary)
+        except LocalRefinementError as exc:
+            raise RecomputeError(
+                exc.code,
+                f"接收链变更不支持闭环派生重算：{exc}",
+                details=exc.details,
+            ) from exc
         if "clock" in overrides.get(channel_id, {}):
             grid_changed = _grid_changed(
                 channel.clock, new_channel.clock, 0, max(1, int(total_slots)), period
@@ -1505,8 +1661,28 @@ def _feedback_preview_fields(
                     "target": raw.get("target"),
                 },
             )
+        normalization_period = float(period)
+        window_names_new = {
+            str(item.get("name"))
+            for item in windows_new
+            if isinstance(item, Mapping) and item.get("name")
+        }
+        candidate_channel_ids = {
+            str(binding.get("channel"))
+            for binding in bindings
+            if binding.get("channel")
+            and str(binding.get("window_name")) in window_names_new
+        }
+        if len(candidate_channel_ids) == 1:
+            candidate_channel = run.channels.get(next(iter(candidate_channel_ids)))
+            if candidate_channel is not None:
+                normalization_period = float(
+                    candidate_channel.run_plan.slot_period_s
+                )
         try:
-            normalized_new_windows = normalize_windows(windows_new, period)
+            normalized_new_windows = normalize_windows(
+                windows_new, normalization_period
+            )
         except AnalysisError as exc:
             raise RecomputeError(exc.code, exc.message, details=exc.details) from exc
         new_names = {str(item["name"]) for item in normalized_new_windows}
@@ -1533,6 +1709,31 @@ def _feedback_preview_fields(
                 "unknown_control_target",
                 "控制窗变更没有匹配任何工程控制绑定",
                 details={"bindings": [b.get("binding_id") for b in bindings]},
+            )
+        target_channels: list[tuple[str | None, float]] = []
+        seen_target_channels: set[str] = set()
+        for selected_binding in selected_bindings:
+            channel_id = str(selected_binding.get("channel") or "")
+            if not channel_id or channel_id in seen_target_channels:
+                continue
+            seen_target_channels.add(channel_id)
+            target_channel = run.channels.get(channel_id)
+            if target_channel is None:
+                raise RecomputeError(
+                    "unknown_channel",
+                    f"控制绑定引用了未知接收链 {channel_id!r}",
+                    details={"channel": channel_id},
+                )
+            target_channels.append(
+                (channel_id, float(target_channel.run_plan.slot_period_s))
+            )
+        if not target_channels:
+            target_channels.append((None, float(period)))
+        for target_channel_id, target_period in target_channels:
+            _validate_window_ranges(
+                normalized_new_windows,
+                period_s=target_period,
+                channel_id=target_channel_id,
             )
         changed_channels = sorted(
             {str(b.get("channel")) for b in selected_bindings if b.get("channel")}
@@ -1566,6 +1767,7 @@ def _feedback_preview_fields(
                 details={"bindings": [b.get("binding_id") for b in bindings]},
             )
         binding_override = dict(candidates[0])
+        original_binding = dict(candidates[0])
         new_compute = float(binding_override.get("computation_delay_s", 0.0) or 0.0)
         new_driver = float(binding_override.get("driver_delay_s", 0.0) or 0.0)
         if change_kind == "control_delay":
@@ -1602,13 +1804,13 @@ def _feedback_preview_fields(
             control_delay_info = {
                 "old": {
                     "computation_delay_s": float(
-                        binding_override.get("computation_delay_s", 0.0) or 0.0
+                        original_binding.get("computation_delay_s", 0.0) or 0.0
                     ),
                     "driver_delay_s": float(
-                        binding_override.get("driver_delay_s", 0.0) or 0.0
+                        original_binding.get("driver_delay_s", 0.0) or 0.0
                     ),
                     "control_delay_s": float(
-                        binding_override.get("control_delay_s", 0.0) or 0.0
+                        original_binding.get("control_delay_s", 0.0) or 0.0
                     ),
                 },
                 "new": {
@@ -1617,21 +1819,33 @@ def _feedback_preview_fields(
                     "control_delay_s": float(control_delay_override),
                 },
             }
+            binding_override["computation_delay_s"] = float(new_compute)
+            binding_override["driver_delay_s"] = float(new_driver)
+            binding_override["control_delay_s"] = float(control_delay_override)
         else:
             if "gain" not in raw and "offset" not in raw:
                 raise RecomputeError("invalid_change", "控制器增益变更需要 gain 或 offset")
+            new_gain = float(
+                raw.get("gain", original_binding.get("controller_gain", 1.0))
+            )
+            new_offset = float(
+                raw.get("offset", original_binding.get("controller_offset", 0.0))
+            )
             control_delay_info = {
                 "old": {
-                    "gain": float(binding_override.get("controller_gain", 1.0)),
-                    "offset": float(binding_override.get("controller_offset", 0.0)),
+                    "gain": float(original_binding.get("controller_gain", 1.0)),
+                    "offset": float(original_binding.get("controller_offset", 0.0)),
                 },
                 "new": {
-                    "gain": float(raw.get("gain", binding_override.get("controller_gain", 1.0))),
-                    "offset": float(
-                        raw.get("offset", binding_override.get("controller_offset", 0.0))
-                    ),
+                    "gain": new_gain,
+                    "offset": new_offset,
                 },
             }
+            binding_override["controller_gain"] = new_gain
+            binding_override["controller_offset"] = new_offset
+        old_delay_binding = (
+            original_binding if change_kind == "control_delay" else None
+        )
         selected_bindings = [binding_override]
         changed_channels = sorted(
             {str(b.get("channel")) for b in selected_bindings if b.get("channel")}
@@ -1682,20 +1896,14 @@ def _feedback_preview_fields(
                 source_slot=source_slot,
                 period_s=period,
                 window=window_for_target,
-                control_delay_s=(
-                    control_delay_override
-                    if change_kind == "control_delay"
-                    else None
-                ),
             )
-            if change_kind == "control_delay":
+            if change_kind == "control_delay" and old_delay_binding is not None:
                 old_info = _preview_control_target(
                     run,
-                    binding,
+                    old_delay_binding,
                     source_slot=source_slot,
                     period_s=period,
                     window=window_for_target,
-                    control_delay_s=None,
                 )
                 if (
                     int(old_info["target_slot"]) != int(target_info["target_slot"])
@@ -1728,11 +1936,6 @@ def _feedback_preview_fields(
                     source_slot=selection_start,
                     period_s=period,
                     window=window_for_target,
-                    control_delay_s=(
-                        control_delay_override
-                        if change_kind == "control_delay"
-                        else None
-                    ),
                 )
             )
     if not targets:
@@ -1760,6 +1963,8 @@ def _feedback_preview_fields(
             "source_slot": item["source_slot"],
             "controller_gain": item["controller_gain"],
             "controller_offset": item["controller_offset"],
+            "computation_delay_s": item["computation_delay_s"],
+            "driver_delay_s": item["driver_delay_s"],
             "control_delay_s": item["control_delay_s"],
             "note": "已交付窗口驱动后续光学事件；受影响后缀需闭环重算",
         }
@@ -2247,6 +2452,15 @@ def plan_recompute(
                 "要求回灌控制的积分窗换窗需要因果重算，不能只做离线重提；请走重新仿真",
                 details={"selection": [source.slot_start, source.slot_stop]},
             )
+        offline_windows = _windows_from_change(raw)
+        target_period = _windows_channel_period(
+            run, source.detector, float(source.slot_period_s)
+        )
+        _normalize_validated_windows(
+            offline_windows,
+            target_period,
+            channel_id=source.detector,
+        )
         return build(
             category="window",
             operation="offline_window",
@@ -2255,7 +2469,7 @@ def plan_recompute(
             change_summary={
                 "kind": "window",
                 "operation": "offline_window",
-                "windows": _json_safe(_windows_from_change(raw)),
+                "windows": _json_safe(offline_windows),
             },
             first_affected_slot=None,
             output_range=(source.slot_start, source.slot_stop),
@@ -2368,6 +2582,8 @@ def plan_recompute(
             and float(new_channel.clock.drift) == float(channel.clock.drift)
             and dict(new_channel.clock.jitter) == dict(channel.clock.jitter)
             and tuple(new_channel.clock.missing) == tuple(channel.clock.missing)
+            and bool(new_channel.clock.allow_reversal)
+            == bool(channel.clock.allow_reversal)
         )
         if unchanged and not reset_history:
             return build(
@@ -3678,21 +3894,38 @@ def _collect_control_instructions(
     Event hashes include branch/session fingerprints, so alignment uses the
     semantic source identity (channel, source slot, window name, source device)
     plus binding; ``window_control_scheduled`` and ``window_control_applied``
-    entries for one control are merged and counted once.
+    entries for one control are merged and counted once.  Instructions
+    superseded at the same boundary (``window_control_overridden``) never took
+    effect and are excluded instead of being reported as in-flight commands.
     """
 
-    collected: dict[tuple[Any, ...], dict[str, Any]] = {}
+    items = [item for item in (entries or ()) if isinstance(item, Mapping)]
     applied_ids: set[str] = set()
-    for item in entries or ():
-        if not isinstance(item, Mapping):
-            continue
+    overridden_ids: set[str] = set()
+    for item in items:
         kind = str(item.get("kind", ""))
+        control_id = item.get("control_id") or item.get("id")
+        if control_id is None:
+            continue
         if kind == "window_control_applied":
-            control_id = item.get("control_id") or item.get("id")
-            if control_id is not None:
-                applied_ids.add(str(control_id))
+            applied_ids.add(str(control_id))
+        elif kind == "window_control_overridden":
+            overridden_ids.add(str(control_id))
+    collected: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for item in items:
+        kind = str(item.get("kind", ""))
+        if kind == "window_control_overridden":
+            continue
         binding_id = item.get("binding_id")
         if not binding_id:
+            continue
+        control_id = item.get("control_id") or item.get("id")
+        control_id_str = None if control_id is None else str(control_id)
+        if (
+            control_id_str is not None
+            and control_id_str in overridden_ids
+            and control_id_str not in applied_ids
+        ):
             continue
         key = (
             str(binding_id),
@@ -3701,9 +3934,8 @@ def _collect_control_instructions(
             str(item.get("window_name", "")),
             str(item.get("window_source_device") or ""),
         )
-        control_id = item.get("control_id") or item.get("id")
         if (
-            control_id is not None and str(control_id) in applied_ids
+            control_id_str is not None and control_id_str in applied_ids
         ) or kind == "window_control_applied":
             is_applied = True
         else:
@@ -3717,7 +3949,7 @@ def _collect_control_instructions(
                     if item.get("source_event_id") is None
                     else str(item.get("source_event_id"))
                 ),
-                "control_id": None if control_id is None else str(control_id),
+                "control_id": control_id_str,
                 "source_slot": int(item.get("source_slot", 0) or 0),
                 "source_channel": item.get("source_channel"),
                 "window_name": item.get("window_name"),
@@ -3741,7 +3973,7 @@ def _collect_control_instructions(
                 "applied": is_applied,
             }
         )
-        if str(control_id) in applied_ids:
+        if control_id_str is not None and control_id_str in applied_ids:
             record["applied"] = True
     return collected
 
@@ -3755,6 +3987,17 @@ def _first_control_difference(
     """Compare issued instructions by source event and binding."""
 
     diffs: list[dict[str, Any]] = []
+    numeric_fields = {"value", "compute_delay_s", "driver_delay_s", "control_delay_s"}
+    compare_fields = (
+        "value",
+        "target_instance",
+        "target_param",
+        "target_slot",
+        "issuance_slot",
+        "compute_delay_s",
+        "driver_delay_s",
+        "control_delay_s",
+    )
     for key in sorted(set(target_controls) | set(original_controls)):
         old = original_controls.get(key)
         new = target_controls.get(key)
@@ -3770,21 +4013,29 @@ def _first_control_difference(
             changed_fields = {}
         else:
             changed_fields = {}
-            for field in ("value", "target_instance", "target_param", "target_slot"):
+            for field in compare_fields:
                 old_value = old.get(field)
                 new_value = new.get(field)
-                if isinstance(old_value, float) or isinstance(new_value, float):
-                    if not math.isclose(
+                if field in numeric_fields:
+                    if old_value is None or new_value is None:
+                        changed = old_value != new_value
+                    else:
+                        changed = not math.isclose(
+                            float(old_value),
+                            float(new_value),
+                            rel_tol=1e-12,
+                            abs_tol=1e-15,
+                        )
+                elif isinstance(old_value, float) or isinstance(new_value, float):
+                    changed = not math.isclose(
                         float(old_value or 0.0),
                         float(new_value or 0.0),
                         rel_tol=1e-12,
                         abs_tol=1e-15,
-                    ):
-                        changed_fields[field] = {
-                            "original": old_value,
-                            "new": new_value,
-                        }
-                elif old_value != new_value:
+                    )
+                else:
+                    changed = old_value != new_value
+                if changed:
                     changed_fields[field] = {
                         "original": old_value,
                         "new": new_value,
@@ -3852,6 +4103,173 @@ def _first_control_difference(
         "still_in_flight": sum(1 for item in diffs if item["still_in_flight"]),
     }
     return first, diffs
+
+
+def _session_repeat(sess: Any) -> int:
+    config = getattr(getattr(sess, "setting", None), "config", None)
+    raw = getattr(config, "repeat", None)
+    if isinstance(raw, bool) or raw is None:
+        return -1
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return -1
+
+
+def _capture_report_snapshot(sess: Any) -> dict[str, Any]:
+    eng_state = getattr(sess, "engineering_state", None)
+    return {
+        "run_state": sess.run_state,
+        "engineering_state": (
+            eng_state.copy()
+            if eng_state is not None and hasattr(eng_state, "copy")
+            else eng_state
+        ),
+        "phase": str(sess.phase),
+        "setting": str(sess.setting_name),
+        "repeat": _session_repeat(sess),
+        "completed_slots": int(sess.completed_slots),
+        "settled": bool(sess.settled),
+        "finalized": bool(sess.finalized),
+        "total_slots": int(sess.total_slots),
+    }
+
+
+def _snapshot_matches(snapshot: Mapping[str, Any] | None, setting: str, repeat: int) -> bool:
+    return (
+        snapshot is not None
+        and str(snapshot.get("setting")) == str(setting)
+        and int(snapshot.get("repeat", -1)) == int(repeat)
+    )
+
+
+def _recover_lineage_report_snapshot(
+    store: ExperimentStore,
+    experiment_id: str,
+    branch_key: str,
+    report_setting: str,
+    query_repeat: int,
+) -> dict[str, Any]:
+    """Recover a strictly validated settled report snapshot from branch lineage."""
+
+    try:
+        target_lineage = store.resolve_lineage(experiment_id, branch_key)
+    except TdmError as exc:
+        raise RecomputeError(
+            "derived_recovery_failed",
+            f"无法读取分支历史以恢复报告状态：{getattr(exc, 'message', str(exc))}",
+            details={"experiment_id": experiment_id, "branch_id": branch_key},
+        ) from exc
+    candidates = [
+        item
+        for item in target_lineage.get("lineage") or []
+        if str((item.get("session_summary") or {}).get("setting")) == report_setting
+    ]
+    candidates.sort(key=lambda item: int(item.get("version", 0)))
+    if not candidates:
+        raise RecomputeError(
+            "report_snapshot_unavailable",
+            f"分支历史中没有设置 {report_setting!r} 的报告快照，拒绝生成成功报告",
+            details={
+                "experiment_id": experiment_id,
+                "branch_id": branch_key,
+                "setting": report_setting,
+                "repeat": int(query_repeat),
+            },
+        )
+    for item in reversed(candidates):
+        try:
+            cp_session = store.load_committed(branch_key, item["commit_id"])
+        except TdmError as exc:
+            raise RecomputeError(
+                "derived_recovery_failed",
+                f"无法加载报告历史提交：{getattr(exc, 'message', str(exc))}",
+                details={
+                    "experiment_id": experiment_id,
+                    "branch_id": branch_key,
+                    "commit_id": item.get("commit_id"),
+                },
+            ) from exc
+        actual_setting = str(cp_session.setting_name)
+        if actual_setting != report_setting:
+            raise RecomputeError(
+                "report_snapshot_mismatch",
+                "报告历史提交的设置与请求不一致，拒绝生成成功报告",
+                details={
+                    "experiment_id": experiment_id,
+                    "branch_id": branch_key,
+                    "commit_id": item.get("commit_id"),
+                    "expected_setting": report_setting,
+                    "actual_setting": actual_setting,
+                },
+            )
+        actual_repeat = _session_repeat(cp_session)
+        if actual_repeat != int(query_repeat):
+            raise RecomputeError(
+                "report_snapshot_mismatch",
+                "报告历史提交的重复轮次与请求不一致，拒绝生成成功报告",
+                details={
+                    "experiment_id": experiment_id,
+                    "branch_id": branch_key,
+                    "commit_id": item.get("commit_id"),
+                    "setting": report_setting,
+                    "expected_repeat": int(query_repeat),
+                    "actual_repeat": actual_repeat,
+                },
+            )
+        if int(cp_session.completed_slots) >= int(cp_session.total_slots) or cp_session.settled:
+            return _capture_report_snapshot(cp_session)
+    raise RecomputeError(
+        "report_snapshot_unavailable",
+        f"设置 {report_setting!r} 在分支历史中没有已结算的报告快照，拒绝生成成功报告",
+        details={
+            "experiment_id": experiment_id,
+            "branch_id": branch_key,
+            "setting": report_setting,
+            "repeat": int(query_repeat),
+        },
+    )
+
+
+def _recovery_values_match(actual: Any, expected: Any, *, tol: float = 1e-12) -> bool:
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return isinstance(actual, bool) and isinstance(expected, bool) and actual == expected
+    if isinstance(actual, int) and isinstance(expected, int):
+        return actual == expected
+    if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
+        return math.isclose(float(actual), float(expected), rel_tol=tol, abs_tol=tol)
+    if isinstance(actual, Mapping) and isinstance(expected, Mapping):
+        return set(actual) == set(expected) and all(
+            _recovery_values_match(actual[key], expected[key], tol=tol)
+            for key in expected
+        )
+    if isinstance(actual, (list, tuple)) and isinstance(expected, (list, tuple)):
+        return len(actual) == len(expected) and all(
+            _recovery_values_match(a, b, tol=tol)
+            for a, b in zip(actual, expected, strict=True)
+        )
+    return bool(actual == expected)
+
+
+def _recovery_rows_match(
+    actual_rows: Sequence[tuple[Any, Any, Any]],
+    expected_rows: Sequence[tuple[str, str, Any]],
+) -> bool:
+    if len(actual_rows) != len(expected_rows):
+        return False
+    for actual_row, expected_row in zip(actual_rows, expected_rows, strict=True):
+        actual_kind, actual_setting, actual_payload = actual_row
+        expected_kind, expected_setting, expected_payload = expected_row
+        if actual_kind != expected_kind or str(actual_setting) != str(expected_setting):
+            return False
+        actual_safe = _json_safe(actual_payload)
+        expected_safe = _json_safe(expected_payload)
+        if actual_kind == "moment":
+            if not _recovery_values_match(actual_safe, expected_safe):
+                return False
+        elif actual_safe != expected_safe:
+            return False
+    return True
 
 
 def recompute_feedback_session(
@@ -4210,23 +4628,6 @@ def recompute_feedback_session(
     }
     original_repeat = int(original_repeat_map.get(report_setting, 0))
 
-    def _capture_report_snapshot(sess: Any) -> dict[str, Any]:
-        eng_state = getattr(sess, "engineering_state", None)
-        return {
-            "run_state": sess.run_state,
-            "engineering_state": (
-                eng_state.copy()
-                if eng_state is not None and hasattr(eng_state, "copy")
-                else eng_state
-            ),
-            "phase": str(sess.phase),
-            "setting": str(sess.setting_name),
-            "completed_slots": int(sess.completed_slots),
-            "settled": bool(sess.settled),
-            "finalized": bool(sess.finalized),
-            "total_slots": int(sess.total_slots),
-        }
-
     report_snapshot: dict[str, Any] | None = None
     target_period = float(
         target_run.channels[target_run.primary].run_plan.slot_period_s
@@ -4360,6 +4761,10 @@ def recompute_feedback_session(
                 expected.append(
                     ("record", step_setting, _json_safe(dict(rec)))
                 )
+            for moment in step_transition.moment_results:
+                expected.append(
+                    ("moment", step_setting, _json_safe(dict(moment)))
+                )
             for win in eng.get("windows", []) or []:
                 expected.append(
                     ("window", step_setting, _json_safe(dict(win)))
@@ -4367,15 +4772,82 @@ def recompute_feedback_session(
         return expected
 
     trace_acc: dict[str, Any] | None = None
-    # A derived experiment whose branch already has commits is recovered from
-    # the frozen variant run: replay in isolation, verify the committed prefix
-    # and only commit transitions beyond HEAD so no event is appended twice.
-    if plan.category != "policy" and head_commit is not None:
-        replay_session = open_session(variant_run)
+    recovery_experiment_id = target_experiment_id
+    # A derived experiment or policy branch whose branch already has commits
+    # is recovered from frozen committed evidence: replay in isolation from
+    # the frozen variant run / fork commit, verify the committed prefix and
+    # only commit transitions beyond HEAD so no event is appended twice.
+    if head_commit is not None:
         replay_acc = _new_trace_accumulator()
-        replay_steps: list[tuple[Any, Any, str, int]] = []
-        replay_states: list[Any] = []
-        replay_result_steps: list[tuple[str, Any]] = []
+        commit_states: list[Any] = []
+        commit_transitions: list[Any | None] = []
+        commit_settings: list[str | None] = []
+        policy_recompute_start: int | None = None
+        lineage_parent_count = 0
+        if plan.category == "policy":
+            try:
+                branch_lineage = store.resolve_lineage(
+                    target_experiment_id, target_branch_key
+                )
+            except TdmError as exc:
+                raise RecomputeError(
+                    "derived_recovery_failed",
+                    f"无法读取策略分支历史：{getattr(exc, 'message', str(exc))}",
+                    details={
+                        "experiment_id": recovery_experiment_id,
+                        "branch_id": target_branch_key,
+                    },
+                ) from exc
+            lineage_items = list(branch_lineage.get("lineage") or [])
+            fork_position = next(
+                (
+                    position
+                    for position, item in enumerate(lineage_items)
+                    if item.get("parent_commit_id") == plan.commit_id
+                ),
+                None,
+            )
+            if fork_position is None:
+                raise RecomputeError(
+                    "derived_recovery_failed",
+                    "策略分支没有可验证的起始提交，拒绝生成报告",
+                    details={
+                        "experiment_id": recovery_experiment_id,
+                        "branch_id": target_branch_key,
+                    },
+                )
+            fork_item = lineage_items[fork_position]
+            lineage_parent_count = fork_position
+            try:
+                replay_session = store.load_committed(
+                    target_branch_key, str(fork_item["commit_id"])
+                )
+            except TdmError as exc:
+                raise RecomputeError(
+                    "derived_recovery_failed",
+                    f"无法加载策略分支起始提交：{getattr(exc, 'message', str(exc))}",
+                    details={
+                        "experiment_id": recovery_experiment_id,
+                        "branch_id": target_branch_key,
+                        "commit_id": fork_item.get("commit_id"),
+                    },
+                ) from exc
+            policy_recompute_start = int(replay_session.completed_slots)
+            commit_states.append(replay_session)
+            commit_transitions.append(None)
+            commit_settings.append(None)
+        else:
+            try:
+                replay_session = open_session(variant_run)
+            except SessionError as exc:
+                raise RecomputeError(
+                    "derived_recovery_failed",
+                    f"派生实验无法从冻结配置开启隔离重放：{exc.message}",
+                    details={
+                        "experiment_id": recovery_experiment_id,
+                        "cause": exc.code,
+                    },
+                ) from exc
         replay_guard = 0
         while replay_session.phase not in ("completed", "cancelled"):
             if replay_session.settled and (
@@ -4388,7 +4860,7 @@ def recompute_feedback_session(
                 raise RecomputeError(
                     "derived_recovery_failed",
                     "派生实验隔离重放未能收敛，拒绝生成报告",
-                    details={"experiment_id": new_id},
+                    details={"experiment_id": recovery_experiment_id},
                 )
             try:
                 replay_transition = advance(replay_session, unit="slot")
@@ -4396,7 +4868,10 @@ def recompute_feedback_session(
                 raise RecomputeError(
                     "derived_recovery_failed",
                     f"派生实验隔离重放失败：{exc.message}",
-                    details={"experiment_id": new_id, "cause": exc.code},
+                    details={
+                        "experiment_id": recovery_experiment_id,
+                        "cause": exc.code,
+                    },
                 ) from exc
             replay_session = replay_transition.session
             replay_step_setting = str(
@@ -4416,16 +4891,9 @@ def recompute_feedback_session(
                 replay_step_setting == report_setting
                 and replay_step_repeat == query_repeat,
             )
-            replay_steps.append(
-                (
-                    replay_transition,
-                    replay_session,
-                    replay_step_setting,
-                    replay_step_repeat,
-                )
-            )
-            replay_states.append(replay_session)
-            replay_result_steps.append((replay_step_setting, replay_transition))
+            commit_states.append(replay_session)
+            commit_transitions.append(replay_transition)
+            commit_settings.append(replay_step_setting)
         if replay_session.settled and replay_session.phase not in (
             "completed",
             "cancelled",
@@ -4436,7 +4904,10 @@ def recompute_feedback_session(
                 raise RecomputeError(
                     "derived_recovery_failed",
                     f"派生实验隔离重放无法结算：{exc.message}",
-                    details={"experiment_id": new_id, "cause": exc.code},
+                    details={
+                        "experiment_id": recovery_experiment_id,
+                        "cause": exc.code,
+                    },
                 ) from exc
             replay_session = replay_finished.session
             finish_setting = str(
@@ -4444,29 +4915,22 @@ def recompute_feedback_session(
                 if replay_finished.setting is not None
                 else replay_session.setting_name
             )
-            replay_steps.append(
-                (
-                    replay_finished,
-                    replay_session,
-                    finish_setting,
-                    int(setting_repeat_by_name.get(finish_setting, -1)),
-                )
-            )
-            replay_states.append(replay_session)
-            replay_result_steps.append((finish_setting, replay_finished))
+            commit_states.append(replay_session)
+            commit_transitions.append(replay_finished)
+            commit_settings.append(finish_setting)
         if replay_session.phase != "completed":
             raise RecomputeError(
                 "derived_recovery_failed",
                 "派生实验隔离重放未到达完成状态，拒绝生成报告",
                 details={
-                    "experiment_id": new_id,
+                    "experiment_id": recovery_experiment_id,
                     "phase": replay_session.phase,
                 },
             )
         committed_head = target_session
         head_signature = _session_state_signature(committed_head)
         matched_index: int | None = None
-        for index, replay_state in enumerate(replay_states, start=1):
+        for index, replay_state in enumerate(commit_states):
             if _session_state_signature(replay_state) == head_signature:
                 matched_index = index
                 break
@@ -4475,18 +4939,20 @@ def recompute_feedback_session(
                 "derived_recovery_failed",
                 "派生实验已提交状态无法由冻结配置隔离重放复现，拒绝生成报告",
                 details={
-                    "experiment_id": new_id,
+                    "experiment_id": recovery_experiment_id,
                     "head_commit_id": head_commit,
                     "head_state": list(head_signature),
                 },
             )
         try:
-            target_lineage = store.resolve_lineage(new_id, target_branch_key)
+            target_lineage = store.resolve_lineage(
+                target_experiment_id, target_branch_key
+            )
             committed_rows: list[dict[str, Any]] = []
             replay_cursor: str | None = None
             for _ in range(1000):
                 page = store.query_results(
-                    new_id,
+                    target_experiment_id,
                     target_branch_key,
                     commit_id="HEAD",
                     limit=1000,
@@ -4500,17 +4966,32 @@ def recompute_feedback_session(
             raise RecomputeError(
                 "derived_recovery_failed",
                 f"无法读取派生实验已提交结果：{getattr(exc, 'message', str(exc))}",
-                details={"experiment_id": new_id},
+                details={"experiment_id": recovery_experiment_id},
             ) from exc
-        expected_rows = _replay_expected_results(replay_result_steps[:matched_index])
+        expected_rows: list[tuple[str, str, Any]] = []
+        for entry_idx in range(matched_index + 1):
+            entry_transition = commit_transitions[entry_idx]
+            if entry_transition is None:
+                continue
+            entry_setting = commit_settings[entry_idx] or str(
+                commit_states[entry_idx].setting_name
+            )
+            expected_rows.extend(
+                _replay_expected_results([(entry_setting, entry_transition)])
+            )
+        child_commit_ids = {
+            item["commit_id"]
+            for item in (target_lineage.get("lineage") or [])[lineage_parent_count:]
+        }
         actual_rows = [
             (row.get("kind"), row.get("setting"), row.get("payload"))
             for row in committed_rows
+            if row.get("commit_id") in child_commit_ids
         ]
         lineage_len = len(target_lineage.get("lineage") or [])
         control_log_matches = True
         head_eng_state = getattr(committed_head, "engineering_state", None)
-        replay_head_state = replay_states[matched_index - 1]
+        replay_head_state = commit_states[matched_index]
         replay_eng_state = getattr(replay_head_state, "engineering_state", None)
         if head_eng_state is not None and replay_eng_state is not None:
             control_log_matches = _json_safe(
@@ -4519,55 +5000,68 @@ def recompute_feedback_session(
                 list(getattr(replay_eng_state, "control_log", ()) or ())
             )
         if (
-            actual_rows != expected_rows
-            or lineage_len != matched_index
+            not _recovery_rows_match(actual_rows, expected_rows)
+            or lineage_len != lineage_parent_count + matched_index + 1
             or not control_log_matches
         ):
             raise RecomputeError(
                 "derived_recovery_failed",
                 "派生实验已提交内容与冻结配置隔离重放不一致，拒绝生成报告",
                 details={
-                    "experiment_id": new_id,
+                    "experiment_id": recovery_experiment_id,
                     "head_commit_id": head_commit,
                     "committed_rows": len(actual_rows),
                     "expected_rows": len(expected_rows),
                     "committed_commits": lineage_len,
-                    "expected_commits": matched_index,
+                    "expected_commits": lineage_parent_count + matched_index + 1,
                     "control_log_matches": control_log_matches,
                 },
             )
-        if matched_index < len(replay_steps):
-            for replay_transition, _replay_after, _rs, _rr in replay_steps[
-                matched_index:
-            ]:
-                try:
-                    receipt = store.commit(
-                        {
-                            "experiment_id": target_experiment_id,
-                            "branch_id": target_branch_key,
-                            "commit_id": head_commit,
-                            "version": head_version,
-                        },
-                        replay_transition,
-                    )
-                except StoreError as exc:
-                    raise RecomputeError(
-                        exc.code, exc.message, details=exc.details
-                    ) from exc
-                head_commit = receipt.commit_id
-                head_version = int(receipt.version)
-        for replay_state in replay_states:
+        for entry_idx in range(matched_index + 1, len(commit_transitions)):
+            pending_transition = commit_transitions[entry_idx]
+            if pending_transition is None:
+                raise RecomputeError(
+                    "derived_recovery_failed",
+                    "派生实验恢复重放缺少可提交的转换，拒绝生成报告",
+                    details={
+                        "experiment_id": recovery_experiment_id,
+                        "entry_index": entry_idx,
+                    },
+                )
+            try:
+                receipt = store.commit(
+                    {
+                        "experiment_id": target_experiment_id,
+                        "branch_id": target_branch_key,
+                        "commit_id": head_commit,
+                        "version": head_version,
+                    },
+                    pending_transition,
+                )
+            except StoreError as exc:
+                raise RecomputeError(
+                    exc.code, exc.message, details=exc.details
+                ) from exc
+            head_commit = receipt.commit_id
+            head_version = int(receipt.version)
+        for replay_state in commit_states:
             if (
                 str(replay_state.setting_name) == report_setting
                 and replay_state.settled
             ):
-                report_snapshot = _capture_report_snapshot(replay_state)
-                break
+                candidate_snapshot = _capture_report_snapshot(replay_state)
+                if _snapshot_matches(candidate_snapshot, report_setting, query_repeat):
+                    report_snapshot = candidate_snapshot
+                    break
         target_session = replay_session
         trace_acc = replay_acc
-        # The derived run regenerates its own full prefix; do not treat the
-        # already committed derived slots as parent-reused prefix.
-        recompute_start_slot = 0
+        # A derived run regenerates its own full prefix from slot 0; a policy
+        # branch keeps its parent-reused prefix up to the fork boundary.
+        recompute_start_slot = (
+            policy_recompute_start
+            if plan.category == "policy" and policy_recompute_start is not None
+            else 0
+        )
     if trace_acc is None:
         trace_acc = _new_trace_accumulator()
     steps = 0
@@ -4618,9 +5112,12 @@ def recompute_feedback_session(
         if (
             report_snapshot is None
             and session_after.setting_name == report_setting
+            and step_repeat == query_repeat
             and session_after.settled
         ):
-            report_snapshot = _capture_report_snapshot(session_after)
+            candidate_snapshot = _capture_report_snapshot(session_after)
+            if _snapshot_matches(candidate_snapshot, report_setting, query_repeat):
+                report_snapshot = candidate_snapshot
     if target_session.settled and target_session.phase not in ("completed", "cancelled"):
         finished = finish_session(target_session, "completed")
         try:
@@ -4642,38 +5139,31 @@ def recompute_feedback_session(
         # Keep the target branch loadable even when a retry resumed at HEAD.
         target_session = store.load_committed(target_branch_key, head_commit)
     if report_setting == last_setting_name and target_session.setting_name == report_setting:
-        report_snapshot = _capture_report_snapshot(target_session)
+        candidate_snapshot = _capture_report_snapshot(target_session)
+        if _snapshot_matches(candidate_snapshot, report_setting, query_repeat):
+            report_snapshot = candidate_snapshot
     if report_snapshot is None:
         # Retry against an already completed multi-setting branch: recover the
-        # snapshot at the end of the requested setting from the target lineage.
-        try:
-            target_lineage = store.resolve_lineage(
-                target_experiment_id, target_branch_key
-            )
-            candidates = [
-                item
-                for item in target_lineage["lineage"]
-                if str((item.get("session_summary") or {}).get("setting"))
-                == report_setting
-            ]
-            candidates.sort(key=lambda item: int(item.get("version", 0)))
-            for item in reversed(candidates):
-                cp_session = store.load_committed(
-                    target_branch_key, item["commit_id"]
-                )
-                if cp_session.setting_name != report_setting:
-                    continue
-                report_snapshot = _capture_report_snapshot(cp_session)
-                if (
-                    int(cp_session.completed_slots)
-                    >= int(cp_session.total_slots)
-                    or cp_session.settled
-                ):
-                    break
-        except Exception:  # noqa: BLE001
-            report_snapshot = None
+        # snapshot at the end of the requested setting from the target lineage
+        # with strict setting/repeat checks.
+        report_snapshot = _recover_lineage_report_snapshot(
+            store,
+            target_experiment_id,
+            target_branch_key,
+            report_setting,
+            query_repeat,
+        )
     if report_snapshot is None:
-        report_snapshot = _capture_report_snapshot(target_session)
+        raise RecomputeError(
+            "report_snapshot_unavailable",
+            f"无法恢复设置 {report_setting!r} 的报告状态，拒绝生成成功报告",
+            details={
+                "experiment_id": target_experiment_id,
+                "branch_id": target_branch_key,
+                "setting": report_setting,
+                "repeat": query_repeat,
+            },
+        )
     trace_records = trace_acc["trace_records"]
     eng_records = trace_acc["eng_records"]
     target_windows_by_slot = trace_acc["target_windows_by_slot"]
@@ -4790,54 +5280,21 @@ def recompute_feedback_session(
                 if not page.get("has_more") or page.get("next_cursor") is None:
                     break
                 cursor = page["next_cursor"]
-        except TdmError:
-            pass
-    report_window_templates: list[dict[str, Any]] = []
-    report_window_sources_by_name: dict[str, set[str]] = {}
-    report_signal_plan = getattr(target_run, "signal_plan", None)
-    if report_signal_plan is not None:
-        for src in getattr(report_signal_plan, "window_sources", ()) or ():
-            if str(src.get("channel")) != str(report_detector):
-                continue
-            for item in src.get("windows", ()) or ():
-                if isinstance(item, Mapping):
-                    report_window_templates.append(copy.deepcopy(dict(item)))
-                    if item.get("name") is not None and src.get("device"):
-                        report_window_sources_by_name.setdefault(
-                            str(item.get("name")), set()
-                        ).add(str(src.get("device")))
-    if not report_window_templates:
-        report_window_templates = [
-            copy.deepcopy(dict(item))
-            for item in (target_run.spec.windows or ())
-            if isinstance(item, Mapping)
-        ]
-    # Global templates cannot carry two identically named definitions; keep the
-    # first definition for report display when a channel has multiple sources.
-    unique_report_templates: list[dict[str, Any]] = []
-    seen_report_names: set[str] = set()
-    for item in report_window_templates:
-        name = str(item.get("name", ""))
-        if name and name in seen_report_names:
-            continue
-        if name:
-            seen_report_names.add(name)
-        unique_report_templates.append(item)
-    normalized = (
-        normalize_windows(unique_report_templates, period)
-        if unique_report_templates
-        else []
+        except TdmError as exc:
+            raise RecomputeError(
+                "derived_recovery_failed",
+                f"无法读取已提交目标窗口结果：{getattr(exc, 'message', str(exc))}",
+                details={
+                    "experiment_id": target_experiment_id,
+                    "branch_id": target_branch_key,
+                },
+            ) from exc
+    normalized = _normalize_report_windows(
+        target_run,
+        report_detector,
+        period_s=period,
+        fallback_windows=target_run.spec.windows or (),
     )
-    for item in normalized:
-        sources_for_name = report_window_sources_by_name.get(str(item["name"]), set())
-        if len(sources_for_name) == 1:
-            item["window_source_device"] = next(iter(sources_for_name))
-    requested_window_by_identity: dict[tuple[str | None, str], dict[str, Any]] = {}
-    requested_windows_by_name: dict[str, list[dict[str, Any]]] = {}
-    for item in normalized:
-        window_key = (item.get("window_source_device"), str(item["name"]))
-        requested_window_by_identity[window_key] = item
-        requested_windows_by_name.setdefault(str(item["name"]), []).append(item)
     snapshot = store.resolve_lineage(
         plan.experiment_id, plan.branch_id, commit_id=plan.commit_id
     )
@@ -5041,7 +5498,11 @@ def recompute_feedback_session(
             original_reason = (
                 (original_payload.get("reason") or None)
                 if original_payload is not None and not original_valid
-                else (None if original_payload is not None else "original_window_missing")
+                else (
+                    None
+                    if original_payload is not None
+                    else (original_match_reason or "original_window_missing")
+                )
             )
             difference = None
             difference_reason = None
@@ -5053,7 +5514,7 @@ def recompute_feedback_session(
             if not new_valid or new_value is None:
                 difference_reason = new_reason or "new_window_invalid"
             elif original_payload is None:
-                difference_reason = "original_window_missing"
+                difference_reason = original_match_reason or "original_window_missing"
             elif not original_valid or original_value is None:
                 difference_reason = original_reason or "original_invalid"
             elif original_unit is None or new_unit is None:
@@ -5209,19 +5670,21 @@ def recompute_feedback_session(
             continue
         try:
             cp_session = store.load_committed(plan.branch_id, item["commit_id"])
-        except Exception:  # noqa: BLE001
-            continue
+        except Exception as exc:  # noqa: BLE001
+            raise RecomputeError(
+                "reference_recovery_failed",
+                f"无法加载原实验历史提交以重建对照：{exc}",
+                details={
+                    "experiment_id": plan.experiment_id,
+                    "branch_id": plan.branch_id,
+                    "commit_id": item.get("commit_id"),
+                    "cause": getattr(exc, "code", type(exc).__name__),
+                },
+            ) from exc
         if str(cp_session.setting_name) != report_setting:
             continue
         cp_engine_run = getattr(cp_session, "engineering_run", None)
-        cp_repeat = int(
-            getattr(
-                getattr(getattr(cp_session, "setting", None), "config", None),
-                "repeat",
-                0,
-            )
-            or 0
-        )
+        cp_repeat = _session_repeat(cp_session)
         if cp_engine_run is None:
             cp_repeat = original_repeat
         if cp_repeat != original_repeat:
@@ -5239,12 +5702,14 @@ def recompute_feedback_session(
             original_phase_by_slot[str(phase_rec["slot"])] = phase_rec
     fallback_original_values: dict[tuple[int, str, str], float] = {}
     parent_committed_session = None
+    parent_load_error: BaseException | None = None
     try:
         parent_committed_session = store.load_committed(
             plan.branch_id, plan.commit_id
         )
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
         parent_committed_session = None
+        parent_load_error = exc
     parent_committed_setting = (
         str(getattr(parent_committed_session, "setting_name", ""))
         if parent_committed_session is not None
@@ -5261,26 +5726,38 @@ def recompute_feedback_session(
     parent_completed = int(
         getattr(parent_committed_session, "completed_slots", 0) or 0
     )
+    reference_replay_ran = False
     if (
         any(str(s) not in original_phase_by_slot for s in target_phase_by_slot)
         or parent_committed_setting != report_setting
         or parent_completed < replay_limit_slots
     ):
+        reference_replay_ran = True
         try:
             ref_session = open_session(parent_run)
             limit_slots = replay_limit_slots
             report_setting_index = setting_names.index(report_setting)
             ref_guard = 0
+            reference_covered = False
             while ref_session.phase not in ("completed", "cancelled"):
                 ref_guard += 1
                 if ref_guard > 100000:
-                    break
+                    raise RecomputeError(
+                        "reference_recovery_failed",
+                        "父实验参照重放未能收敛，拒绝生成成功报告",
+                        details={
+                            "experiment_id": plan.experiment_id,
+                            "setting": report_setting,
+                            "limit_slots": limit_slots,
+                        },
+                    )
                 if ref_session.setting_index > report_setting_index:
                     break
                 if (
                     ref_session.setting_name == report_setting
                     and ref_session.completed_slots >= limit_slots
                 ):
+                    reference_covered = True
                     break
                 if ref_session.settled and (
                     ref_session.setting_index + 1
@@ -5289,6 +5766,12 @@ def recompute_feedback_session(
                     break
                 ref_tr = advance(ref_session, unit="slot")
                 ref_session = ref_tr.session
+                if (
+                    ref_session.phase in ("completed", "cancelled")
+                    and ref_session.setting_name == report_setting
+                    and ref_session.completed_slots >= limit_slots
+                ):
+                    reference_covered = True
                 step_setting = str(
                     ref_tr.setting
                     if ref_tr.setting is not None
@@ -5331,22 +5814,76 @@ def recompute_feedback_session(
                             str(rec.get("op", "")),
                         )
                     ] = val
+            if not reference_covered and ref_session.setting_name == report_setting:
+                reference_covered = (
+                    int(ref_session.completed_slots) >= limit_slots
+                )
+            if not reference_covered:
+                raise RecomputeError(
+                    "reference_recovery_failed",
+                    "父实验参照重放未覆盖报告所需设置区间，拒绝生成成功报告",
+                    details={
+                        "experiment_id": plan.experiment_id,
+                        "setting": report_setting,
+                        "limit_slots": limit_slots,
+                        "phase": ref_session.phase,
+                        "completed_slots": int(ref_session.completed_slots),
+                    },
+                )
             ref_eng_state = getattr(ref_session, "engineering_state", None)
-            if ref_eng_state is not None:
-                original_control_log = [
-                    copy.deepcopy(dict(item))
-                    if isinstance(item, Mapping)
-                    else item
-                    for item in (getattr(ref_eng_state, "control_log", ()) or ())
-                ]
-        except Exception:  # noqa: BLE001
-            pass
+            if ref_eng_state is None:
+                raise RecomputeError(
+                    "reference_recovery_failed",
+                    "父实验参照重放缺少工程状态，无法重建控制对照",
+                    details={
+                        "experiment_id": plan.experiment_id,
+                        "setting": report_setting,
+                    },
+                )
+            original_control_log = [
+                copy.deepcopy(dict(item))
+                if isinstance(item, Mapping)
+                else item
+                for item in (getattr(ref_eng_state, "control_log", ()) or ())
+            ]
+        except RecomputeError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise RecomputeError(
+                "reference_recovery_failed",
+                f"父实验参照重放失败，拒绝生成成功报告：{exc}",
+                details={
+                    "experiment_id": plan.experiment_id,
+                    "setting": report_setting,
+                    "cause": getattr(exc, "code", type(exc).__name__),
+                    "parent_load_error": (
+                        str(parent_load_error)
+                        if parent_load_error is not None
+                        else None
+                    ),
+                },
+            ) from exc
     for original_key, original_phase in original_phase_by_slot.items():
         if (
             int(original_key) < recompute_start_slot
             and original_key not in target_phase_by_slot
         ):
             target_phase_by_slot[original_key] = copy.deepcopy(original_phase)
+    missing_phase_slots = sorted(
+        (key for key in target_phase_by_slot if key not in original_phase_by_slot),
+        key=lambda value: int(value),
+    )
+    if missing_phase_slots:
+        raise RecomputeError(
+            "reference_recovery_failed",
+            "原实验相移对照不完整，拒绝生成成功报告",
+            details={
+                "experiment_id": plan.experiment_id,
+                "setting": report_setting,
+                "missing_slots": missing_phase_slots,
+                "reference_replay_ran": reference_replay_ran,
+            },
+        )
     first_phase_diff = _first_phase_difference(
         target_phase_by_slot, original_phase_by_slot
     )
@@ -5395,6 +5932,23 @@ def recompute_feedback_session(
         original_values[key] = value_float
     for fallback_key, fallback_value in fallback_original_values.items():
         original_values.setdefault(fallback_key, fallback_value)
+    missing_original_values = sorted(
+        key for key in target_values if key not in original_values
+    )
+    if missing_original_values:
+        raise RecomputeError(
+            "reference_recovery_failed",
+            "原实验光学记录对照不完整，拒绝生成成功报告",
+            details={
+                "experiment_id": plan.experiment_id,
+                "setting": report_setting,
+                "missing_keys": [
+                    {"slot": slot, "instance": instance, "op": op}
+                    for slot, instance, op in missing_original_values[:20]
+                ],
+                "missing_count": len(missing_original_values),
+            },
+        )
     optical_changed_slots: set[int] = set()
     first_optical_diff: dict[str, Any] | None = None
     for key in sorted(target_values):
@@ -5532,6 +6086,16 @@ def recompute_feedback_session(
     original_control_map = _collect_control_instructions(
         original_control_log, period_s=period
     )
+    if target_control_map and not original_control_log:
+        raise RecomputeError(
+            "reference_recovery_failed",
+            "原实验控制日志为空，无法核对目标控制指令，拒绝生成成功报告",
+            details={
+                "experiment_id": plan.experiment_id,
+                "setting": report_setting,
+                "target_control_count": len(target_control_map),
+            },
+        )
     first_different_control, control_differences = _first_control_difference(
         target_control_map,
         original_control_map,
@@ -5953,38 +6517,12 @@ def recompute_readout(
         run, overrides, start_slot=history_start, stop_slot=max(history_start + 1, output_end)
     )
     new_channel = local_run.channels[channel_id]
-    source_groups = _signal_window_sources_for_channel(run, channel_id)
-    readout_templates: list[dict[str, Any]] = []
-    readout_sources_by_name: dict[str, set[str]] = {}
-    if source_groups is not None:
-        for source_device, source_windows in source_groups:
-            for item in source_windows:
-                if isinstance(item, Mapping):
-                    readout_templates.append(copy.deepcopy(dict(item)))
-                    if item.get("name") is not None and source_device:
-                        readout_sources_by_name.setdefault(
-                            str(item.get("name")), set()
-                        ).add(str(source_device))
-    else:
-        readout_templates = [dict(item) for item in (run.spec.windows or ())]
-    unique_readout_templates: list[dict[str, Any]] = []
-    seen_readout_names: set[str] = set()
-    for item in readout_templates:
-        name = str(item.get("name", ""))
-        if name and name in seen_readout_names:
-            continue
-        if name:
-            seen_readout_names.add(name)
-        unique_readout_templates.append(item)
-    normalized = (
-        normalize_windows(unique_readout_templates, period)
-        if unique_readout_templates
-        else []
+    normalized = _normalize_report_windows(
+        run,
+        channel_id,
+        period_s=period,
+        fallback_windows=run.spec.windows or (),
     )
-    for item in normalized:
-        sources_for_name = readout_sources_by_name.get(str(item["name"]), set())
-        if len(sources_for_name) == 1:
-            item["window_source_device"] = next(iter(sources_for_name))
     # Build the locked report source for original-window lookup.
     report_source = AnalysisSource(
         experiment_id=plan.experiment_id,

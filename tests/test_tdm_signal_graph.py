@@ -343,3 +343,131 @@ def test_digital_readonly_fanout_keeps_noise_identity() -> None:
     with pytest.raises(SignalGraphError) as exc:
         parse_signal_graph(analog)
     assert exc.value.code in {"fanout_forbidden", "duplicate_drive"}
+
+
+def test_p82_unknown_basis_and_optical_connection_metadata_checks() -> None:
+    base = _graph()
+
+    unknown = copy.deepcopy(base)
+    _device(unknown, "lo")["port_metadata"] = {"out": {"basis": "my_basis"}}
+    _device(unknown, "mix")["port_metadata"] = {"lo": {"basis": "my_basis"}}
+    with pytest.raises(SignalGraphError) as exc:
+        parse_signal_graph(unknown)
+    assert exc.value.code == "mode_mismatch"
+    assert exc.value.details["field"] == "basis"
+
+    for overrides, field, expected in (
+        ({"width_s": 20e-9}, "width_s", "时间模宽度不匹配"),
+        ({"basis_version": "temporal_basis_v2"}, "basis_version", "时间基底版本不匹配"),
+        ({"phase_reference": "custom_reference"}, "phase_reference", "相位参考不匹配"),
+        ({"polarization": "H"}, "polarization", "偏振不匹配"),
+    ):
+        graph = copy.deepcopy(base)
+        _device(graph, "mix")["port_metadata"] = {"lo": dict(overrides)}
+        with pytest.raises(SignalGraphError) as exc2:
+            parse_signal_graph(graph)
+        assert exc2.value.code == "mode_mismatch"
+        assert exc2.value.details["field"] == field
+        assert any(expected in item for item in exc2.value.details["checks"])
+
+    missing_width = copy.deepcopy(base)
+    _device(missing_width, "mix")["port_metadata"] = {"lo": {"width_s": None}}
+    with pytest.raises(SignalGraphError) as exc3:
+        parse_signal_graph(missing_width)
+    assert exc3.value.code == "unsupported_mode_match"
+    assert "width_s" in exc3.value.details["missing"]
+
+
+def _definition_graph() -> dict[str, Any]:
+    return {
+        "version": "signal_graph_v1",
+        "clock_period_s": 40e-9,
+        "devices": [
+            {
+                "id": "wrap",
+                "kind": "component",
+                "definition_id": "drive_pkg",
+                "definition_version": 1,
+                "physical_map": {"drv_inner": "pm1"},
+            }
+        ],
+        "connections": [],
+        "bindings": [
+            {
+                "id": "b_in",
+                "device": "wrap",
+                "port": "in",
+                "physical_instance": "hd1",
+                "physical_port": "in",
+            }
+        ],
+        "definitions": [
+            {
+                "definition_id": "drive_pkg",
+                "version": 1,
+                "devices": [
+                    {
+                        "id": "ctrl_inner",
+                        "kind": "linear_controller",
+                        "params": {"gain": 2.0, "offset": 0.1},
+                    },
+                    {
+                        "id": "drv_inner",
+                        "kind": "phase_driver",
+                        "params": {"delay_s": 0.0, "hold": "slot_hold"},
+                    },
+                ],
+                "connections": [
+                    {
+                        "id": "c_inner",
+                        "source": ["ctrl_inner", "out"],
+                        "target": ["drv_inner", "in"],
+                    }
+                ],
+                "bindings": [
+                    {
+                        "id": "b_def_phase",
+                        "device": "drv_inner",
+                        "port": "out",
+                        "physical_instance": "pm1",
+                        "physical_port": "theta",
+                    }
+                ],
+                "ports": [
+                    {
+                        "name": "in",
+                        "direction": "in",
+                        "signal": "digital",
+                        "unit": "window_value",
+                        "internal": ["ctrl_inner", "in"],
+                    },
+                    {
+                        "name": "out",
+                        "direction": "out",
+                        "signal": "control",
+                        "unit": "rad",
+                        "internal": ["drv_inner", "out"],
+                    },
+                ],
+            }
+        ],
+    }
+
+
+def test_p82_definition_bindings_and_internal_roundtrip() -> None:
+    parsed = parse_signal_graph(_definition_graph())
+    assert len(parsed.definitions) == 1
+    definition = parsed.definitions[0]
+    assert [binding.id for binding in definition.bindings] == ["b_def_phase"]
+    assert definition.bindings[0].physical_instance == "pm1"
+    assert definition.ports[0].internal == ("ctrl_inner", "in")
+    assert definition.ports[1].internal == ("drv_inner", "out")
+
+    dumped = dump_signal_graph(parsed)
+    dumped_def = dumped["definitions"][0]
+    assert dumped_def["ports"][0]["internal"] == ["ctrl_inner", "in"]
+    assert dumped_def["bindings"][0]["id"] == "b_def_phase"
+    assert dumped_def["bindings"][0]["port"] == "out"
+    again = parse_signal_graph(dumped)
+    assert again.fingerprint == parsed.fingerprint
+    assert [binding.id for binding in again.definitions[0].bindings] == ["b_def_phase"]

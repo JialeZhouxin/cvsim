@@ -1280,6 +1280,472 @@ def _xingqi_report(*, slots: int, resume_slot: int) -> dict[str, Any]:
     }
 
 
+
+
+
+def _closed_loop_tail_controls(session: Any) -> list[dict[str, Any]]:
+    eng_state = getattr(session, "engineering_state", None)
+    out: list[dict[str, Any]] = []
+    for item in getattr(eng_state, "pending_controls", ()) or ():
+        out.append(
+            {
+                "binding_id": item.get("binding_id"),
+                "source_channel": item.get("source_channel"),
+                "source_slot": item.get("source_slot"),
+                "window_name": item.get("window_name"),
+                "value": item.get("value"),
+                "target_instance": item.get("target_instance"),
+                "target_param": item.get("target_param"),
+                "target_slot": item.get("target_slot"),
+                "issuance_slot": item.get("issuance_slot"),
+                "earliest_effective_s": item.get("earliest_effective_s"),
+            }
+        )
+    return sorted(out, key=lambda item: json.dumps(item, sort_keys=True, default=str))
+
+
+def _closed_loop_session_signature(session: Any, *, include_phase: bool = True) -> dict[str, Any]:
+    eng_state = getattr(session, "engineering_state", None)
+    frozen = getattr(eng_state, "frozen_slot_inputs", None)
+    process_state = getattr(session.run_state, "process_state", None)
+    signature: dict[str, Any] = {
+        "setting": str(session.setting_name),
+        "setting_index": int(session.setting_index),
+        "completed_slots": int(session.completed_slots),
+        "slot": int(session.run_state.slot),
+        "event_index": int(session.run_state.event_index),
+        "slot_open": bool(session.run_state.slot_open),
+        "process_cached_slot": (
+            int(process_state.cached_slot) if process_state is not None else None
+        ),
+        "process_values": (
+            {
+                str(key): float(value)
+                for key, value in sorted(dict(process_state.cached_values).items())
+            }
+            if process_state is not None
+            else {}
+        ),
+        "frozen_slot": None if not isinstance(frozen, dict) else frozen.get("slot"),
+        "frozen_lo_phases": (
+            {
+                str(key): float(value)
+                for key, value in sorted(dict(frozen.get("lo_phases", {}) or {}).items())
+            }
+            if isinstance(frozen, dict)
+            else {}
+        ),
+        "frozen_phase_increments": (
+            {
+                str(key): float(value)
+                for key, value in sorted(
+                    dict(frozen.get("phase_increments", {}) or {}).items()
+                )
+            }
+            if isinstance(frozen, dict)
+            else {}
+        ),
+        "pending_controls": _closed_loop_tail_controls(session),
+        "pending_windows": sorted(
+            (
+                {
+                    "channel": item.get("channel"),
+                    "slot": item.get("slot"),
+                    "window_name": item.get("window_name"),
+                    "value": item.get("value"),
+                    "available_s": item.get("available_s"),
+                }
+                for item in (getattr(eng_state, "pending_windows", ()) or ())
+            ),
+            key=lambda item: json.dumps(item, sort_keys=True, default=str),
+        ),
+    }
+    if include_phase:
+        signature["phase"] = str(session.phase)
+    return signature
+
+
+def _run_xingqi_closed_loop_session(
+    run: Any, *, slots: int, resume_slot: int | None = None
+) -> dict[str, Any]:
+    """Run the four-way closed-loop network with real controls and restart."""
+
+    session = open_session(run)
+    last_index = len(run.prepared.setting_runs) - 1
+    per_setting: dict[str, Any] = {}
+    counts: dict[str, int] = defaultdict(int)
+    control_counts: dict[str, int] = defaultdict(int)
+    current: str | None = None
+    slot_times: list[float] = []
+    digest = hashlib.sha256()
+    started = time.perf_counter()
+    resumed = False
+    prefix_wall = 0.0
+    continue_start: float | None = None
+    checkpoint_bytes = 0
+    bundle_bytes = 0
+    encode_s = 0.0
+    decode_s = 0.0
+    commit_s = 0.0
+    recovery_s = 0.0
+    db_delta: dict[str, Any] | None = None
+    db_total_delta: dict[str, Any] | None = None
+    restored_at: int | None = None
+    recovery_state: dict[str, Any] = {}
+    final_finish_transition: Any = None
+    tmp_dir: Path | None = None
+    store: ExperimentStore | None = None
+
+    def add_transition(transition: Any) -> None:
+        add_eng_counts(counts, transition)
+        eng = transition.engineering or {}
+        for entry in eng.get("window_controls", []) or []:
+            kind = str(entry.get("kind") or "unknown")
+            control_counts[kind] += 1
+            control_counts["total"] += 1
+        digest.update(_xingqi_transition_digest(transition))
+
+    try:
+        if resume_slot is not None:
+            tmp_dir = Path(tempfile.mkdtemp(prefix="cvsim-p8-bench-xingqi-closed-"))
+            store = ExperimentStore(tmp_dir / "xingqi-closed.db")
+            store.create_experiment("xq", run, engineering_run=run)
+            initial_stats = store.stats()
+            db_path = tmp_dir / "xingqi-closed.db"
+            initial_file_bytes = _db_total_bytes(db_path)
+        while True:
+            if session.settled and (current is None or current == session.setting_name):
+                if current is not None:
+                    per_setting[current] = {
+                        "deliveries": {key: int(value) for key, value in counts.items()},
+                        "controls": {key: int(value) for key, value in control_counts.items()},
+                        "tail_pending": _setting_tail(session),
+                        "tail_controls": _closed_loop_tail_controls(session),
+                        "completed_slots": int(session.completed_slots),
+                    }
+                if session.setting_index == last_index:
+                    transition = finish_session(session, "completed")
+                    final_finish_transition = transition
+                    session = transition.session
+                    if store is not None and not resumed:
+                        # Only reachable when resume_slot is None; commit the
+                        # completed state for a complete database delta.
+                        branch = store.get_branch("main", "xq")
+                        store.commit(
+                            {
+                                "experiment_id": "xq",
+                                "branch_id": branch["branch_id"],
+                                "commit_id": branch["commit_id"],
+                                "version": branch["version"],
+                            },
+                            transition,
+                        )
+                    break
+                t0 = time.perf_counter()
+                transition = advance(session, unit="slot")
+                slot_times.append(time.perf_counter() - t0)
+                session = transition.session
+                current = session.setting_name
+                counts = defaultdict(int)
+                control_counts = defaultdict(int)
+                add_transition(transition)
+                continue
+            if (
+                resume_slot is not None
+                and not resumed
+                and current == "x"
+                and session.completed_slots == int(resume_slot)
+                and not session.settled
+            ):
+                prefix_wall = time.perf_counter() - started
+                paused = pause_session(session)
+                session = paused.session
+                paused_signature = _closed_loop_session_signature(
+                    session, include_phase=False
+                )
+                assert store is not None and tmp_dir is not None
+                t0 = time.perf_counter()
+                bundle = encode_engineering_session_checkpoint(session)
+                encode_s = time.perf_counter() - t0
+                checkpoint_bytes = sum(
+                    len(value) for value in bundle.arrays.values()
+                ) + len(
+                    json.dumps(dict(bundle.meta), default=str).encode("utf-8")
+                )
+                bundle_bytes = len(bundle.to_bytes())
+                t0 = time.perf_counter()
+                decoded = decode_engineering_session_checkpoint(
+                    bundle, session.prepared_effective, run
+                )
+                decode_s = time.perf_counter() - t0
+                assert int(decoded.completed_slots) == int(session.completed_slots)
+                decoded_signature = _closed_loop_session_signature(
+                    decoded, include_phase=False
+                )
+                recovery_state["decoded_matches_paused"] = (
+                    decoded_signature == paused_signature
+                )
+                stats_before = store.stats()
+                file_before = _db_total_bytes(db_path)
+                sidecar_before = _db_sidecar_sizes(db_path)
+                t0 = time.perf_counter()
+                branch = store.get_branch("main", "xq")
+                store.commit(
+                    {
+                        "experiment_id": "xq",
+                        "branch_id": branch["branch_id"],
+                        "commit_id": branch["commit_id"],
+                        "version": branch["version"],
+                    },
+                    paused,
+                )
+                commit_s = time.perf_counter() - t0
+                stats_after = store.stats()
+                file_after = _db_total_bytes(db_path)
+                sidecar_after = _db_sidecar_sizes(db_path)
+                db_delta = {
+                    "statistics": _stats_delta(stats_before, stats_after),
+                    "file_bytes": {
+                        "before": int(file_before),
+                        "after": int(file_after),
+                        "delta": int(file_after - file_before),
+                        "components_before": sidecar_before,
+                        "components_after": sidecar_after,
+                    },
+                }
+                store.close()
+                store = None
+                t0 = time.perf_counter()
+                recovered_store = ExperimentStore(db_path)
+                try:
+                    recovered_branch = recovered_store.get_branch("main", "xq")
+                    recovered_session = recovered_store.load_committed(
+                        recovered_branch["branch_id"],
+                        recovered_branch["commit_id"],
+                    )
+                except Exception:
+                    recovered_store.close()
+                    raise
+                recovery_s = time.perf_counter() - t0
+                store = recovered_store
+                restored_at = int(recovered_session.completed_slots)
+                assert restored_at == int(resume_slot)
+                loaded_signature = _closed_loop_session_signature(
+                    recovered_session, include_phase=False
+                )
+                recovery_state["loaded_matches_paused"] = (
+                    loaded_signature == paused_signature
+                )
+                recovery_state["loaded_phase"] = str(recovered_session.phase)
+                session = resume_session(recovered_session).session
+                resumed_signature = _closed_loop_session_signature(
+                    session, include_phase=False
+                )
+                recovery_state["resumed_matches_paused"] = (
+                    resumed_signature == paused_signature
+                )
+                recovery_state["resumed_phase"] = str(session.phase)
+                resumed = True
+                continue_start = time.perf_counter()
+                continue
+            t0 = time.perf_counter()
+            transition = advance(session, unit="slot")
+            slot_times.append(time.perf_counter() - t0)
+            session = transition.session
+            if transition.setting != current:
+                current = transition.setting
+                counts = defaultdict(int)
+                control_counts = defaultdict(int)
+            add_transition(transition)
+        total_wall = time.perf_counter() - started
+        continue_wall = (
+            time.perf_counter() - continue_start
+            if continue_start is not None
+            else total_wall
+        )
+        if store is not None and resume_slot is not None:
+            # Persist the completed run and measure the whole-run DB growth
+            # relative to the initial experiment creation.
+            branch = store.get_branch("main", "xq")
+            if final_finish_transition is not None:
+                store.commit(
+                    {
+                        "experiment_id": "xq",
+                        "branch_id": branch["branch_id"],
+                        "commit_id": branch["commit_id"],
+                        "version": branch["version"],
+                    },
+                    final_finish_transition,
+                )
+            final_stats = store.stats()
+            final_file_bytes = _db_total_bytes(db_path)
+            db_total_delta = {
+                "statistics": _stats_delta(initial_stats, final_stats),
+                "file_bytes": {
+                    "before": int(initial_file_bytes),
+                    "after": int(final_file_bytes),
+                    "delta": int(final_file_bytes - initial_file_bytes),
+                },
+                "resumed_at_slot": restored_at,
+            }
+    finally:
+        if store is not None:
+            store.close()
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    # For a resumed run, report whole-run statistics alongside checkpoint
+    # diagnostics. The caller compares content digests/control counts.
+    return {
+        "feedback_mode": "closed_loop",
+        "per_setting": per_setting,
+        "content_sha256": digest.hexdigest(),
+        "slot_timing": _stats(slot_times),
+        "timing": _stats([total_wall]),
+        "restored_at": restored_at,
+        "recovery_differences": recovery_state,
+        "checkpoint": {
+            "single_checkpoint_bytes": int(checkpoint_bytes),
+            "checkpoint_bundle_bytes": int(bundle_bytes),
+            "encode_s": float(encode_s),
+            "decode_s": float(decode_s),
+            "commit_s": float(commit_s),
+        },
+        "recovery_timing": _stats([recovery_s]),
+        "continue_timing": _stats([continue_wall]),
+        "prefix_wall_s": float(prefix_wall),
+        "checkpoint_database_delta": db_delta
+        or {
+            "statistics": {},
+            "file_bytes": {"before": 0, "after": 0, "delta": 0},
+        },
+        "database_total_delta": db_total_delta
+        or {
+            "statistics": {},
+            "file_bytes": {"before": 0, "after": 0, "delta": 0},
+        },
+    }
+
+
+def _p83_four_way_closed_loop_report(
+    *, slots: int = 257, resume_slot: int = 129
+) -> dict[str, Any]:
+    from tests.p83_four_way import (
+        four_way_feedback_doc,
+        four_way_settings,
+        shared_lo_processes,
+    )
+
+    procs = shared_lo_processes()
+    doc = four_way_feedback_doc(
+        slots=slots,
+        gain=2.0,
+        offset=0.0,
+        driver_delay_s=50e-9,
+        quadratures=("x", "p"),
+    )
+    settings = four_way_settings(slots=slots, quadratures=("x", "p"))
+    # P8.1 long baseline runs without pre_measure slice retention; keep the
+    # same observation/resource policy while retaining full causal history.
+    settings["observe"] = []
+    settings["budget_bytes"] = 512 * 1024 * 1024
+    run = prepare_engineering_run(
+        doc, settings, start={"processes": copy.deepcopy(procs)}
+    )
+    peak_before = _peak_working_set_bytes()
+    started = time.perf_counter()
+    continuous = _run_xingqi_closed_loop_session(run, slots=slots)
+    resumed = _run_xingqi_closed_loop_session(
+        run, slots=slots, resume_slot=resume_slot
+    )
+    total_wall = time.perf_counter() - started
+    peak_after = _peak_working_set_bytes()
+    per_setting_equal = {
+        setting: {
+            "deliveries": continuous["per_setting"].get(setting, {}).get("deliveries")
+            == resumed["per_setting"].get(setting, {}).get("deliveries"),
+            "controls": continuous["per_setting"].get(setting, {}).get("controls")
+            == resumed["per_setting"].get(setting, {}).get("controls"),
+            "tail_pending": continuous["per_setting"].get(setting, {}).get("tail_pending")
+            == resumed["per_setting"].get(setting, {}).get("tail_pending"),
+            "tail_controls": continuous["per_setting"].get(setting, {}).get("tail_controls")
+            == resumed["per_setting"].get(setting, {}).get("tail_controls"),
+        }
+        for setting in ("x", "p")
+    }
+    continuous_controls = {
+        setting: continuous["per_setting"].get(setting, {}).get("controls", {})
+        for setting in ("x", "p")
+    }
+    total_applied = sum(
+        int(continuous_controls[setting].get("window_control_applied", 0))
+        for setting in ("x", "p")
+    )
+    total_scheduled = sum(
+        int(continuous_controls[setting].get("window_control_scheduled", 0))
+        for setting in ("x", "p")
+    )
+    return {
+        "format": "cvsim_p8_3_four_way_closed_loop_v1",
+        "note": (
+            "合成参数，仅用于软件验证；四路共享本振两级分束树、"
+            "HD_A 窗口驱动 pm_fb.theta、共享 AR(1)+四路独立过程；"
+            "x/p 各 257 槽，槽 129 暂停重启；不替代短例独立严格对照"
+        ),
+        "feedback_mode": "closed_loop",
+        "fixture": "tests/fixtures/p8/four_way_shared_lo.json -> v2 copy",
+        "settings": [item.name for item in run.prepared.setting_runs],
+        "slots": int(slots),
+        "resume_slot": int(resume_slot),
+        "seed": 0,
+        "repeat": 0,
+        "gain": 2.0,
+        "driver_delay_s": 50e-9,
+        "observe": [],
+        "budget_bytes": int(settings["budget_bytes"]),
+        "control_targets": len(run.signal_plan.control_targets)
+        if run.signal_plan is not None
+        else 0,
+        "actual_controls": {
+            "scheduled": int(total_scheduled),
+            "applied": int(total_applied),
+            "per_setting": continuous_controls,
+        },
+        "continuous": continuous,
+        "resumed": resumed,
+        "content_matches": continuous["content_sha256"] == resumed["content_sha256"],
+        "records_match": all(
+            per_setting_equal[setting]["deliveries"] for setting in ("x", "p")
+        ),
+        "controls_match": all(
+            per_setting_equal[setting]["controls"] for setting in ("x", "p")
+        ),
+        "windows_match": all(
+            per_setting_equal[setting]["tail_pending"] for setting in ("x", "p")
+        ),
+        "tail_controls_match": all(
+            per_setting_equal[setting]["tail_controls"] for setting in ("x", "p")
+        ),
+        "per_setting_equal": per_setting_equal,
+        "recovery_differences": resumed["recovery_differences"],
+        "peak_working_set_before_bytes": (peak_before or {}).get(
+            "working_set_bytes", 0
+        ),
+        "peak_working_set_bytes": (peak_after or {}).get(
+            "peak_working_set_bytes", 0
+        ),
+        "peak_pagefile_bytes": (peak_after or {}).get("peak_pagefile_bytes", 0),
+        "peak_measurement": (
+            "process_high_water_in_process"
+            if peak_after is not None
+            else "skipped_non_windows"
+        ),
+        "wall_seconds": float(total_wall),
+        "repeats": 1,
+        "warmup": 0,
+    }
+
+
 def _peak_working_set_bytes() -> dict[str, int] | None:
     if sys.platform != "win32":
         return None
@@ -1546,7 +2012,53 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--isolated-case", type=str, default=None)
+    parser.add_argument("--p83-four-way-closed-loop", action="store_true")
     args = parser.parse_args(argv)
+    if args.p83_four_way_closed_loop:
+        slots = 4 if args.smoke else 257
+        resume_slot = 2 if args.smoke else 129
+        report = _p83_four_way_closed_loop_report(
+            slots=slots, resume_slot=resume_slot
+        )
+        out = (
+            args.out
+            if args.out is not None
+            else ROOT / "docs/architecture/cvsim-p8-3-long-closed-loop.json"
+        )
+        protected = {
+            (ROOT / "docs/architecture/cvsim-p2-benchmark-report.json").resolve(),
+            (ROOT / "docs/architecture/cvsim-p5-benchmark.json").resolve(),
+            (ROOT / "docs/architecture/cvsim-p6-benchmark.json").resolve(),
+            (ROOT / "docs/architecture/cvsim-p7-benchmark.json").resolve(),
+            (ROOT / "docs/architecture/cvsim-p8-benchmark.json").resolve(),
+        }
+        if out.resolve() in protected:
+            parser.error("--out must not overwrite earlier stage baseline files")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(
+            json.dumps(report, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
+            encoding="utf-8",
+        )
+        print(
+            json.dumps(
+                {
+                    "case": "p83_four_way_closed_loop",
+                    "slots": slots,
+                    "resume_slot": resume_slot,
+                    "actual_controls": report["actual_controls"],
+                    "content_matches": report["content_matches"],
+                    "records_match": report["records_match"],
+                    "controls_match": report["controls_match"],
+                    "windows_match": report["windows_match"],
+                    "tail_controls_match": report["tail_controls_match"],
+                    "peak_working_set_bytes": report["peak_working_set_bytes"],
+                    "wall_seconds": round(report["wall_seconds"], 3),
+                },
+                ensure_ascii=True,
+            )
+        )
+        print("wrote", out)
+        return
     if args.isolated_case is not None:
         _isolated_case(
             args.isolated_case,

@@ -628,3 +628,235 @@ def test_p82_mixer_signal_port_mode_matrix() -> None:
             "applicability",
             "error_bound",
         ]
+
+
+def test_p82_unknown_basis_partial_time_metadata_and_polarization_strict() -> None:
+    from cvsim.tdm.reference_field import (
+        ReferenceField,
+        ReferenceFieldError,
+        validate_reference_mode,
+    )
+    from cvsim.tdm.temporal_modes import (
+        MODE_BASIS_VERSION,
+        canonical_mode_identity,
+        mode_identity_matches,
+    )
+
+    width = 40e-9
+    version = MODE_BASIS_VERSION
+    assert canonical_mode_identity("my_basis")[0] not in {"mode", "container"}
+    assert mode_identity_matches("my_basis", "my_basis") is False
+
+    field = ReferenceField.from_power(
+        1e-3,
+        0.0,
+        wavelength_m=1.55e-6,
+        polarization="H",
+        mode_identity="slot_rect",
+        mode_width_s=width,
+        mode_basis_version=version,
+    )
+    # width_s/basis_version without a basis declaration must not skip checks.
+    with pytest.raises(ReferenceFieldError) as exc:
+        validate_reference_mode(
+            field,
+            target={
+                "port": "hd1.lo",
+                "metadata": {"width_s": width, "basis_version": version},
+            },
+        )
+    assert exc.value.code == "mode_mismatch"
+    assert any("缺少时间模基底声明" in item for item in exc.value.details["checks"])
+
+    # Identical unregistered basis names are not a confirmed match.
+    unknown = ReferenceField.from_power(
+        1e-3,
+        0.0,
+        wavelength_m=1.55e-6,
+        polarization="H",
+        mode_identity="my_basis",
+        mode_width_s=width,
+        mode_basis_version=version,
+    )
+    with pytest.raises(ReferenceFieldError) as exc2:
+        validate_reference_mode(
+            unknown,
+            target={
+                "port": "hd1.lo",
+                "metadata": {
+                    "basis": "my_basis",
+                    "width_s": width,
+                    "basis_version": version,
+                },
+            },
+        )
+    assert exc2.value.code == "mode_mismatch"
+    assert any("时间模不匹配" in item for item in exc2.value.details["checks"])
+
+    # "matched" is a literal catalog default, never a polarization wildcard.
+    with pytest.raises(ReferenceFieldError) as exc3:
+        validate_reference_mode(
+            field,
+            target={
+                "port": "hd1.lo",
+                "metadata": {
+                    "basis": "slot_rect",
+                    "width_s": width,
+                    "basis_version": version,
+                    "polarization": "matched",
+                },
+            },
+        )
+    assert exc3.value.code == "mode_mismatch"
+    assert any("偏振不匹配" in item for item in exc3.value.details["checks"])
+
+
+def test_p82_field_compatibility_rejects_zero_amplitude_and_partial_time_metadata() -> None:
+    from cvsim.tdm.reference_field import ReferenceFieldError, propagate_reference
+    from cvsim.tdm.temporal_modes import MODE_BASIS_VERSION
+
+    width = 40e-9
+    version = MODE_BASIS_VERSION
+
+    def make_plan(meta_a: dict, meta_b: dict, *, power_a: float = 0.0) -> dict:
+        return {
+            "sources": {
+                "a": {"power_w": power_a, "phase": 0.0, "metadata": meta_a},
+                "b": {"power_w": 1e-3, "phase": 0.0, "metadata": meta_b},
+            },
+            "devices": [
+                {
+                    "id": "bs",
+                    "kind": "optical_beamsplitter",
+                    "params": {"theta": -math.pi / 4.0, "phi": 0.0},
+                },
+                {"id": "m", "kind": "mixer_beamsplitter"},
+            ],
+            "connections": [
+                {"source": ["a", "out"], "target": ["bs", "in0"]},
+                {"source": ["b", "out"], "target": ["bs", "in1"]},
+                {"source": ["bs", "out0"], "target": ["m", "lo"]},
+            ],
+            "receivers": {
+                "HD": {
+                    "mixer": "m",
+                    "ports": {
+                        "lo": {
+                            "metadata": {
+                                "wavelength_m": 1.55e-6,
+                                "polarization": "H",
+                                "basis": "slot_rect",
+                                "width_s": width,
+                                "basis_version": version,
+                            }
+                        }
+                    },
+                }
+            },
+        }
+
+    base_meta = {
+        "wavelength_m": 1.55e-6,
+        "polarization": "H",
+        "basis": "slot_rect",
+        "width_s": width,
+        "basis_version": version,
+    }
+    conflict_meta = dict(base_meta, wavelength_m=850e-9)
+    with pytest.raises(ReferenceFieldError) as exc:
+        propagate_reference(
+            make_plan(base_meta, conflict_meta, power_a=0.0), 0, period_s=width
+        )
+    assert exc.value.code == "mode_mismatch"
+    assert exc.value.details["field"] == "wavelength_m"
+
+    no_width = {k: v for k, v in base_meta.items() if k != "width_s"}
+    with pytest.raises(ReferenceFieldError) as exc2:
+        propagate_reference(make_plan(base_meta, no_width, power_a=1e-3), 0, period_s=width)
+    assert exc2.value.code == "mode_mismatch"
+    assert exc2.value.details["field"] == "mode_width_s"
+
+    no_version = {k: v for k, v in base_meta.items() if k != "basis_version"}
+    with pytest.raises(ReferenceFieldError) as exc3:
+        propagate_reference(
+            make_plan(base_meta, no_version, power_a=1e-3), 0, period_s=width
+        )
+    assert exc3.value.code == "mode_mismatch"
+    assert exc3.value.details["field"] == "mode_basis_version"
+
+
+def test_p82_intermediate_lo_device_port_metadata_checked() -> None:
+    from cvsim.tdm.reference_field import ReferenceFieldError, propagate_reference
+    from cvsim.tdm.temporal_modes import MODE_BASIS_VERSION
+
+    width = 40e-9
+    version = MODE_BASIS_VERSION
+    source = {
+        "power_w": 1e-3,
+        "phase": 0.0,
+        "metadata": {
+            "wavelength_m": 1.55e-6,
+            "polarization": "H",
+            "basis": "slot_rect",
+            "width_s": width,
+            "basis_version": version,
+        },
+    }
+    matching_meta = {
+        "wavelength_m": 1.55e-6,
+        "polarization": "H",
+        "basis": "slot_rect",
+        "width_s": width,
+        "basis_version": version,
+    }
+
+    def make_plan(ports: dict) -> dict:
+        return {
+            "sources": {"src": source},
+            "devices": [
+                {"id": "ph", "kind": "optical_phase", "params": {"theta": 0.1}, "ports": ports},
+                {"id": "m", "kind": "mixer_beamsplitter"},
+            ],
+            "connections": [
+                {"source": ["src", "out"], "target": ["ph", "in"]},
+                {"source": ["ph", "out"], "target": ["m", "lo"]},
+            ],
+            "receivers": {
+                "HD": {
+                    "mixer": "m",
+                    "ports": {"lo": {"metadata": dict(matching_meta)}},
+                }
+            },
+        }
+
+    with pytest.raises(ReferenceFieldError) as exc:
+        propagate_reference(
+            make_plan(
+                {
+                    "in": {
+                        "direction": "in",
+                        "metadata": {"wavelength_m": 850e-9, "polarization": "H"},
+                    },
+                    "out": {"direction": "out", "metadata": dict(matching_meta)},
+                }
+            ),
+            0,
+            period_s=width,
+        )
+    assert exc.value.code == "mode_mismatch"
+    assert exc.value.details["port"] == "ph.in"
+
+    bad_out = dict(matching_meta, basis="fourier_mode")
+    with pytest.raises(ReferenceFieldError) as exc2:
+        propagate_reference(
+            make_plan(
+                {
+                    "in": {"direction": "in", "metadata": dict(matching_meta)},
+                    "out": {"direction": "out", "metadata": bad_out},
+                }
+            ),
+            0,
+            period_s=width,
+        )
+    assert exc2.value.code == "mode_mismatch"
+    assert exc2.value.details["port"] == "ph.out"

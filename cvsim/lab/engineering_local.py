@@ -40,7 +40,7 @@ from cvsim.tdm.engineering_runtime import (
 )
 from cvsim.tdm.errors import BudgetError, TdmError
 from cvsim.tdm.response import ResponseError, ResponsePlan, ResponseState, initialize_response
-from cvsim.tdm.timebase import SampleClock, sample_times
+from cvsim.tdm.timebase import CLOCK_VERSION, SampleClock, sample_times
 
 LOCAL_REFINEMENT_VERSION = "local_refinement_v1"
 _ALLOWED_OVERRIDE_KEYS = {
@@ -280,6 +280,291 @@ def resolve_window_change_bindings(
     return affected, updates
 
 
+def _target_signal_chain_devices(
+    graph_raw: Mapping[str, Any],
+    run: PreparedEngineeringRun,
+    channel_id: str,
+) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+    """Return flattened devices on the physical readout chain of ``channel_id``."""
+
+    from cvsim.tdm.signal_compiler import _Expander
+    from cvsim.tdm.signal_graph import parse_signal_graph
+
+    try:
+        parsed = parse_signal_graph(copy.deepcopy(dict(graph_raw)))
+        expander = _Expander(parsed)
+        expander.expand()
+    except Exception:  # noqa: BLE001
+        return {}, {}
+    flat = expander.flat
+    mixers: set[str] = set()
+    for binding in expander.bindings:
+        if str(binding.physical_instance) == channel_id and str(binding.port) == "signal":
+            mixers.add(".".join(binding.device_path))
+    for name, candidate in flat.items():
+        if (
+            candidate.kind == "mixer_beamsplitter"
+            and str(candidate.physical_leaf or "") == channel_id
+        ):
+            mixers.add(name)
+    signal_plan = getattr(run, "signal_plan", None)
+    for item in getattr(signal_plan, "bindings_resolved", ()) or ():
+        if (
+            isinstance(item, Mapping)
+            and str(item.get("physical_instance")) == channel_id
+            and str(item.get("graph_port")) == "signal"
+        ):
+            resolved = str(item.get("resolved_device"))
+            if resolved in flat:
+                mixers.add(resolved)
+    if not mixers:
+        return {}, {}
+    outgoing: dict[str, set[str]] = {}
+    for conn in expander.connections:
+        outgoing.setdefault(conn.source[0], set()).add(conn.target[0])
+    reached: set[str] = set(mixers)
+    stack = list(mixers)
+    while stack:
+        current = stack.pop()
+        current_device = flat.get(current)
+        if current_device is None or current_device.kind == "integrator":
+            continue
+        for nxt in outgoing.get(current, set()):
+            if nxt not in reached and nxt in flat:
+                reached.add(nxt)
+                stack.append(nxt)
+    raw_by_id = {
+        str(dev.get("id")): dev
+        for dev in (graph_raw.get("devices") or [])
+        if isinstance(dev, dict) and dev.get("id") is not None
+    }
+    kinds = {name: flat[name].kind for name in reached}
+    raw_devices = {
+        name: raw_by_id[name] for name in reached if name in raw_by_id
+    }
+    return kinds, raw_devices
+
+
+def _apply_signal_graph_bandwidth(
+    graph_raw: Mapping[str, Any],
+    run: PreparedEngineeringRun,
+    channel_id: str,
+    bandwidth: float,
+) -> int:
+    kinds, raw_devices = _target_signal_chain_devices(graph_raw, run, channel_id)
+    filters = [
+        dev for name, dev in raw_devices.items() if kinds.get(name) == "linear_filter"
+    ]
+    if filters:
+        for dev in filters:
+            params = dev.get("params")
+            if not isinstance(params, dict):
+                params = {}
+                dev["params"] = params
+            params["fc_hz"] = float(bandwidth)
+            if "bandwidth_hz" in params:
+                params["bandwidth_hz"] = float(bandwidth)
+        return len(filters)
+    for kind in ("transimpedance", "photodiode"):
+        candidates = [
+            dev
+            for name, dev in raw_devices.items()
+            if kinds.get(name) == kind
+            and isinstance(dev.get("params"), dict)
+            and "bandwidth_hz" in dev["params"]
+        ]
+        if candidates:
+            for dev in candidates:
+                dev["params"]["bandwidth_hz"] = float(bandwidth)
+            return len(candidates)
+    return 0
+
+
+def _apply_signal_graph_adc(
+    graph_raw: Mapping[str, Any],
+    run: PreparedEngineeringRun,
+    channel_id: str,
+    adc: Mapping[str, Any],
+) -> int:
+    kinds, raw_devices = _target_signal_chain_devices(graph_raw, run, channel_id)
+    adc_devices = [dev for name, dev in raw_devices.items() if kinds.get(name) == "adc"]
+    if not adc_devices:
+        return 0
+    params = {
+        key: adc[key]
+        for key in (
+            "bits",
+            "vmin",
+            "vmax",
+            "encoding",
+            "saturation",
+            "delivery_latency_s",
+            "source",
+        )
+        if key in adc
+    }
+    if adc.get("encoding") == "explicit_device_codebook":
+        params["thresholds"] = [float(v) for v in (adc.get("thresholds") or [])]
+    for dev in adc_devices:
+        dev["params"] = copy.deepcopy(params)
+    return len(adc_devices)
+
+
+def validate_feedback_readout_overrides(
+    run: PreparedEngineeringRun,
+    channel_id: str,
+    overrides: Mapping[str, Mapping[str, Any]],
+    summary: Mapping[str, Any],
+) -> None:
+    """Reject readout changes the frozen derived config cannot persist exactly."""
+
+    patch_fields = {str(item) for item in (summary.get("fields") or [])}
+    override = overrides.get(channel_id) or {}
+    if "response_plan" in patch_fields:
+        raise LocalRefinementError(
+            "闭环派生实验不支持直接覆盖 response_plan",
+            code="unsupported_readout_change",
+            details={"field": "response_plan", "channel": channel_id},
+        )
+    if "clock" in override:
+        clock = override["clock"]
+        if not isinstance(clock, SampleClock):
+            raise LocalRefinementError(
+                "clock 覆盖必须是 SampleClock", code="invalid_clock_override"
+            )
+        if len(run.channels) > 1:
+            raise LocalRefinementError(
+                "闭环派生配置的全局 time_base 无法只覆盖目标通道时钟",
+                code="unsupported_readout_change",
+                details={
+                    "field": "clock",
+                    "channel": channel_id,
+                    "reason": "per_channel_clock_not_persistable",
+                },
+            )
+        if float(clock.drift) != 0.0:
+            raise LocalRefinementError(
+                "闭环派生配置的响应离散化基于名义采样周期，不支持非零 drift",
+                code="unsupported_readout_change",
+                details={"field": "clock.drift", "channel": channel_id},
+            )
+        if bool(getattr(clock, "allow_reversal", False)):
+            raise LocalRefinementError(
+                "闭环派生工程配置无法持久化 allow_reversal=true",
+                code="unsupported_readout_change",
+                details={"field": "clock.allow_reversal", "channel": channel_id},
+            )
+        if str(clock.version) != CLOCK_VERSION:
+            raise LocalRefinementError(
+                "闭环派生工程配置只支持 clock_v1 时钟版本",
+                code="unsupported_readout_change",
+                details={"field": "clock.version", "channel": channel_id},
+            )
+    if override.get("quantized") is False and "adc" not in patch_fields:
+        raise LocalRefinementError(
+            "闭环派生配置无法表达保留 ADC 配置但关闭量化",
+            code="unsupported_readout_change",
+            details={"field": "quantized", "channel": channel_id},
+        )
+    if "bandwidth_hz" in patch_fields:
+        channel = run.channels.get(channel_id)
+        if channel is not None and float(channel.clock.drift) != 0.0:
+            raise LocalRefinementError(
+                "闭环派生配置无法在非零时钟漂移下保持带宽响应离散化一致",
+                code="unsupported_readout_change",
+                details={"field": "bandwidth_hz", "channel": channel_id},
+            )
+    if "adc" in patch_fields and override.get("adc") is None:
+        signal_plan = getattr(run, "signal_plan", None)
+        chain = (getattr(signal_plan, "receiver_chains", {}) or {}).get(channel_id)
+        if isinstance(chain, Mapping) and "adc" in chain:
+            raise LocalRefinementError(
+                "信号图接收链暂不支持通过闭环派生配置移除 ADC",
+                code="unsupported_readout_change",
+                details={"field": "adc", "channel": channel_id},
+            )
+
+
+def _same_number(left: Any, right: Any) -> bool:
+    if left is None or right is None:
+        return left is None and right is None
+    return math.isclose(float(left), float(right), rel_tol=1e-9, abs_tol=1e-18)
+
+
+def _validate_variant_readout_channel(
+    run: PreparedEngineeringRun,
+    channel_id: str,
+    overrides: Mapping[str, Mapping[str, Any]],
+    variant: PreparedEngineeringRun,
+) -> None:
+    expected_run, _ = _apply_channel_overrides(
+        run, overrides, start_slot=0, stop_slot=2
+    )
+    expected = expected_run.channels[channel_id]
+    actual = variant.channels.get(channel_id)
+    if actual is None:
+        raise LocalRefinementError(
+            f"派生工程缺少接收链 {channel_id!r}", code="invalid_derived_config"
+        )
+    problems: list[str] = []
+    ec, ac = expected.clock, actual.clock
+    if str(ec.name) != str(ac.name):
+        problems.append("clock.name")
+    if not _same_number(ec.period_s, ac.period_s):
+        problems.append("clock.period_s")
+    if not _same_number(ec.origin_s, ac.origin_s):
+        problems.append("clock.origin_s")
+    if not _same_number(ec.drift, ac.drift):
+        problems.append("clock.drift")
+    if dict(ec.jitter) != dict(ac.jitter):
+        problems.append("clock.jitter")
+    if tuple(ec.missing) != tuple(ac.missing):
+        problems.append("clock.missing")
+    if bool(ec.allow_reversal) != bool(ac.allow_reversal):
+        problems.append("clock.allow_reversal")
+    if str(ec.source) != str(ac.source):
+        problems.append("clock.source")
+    if str(ec.version) != str(ac.version):
+        problems.append("clock.version")
+    ep, ap = expected.response_plan, actual.response_plan
+    if ep is None or ap is None:
+        if ep is not ap:
+            problems.append("response_plan")
+    else:
+        if ep.kind != ap.kind:
+            problems.append("response_plan.kind")
+        for field in (
+            "dt",
+            "fc_hz",
+            "dc_gain",
+            "delay_s",
+            "electronic_noise_var",
+            "shared_noise_var",
+        ):
+            if not _same_number(getattr(ep, field), getattr(ap, field)):
+                problems.append(f"response_plan.{field}")
+        for field in (
+            "fir_coeffs",
+            "unit",
+            "initial_state",
+            "shared_noise_id",
+            "injection_reference_plane",
+            "version",
+        ):
+            if getattr(ep, field) != getattr(ap, field):
+                problems.append(f"response_plan.{field}")
+    if expected.adc != actual.adc:
+        problems.append("adc")
+    if bool(expected.quantized) != bool(actual.quantized):
+        problems.append("quantized")
+    if problems:
+        raise LocalRefinementError(
+            "派生工程配置未能复现规范化接收链覆盖",
+            code="invalid_derived_config",
+            details={"channel": channel_id, "fields": problems},
+        )
+
+
 def build_feedback_run_variant(
     run: PreparedEngineeringRun,
     prepared: Any,
@@ -321,6 +606,7 @@ def build_feedback_run_variant(
         "parent_config_hash": str(run.stored_config_hash),
         "parent_fingerprint": str(run.engineering_fingerprint),
     }
+    readout_validation: tuple[str, dict[str, dict[str, Any]]] | None = None
     kind = str((change or raw_change).get("kind", raw_change.get("kind", ""))).lower()
     if not kind:
         kind = str(raw_change.get("change_kind", "")).lower()
@@ -419,6 +705,17 @@ def build_feedback_run_variant(
             raise LocalRefinementError(
                 "readout 变更需要 patch 对象", code="invalid_change"
             )
+        from cvsim.lab.experiment_recompute import RecomputeError, build_readout_overrides
+
+        try:
+            overrides, patch_summary = build_readout_overrides(run, channel_id, patch)
+        except RecomputeError as exc:
+            raise LocalRefinementError(
+                exc.message, code=exc.code, details=exc.details
+            ) from exc
+        validate_feedback_readout_overrides(run, channel_id, overrides, patch_summary)
+        readout_validation = (channel_id, dict(overrides))
+        channel_override = overrides.get(channel_id) or {}
         receivers = config_raw.get("receivers")
         if not isinstance(receivers, dict) or channel_id not in receivers:
             raise LocalRefinementError(
@@ -428,88 +725,86 @@ def build_feedback_run_variant(
         if not isinstance(chain, dict):
             raise LocalRefinementError("接收链配置无效", code="invalid_config")
         old_chain = copy.deepcopy(chain)
-        changed_fields: list[str] = []
+        changed_fields = [
+            field_name
+            for field_name in (
+                "bandwidth_hz",
+                "adc",
+                "quantized",
+                "clock",
+                "response_plan",
+                "reset_history",
+            )
+            if field_name in patch
+        ]
         if "bandwidth_hz" in patch:
-            bandwidth = patch["bandwidth_hz"]
-            if isinstance(bandwidth, bool) or not isinstance(bandwidth, (int, float)):
+            response_override = channel_override.get("response_plan")
+            if not isinstance(response_override, ResponsePlan) or response_override.fc_hz is None:
                 raise LocalRefinementError(
-                    "bandwidth_hz 必须是实数", code="invalid_change"
+                    "带宽覆盖缺少规范化响应模型", code="invalid_derived_config"
                 )
-            bandwidth = float(bandwidth)
-            if not math.isfinite(bandwidth) or bandwidth <= 0.0:
-                raise LocalRefinementError(
-                    "bandwidth_hz 必须为正", code="invalid_change"
-                )
+            bandwidth = float(response_override.fc_hz)
             electronic = chain.setdefault("electronic", {})
             if not isinstance(electronic, dict):
                 raise LocalRefinementError("electronic 配置无效", code="invalid_config")
-            old_bw = electronic.get("bandwidth_hz")
             electronic["bandwidth_hz"] = bandwidth
-            chain_in_signal_plan = channel_id in getattr(
-                old_signal_plan, "receiver_chains", {}
-            )
-            if graph_raw is not None and (graph_mutated or chain_in_signal_plan):
-                graph_copy = copy.deepcopy(graph_raw)
-                updated_filters = 0
-                for dev in graph_copy.get("devices", []) or []:
-                    if not isinstance(dev, dict) or dev.get("kind") != "linear_filter":
-                        continue
-                    params = dev.get("params")
-                    if not isinstance(params, dict):
-                        continue
-                    if (
-                        channel_id in old_receivers
-                        or old_bw is None
-                        or params.get("fc_hz") == old_bw
-                    ):
-                        params["fc_hz"] = bandwidth
-                        updated_filters += 1
+            if graph_raw is not None:
+                updated_filters = _apply_signal_graph_bandwidth(
+                    graph_raw, run, channel_id, bandwidth
+                )
                 if updated_filters:
-                    graph_raw = graph_copy
                     graph_mutated = True
-            changed_fields.append("bandwidth_hz")
+        if "clock" in channel_override:
+            clock = channel_override["clock"]
+            if not isinstance(clock, SampleClock):
+                raise LocalRefinementError(
+                    "clock 覆盖必须是 SampleClock", code="invalid_clock_override"
+                )
+            time_base = config_raw.setdefault("time_base", {})
+            if not isinstance(time_base, dict):
+                raise LocalRefinementError("time_base 配置无效", code="invalid_config")
+            time_base["sample_rate_hz"] = 1.0 / float(clock.period_s)
+            time_base["sample_clock"] = {
+                "name": clock.name,
+                "origin_s": float(clock.origin_s),
+                "drift": float(clock.drift),
+                "jitter": {
+                    str(int(index)): float(value)
+                    for index, value in sorted(dict(clock.jitter).items())
+                },
+                "missing": [int(index) for index in clock.missing],
+                "allow_reversal": bool(getattr(clock, "allow_reversal", False)),
+                "source": str(clock.source),
+                "version": str(clock.version),
+            }
         if "adc" in patch:
-            adc_raw = patch["adc"]
+            adc_raw = channel_override.get("adc")
             if adc_raw is None:
                 chain.pop("adc", None)
             elif isinstance(adc_raw, Mapping):
                 from cvsim.tdm.engineering import parse_receiver_adc
 
                 try:
-                    chain["adc"] = parse_receiver_adc(adc_raw, location="readout_patch")
+                    canonical_adc = parse_receiver_adc(
+                        dict(adc_raw), location="readout_patch"
+                    )
                 except Exception as exc:  # noqa: BLE001
                     raise LocalRefinementError(
                         f"ADC 变更无效：{exc}", code="invalid_adc_override"
                     ) from exc
+                chain["adc"] = copy.deepcopy(canonical_adc)
+                if graph_raw is not None:
+                    updated_adcs = _apply_signal_graph_adc(
+                        graph_raw, run, channel_id, canonical_adc
+                    )
+                    if updated_adcs:
+                        graph_mutated = True
             else:
                 raise LocalRefinementError(
                     "adc 必须是对象或 null", code="invalid_adc_override"
                 )
-            changed_fields.append("adc")
-        if "quantized" in patch:
-            chain["quantized"] = bool(patch["quantized"])
-            changed_fields.append("quantized")
-        if "clock" in patch:
-            clock_patch = patch["clock"]
-            if not isinstance(clock_patch, Mapping):
-                raise LocalRefinementError("clock 变更必须是对象", code="invalid_change")
-            time_base = config_raw.setdefault("time_base", {})
-            if not isinstance(time_base, dict):
-                raise LocalRefinementError("time_base 配置无效", code="invalid_config")
-            if "sample_rate_hz" in clock_patch:
-                rate = float(clock_patch["sample_rate_hz"])
-                if not math.isfinite(rate) or rate <= 0.0:
-                    raise LocalRefinementError("sample_rate_hz 必须为正", code="invalid_change")
-                time_base["sample_rate_hz"] = rate
-                time_base.pop("slot_period_s", None)
-            if "period_s" in clock_patch:
-                time_base["slot_period_s"] = float(clock_patch["slot_period_s"])
-                time_base.pop("sample_rate_hz", None)
-            if "origin_s" in clock_patch:
-                time_base["origin_s"] = float(clock_patch["origin_s"])
-            changed_fields.append("clock")
-        if "reset_history" in patch:
-            changed_fields.append("reset_history")
+        # ``quantized`` is derivable from ADC presence in the persisted
+        # engineering config; non-representable toggles were rejected above.
         meta["variant_kind"] = "readout"
         meta["changed_channels"] = [channel_id]
         meta["changed_fields"] = changed_fields
@@ -704,6 +999,11 @@ def build_feedback_run_variant(
         raise LocalRefinementError(
             f"派生工程配置准备失败：{exc}", code=code
         ) from exc
+    if readout_validation is not None:
+        validated_channel, validated_overrides = readout_validation
+        _validate_variant_readout_channel(
+            run, validated_channel, validated_overrides, variant
+        )
     variant_signal_plan = getattr(variant, "signal_plan", None)
     meta.update(
         {

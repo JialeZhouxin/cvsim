@@ -25,7 +25,12 @@ from cvsim.tdm.catalog import (
     signal_device_catalog,
 )
 from cvsim.tdm.errors import TdmError
-from cvsim.tdm.temporal_modes import mode_identity_matches
+from cvsim.tdm.temporal_modes import (
+    MODE_BASIS_VERSION,
+    mode_identity_matches,
+    phase_reference_matches,
+    polarization_matches,
+)
 
 SIGNAL_GRAPH_VERSION = "signal_graph_v1"
 _MAX_DEFINITION_DEPTH = 8
@@ -87,9 +92,10 @@ class SignalPort:
     clock: str
     fanout: str
     metadata: Mapping[str, Any]
+    internal: tuple[str, str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "name": self.name,
             "direction": self.direction,
             "signal": self.signal,
@@ -98,6 +104,9 @@ class SignalPort:
             "fanout": self.fanout,
             "metadata": copy.deepcopy(dict(self.metadata)),
         }
+        if self.internal is not None:
+            payload["internal"] = list(self.internal)
+        return payload
 
 
 @dataclass(frozen=True)
@@ -161,6 +170,7 @@ class SignalDefinition:
     ports: tuple[SignalPort, ...]
     physical_map: Mapping[str, Any]
     raw: Mapping[str, Any]
+    bindings: tuple[ExternalBinding, ...] = ()
 
     @property
     def key(self) -> tuple[str, int]:
@@ -511,7 +521,7 @@ def _merge_port_metadata(
 
 
 def _port_from_dict(raw: Mapping[str, Any], *, location: str, instance: str) -> SignalPort:
-    allowed = {"name", "direction", "signal", "unit", "clock", "fanout", "metadata"}
+    allowed = {"name", "direction", "signal", "unit", "clock", "fanout", "metadata", "internal"}
     unknown = set(map(str, raw)) - allowed
     if unknown:
         raise _err(
@@ -573,6 +583,21 @@ def _port_from_dict(raw: Mapping[str, Any], *, location: str, instance: str) -> 
             location=f"{location}.metadata",
             instance=instance,
         )
+    internal_raw = raw.get("internal")
+    internal: tuple[str, str] | None = None
+    if internal_raw is not None:
+        if (
+            not isinstance(internal_raw, (list, tuple))
+            or len(internal_raw) != 2
+            or not all(isinstance(x, str) and x for x in internal_raw)
+        ):
+            raise _err(
+                "端口 internal 必须是 [器件 ID, 端口名]",
+                code="invalid_field",
+                location=f"{location}.internal",
+                instance=instance,
+            )
+        internal = (str(internal_raw[0]), str(internal_raw[1]))
     return SignalPort(
         name=name,
         direction=direction,
@@ -581,6 +606,7 @@ def _port_from_dict(raw: Mapping[str, Any], *, location: str, instance: str) -> 
         clock=clock,
         fanout=fanout,
         metadata=MappingProxyType(copy.deepcopy(dict(metadata))),
+        internal=internal,
     )
 
 
@@ -1336,13 +1362,22 @@ def _parse_scope(
             )
         signal = src_info["signal"]
         if signal == "optical":
+            src_meta = src_info["metadata"]
+            dst_meta = dst_info["metadata"]
             meta_keys = ("wavelength_m", "polarization", "basis", "phase_reference")
             missing = [
                 k
                 for k in meta_keys
-                if src_info["metadata"].get(k) in (None, "")
-                or dst_info["metadata"].get(k) in (None, "")
+                if src_meta.get(k) in (None, "") or dst_meta.get(k) in (None, "")
             ]
+            if "width_s" in src_meta and src_meta.get("width_s") is None:
+                missing.append("width_s")
+            if "width_s" in dst_meta and dst_meta.get("width_s") is None:
+                missing.append("width_s")
+            if "basis_version" in src_meta and src_meta.get("basis_version") is None:
+                missing.append("basis_version")
+            if "basis_version" in dst_meta and dst_meta.get("basis_version") is None:
+                missing.append("basis_version")
             if missing:
                 raise _err(
                     f"缺少模式匹配证据 {missing}: {src_id}.{src_port} -> {dst_id}.{dst_port}",
@@ -1354,21 +1389,57 @@ def _parse_scope(
                     target_port=dst_port,
                     details={"connection_id": conn.id, "missing": missing},
                 )
-            for field in ("wavelength_m", "polarization", "basis"):
-                a = src_info["metadata"].get(field)
-                b = dst_info["metadata"].get(field)
-                if field == "wavelength_m":
+            comparisons: list[tuple[str, Any, Any]] = [
+                ("wavelength_m", src_meta.get("wavelength_m"), dst_meta.get("wavelength_m")),
+                ("polarization", src_meta.get("polarization"), dst_meta.get("polarization")),
+                ("basis", src_meta.get("basis"), dst_meta.get("basis")),
+                (
+                    "phase_reference",
+                    src_meta.get("phase_reference"),
+                    dst_meta.get("phase_reference"),
+                ),
+                (
+                    "width_s",
+                    src_meta.get("width_s", period_s),
+                    dst_meta.get("width_s", period_s),
+                ),
+                (
+                    "basis_version",
+                    src_meta.get("basis_version", MODE_BASIS_VERSION),
+                    dst_meta.get("basis_version", MODE_BASIS_VERSION),
+                ),
+            ]
+            for field, a, b in comparisons:
+                if field in {"wavelength_m", "width_s"}:
                     mismatch = not math.isclose(float(a), float(b), rel_tol=1e-12, abs_tol=0.0)
                 elif field == "basis":
                     mismatch = not mode_identity_matches(a, b)
+                elif field == "polarization":
+                    mismatch = not polarization_matches(a, b)
+                elif field == "phase_reference":
+                    mismatch = not phase_reference_matches(a, b)
                 else:
-                    mismatch = a != b
+                    mismatch = str(a).strip() != str(b).strip()
                 if mismatch:
+                    if field == "width_s":
+                        check_text = f"时间模宽度不匹配: {a} s vs {b} s"
+                    elif field == "basis_version":
+                        check_text = f"时间基底版本不匹配: {a!r} vs {b!r}"
+                    elif field == "wavelength_m":
+                        check_text = f"波长不匹配: {a} m vs {b} m"
+                    elif field == "polarization":
+                        check_text = f"偏振不匹配: {a!r} vs {b!r}"
+                    elif field == "basis":
+                        check_text = f"时间模不匹配: {a!r} vs {b!r}"
+                    else:
+                        check_text = f"相位参考不匹配: {a!r} vs {b!r}"
                     raise _err(
                         f"光学模式不匹配 {field}: {src_id}.{src_port} ({a}) 不能驱动 "
-                        f"{dst_id}.{dst_port} ({b})",
+                        f"{dst_id}.{dst_port} ({b})；{check_text}",
                         code="mode_mismatch",
                         location=f"{location}.connections[{conn.id}]",
+                        instance=dst_id,
+                        port=f"{dst_id}.{dst_port}",
                         source_instance=src_id,
                         source_port=src_port,
                         target_instance=dst_id,
@@ -1378,6 +1449,7 @@ def _parse_scope(
                             "field": field,
                             "source_value": a,
                             "target_value": b,
+                            "checks": [check_text],
                         },
                     )
         elif signal == "analog":
@@ -1773,23 +1845,6 @@ def _parse_definitions(
                     f"重复的定义端口 {name!r}", code="duplicate_port", location=f"{ploc}.name"
                 )
             seen_ports.add(name)
-            port = _port_from_dict(
-                {
-                    "name": rp.get("name"),
-                    "direction": rp.get("direction"),
-                    "signal": rp.get("signal"),
-                    "unit": rp.get("unit"),
-                    "clock": rp.get("clock", "network"),
-                    "fanout": rp.get("fanout"),
-                    "metadata": rp.get("metadata", {}),
-                },
-                location=ploc,
-                instance=key[0],
-            )
-            _validate_port_metadata_keys(
-                port, port.metadata, location=f"{ploc}.metadata", instance=key[0]
-            )
-            ports.append(port)
             internal = rp.get("internal")
             if (
                 not isinstance(internal, (list, tuple))
@@ -1801,6 +1856,24 @@ def _parse_definitions(
                     code="invalid_field",
                     location=f"{ploc}.internal",
                 )
+            port = _port_from_dict(
+                {
+                    "name": rp.get("name"),
+                    "direction": rp.get("direction"),
+                    "signal": rp.get("signal"),
+                    "unit": rp.get("unit"),
+                    "clock": rp.get("clock", "network"),
+                    "fanout": rp.get("fanout"),
+                    "metadata": rp.get("metadata", {}),
+                    "internal": list(internal),
+                },
+                location=ploc,
+                instance=key[0],
+            )
+            _validate_port_metadata_keys(
+                port, port.metadata, location=f"{ploc}.metadata", instance=key[0]
+            )
+            ports.append(port)
             port_map[name] = (str(internal[0]), str(internal[1]))
         devs, conns, binds, _ = _parse_scope(
             item.get("devices", []),
@@ -1848,6 +1921,7 @@ def _parse_definitions(
             ports=tuple(ports),
             physical_map=MappingProxyType(copy.deepcopy(dict(pm or {}))),
             raw=copy.deepcopy(dict(item)),
+            bindings=binds,
         )
         parsed[key] = definition
         return definition
@@ -1898,6 +1972,7 @@ def _canonical_payload(graph: SignalGraph) -> dict[str, Any]:
                 "version": d.version,
                 "devices": _canonical_devices(d.devices),
                 "connections": [c.to_dict() for c in d.connections],
+                "bindings": [b.to_dict() for b in d.bindings],
                 "ports": [p.to_dict() for p in d.ports],
                 "physical_map": copy.deepcopy(dict(d.physical_map)),
             }

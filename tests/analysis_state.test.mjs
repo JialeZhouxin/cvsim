@@ -20,6 +20,7 @@ import {
   comparisonSummaryText,
   coverageSummary,
   createAnalysisView,
+  executeRequestKey,
   flattenReportRows,
   formatDifference,
   nsToS,
@@ -32,12 +33,14 @@ import {
   reportTableStats,
   reportToCsv,
   reportToExportJson,
+  resolveExecuteCommand,
   selectionSummary,
   sToNs,
   syncAnalysisContext,
   validityText,
   windowsToNs,
 } from "../cvsim/lab/static/analysis_state.js";
+import { initAnalysisPanel } from "../cvsim/lab/static/analysis_panel.js";
 
 function context(overrides = {}) {
   return {
@@ -925,4 +928,872 @@ test("p82_first_difference_display_separates_command_phase_measurement", () => {
   assert.ok(text.includes("测量槽 -"));
   assert.ok(text.includes("control_only_difference"));
   assert.ok(!text.includes("首次实际差异：首次相移槽 - · 测量槽 - · 首次指令差异：无"));
+});
+
+test("successful_execute_is_idempotent_until_change_or_preview_changes", () => {
+  const ctx = {
+    ...context(),
+    version: 4,
+    cursor: { setting: "default", phase: "acquired", slot: 2, completed_slots: 2 },
+  };
+  let view = createAnalysisView(ctx);
+  view = { ...view, slotStart: "2", slotStop: "5", bandwidthMhz: 50 };
+  const builtChange = buildRecomputeChange(view, ctx);
+  assert.equal(builtChange.ok, true);
+  const change = builtChange.change;
+  const p1 = beginPreview(view, ctx);
+  const preview1 = acceptPreviewResponse(p1.view, p1.token, {
+    ok: true,
+    body: { category: "readout", execution: "local", preview_digest: "digest-1" },
+  });
+  view = preview1.view;
+
+  const allocated = [];
+  const allocate = () => {
+    const id = `cmd-${allocated.length + 1}`;
+    allocated.push(id);
+    return id;
+  };
+  const first = resolveExecuteCommand(view, ctx, change, null, allocate);
+  assert.equal(first.ok, true);
+  assert.equal(first.pendingExecute.commandId, "cmd-1");
+  assert.equal(first.pendingExecute.key, executeRequestKey(view, change, ctx));
+
+  // A retry after failure reuses the same command_id and request key.
+  const retry = resolveExecuteCommand(view, ctx, change, first.pendingExecute, allocate);
+  assert.equal(retry.ok, true);
+  assert.equal(retry.pendingExecute.commandId, "cmd-1");
+  assert.equal(allocated.length, 1);
+
+  const built = buildExecuteCommand(view, ctx, change, first.pendingExecute.commandId);
+  assert.equal(built.ok, true);
+  assert.equal(built.body.command_id, "cmd-1");
+
+  // A server error does not mark the request as executed; retry keeps the id.
+  const failBegun = beginExecute(view, ctx, first.pendingExecute.key);
+  const failed = acceptExecuteResponse(failBegun.view, failBegun.token, {
+    ok: false,
+    status: 500,
+    body: { detail: { code: "boom", message: "execute failed" } },
+  });
+  assert.equal(failed.accepted, false);
+  assert.equal(failed.view.executedRequestKey, null);
+
+  // After success the same preview/change must not allocate a second command_id.
+  const begun = beginExecute(view, ctx, first.pendingExecute.key);
+  const done = acceptExecuteResponse(begun.view, begun.token, {
+    ok: true,
+    body: {
+      command_id: "cmd-1",
+      status: "completed",
+      detail: { report_id: "rid-1", category: "readout", report: sampleReport() },
+    },
+  });
+  assert.equal(done.accepted, true);
+  assert.equal(done.view.executedRequestKey, first.key);
+  const again = resolveExecuteCommand(done.view, ctx, change, null, allocate);
+  assert.equal(again.ok, false);
+  assert.ok(again.error.includes("本次重算已完成。修改参数并重新预览后可再次执行。"));
+  assert.equal(allocated.length, 1);
+  assert.equal(buildExecuteCommand(done.view, ctx, change, "cmd-should-not-build").ok, false);
+
+  // A changed preview digest allows a new request and a new command_id.
+  const p2 = beginPreview(done.view, ctx);
+  const preview2 = acceptPreviewResponse(p2.view, p2.token, {
+    ok: true,
+    body: { category: "readout", execution: "local", preview_digest: "digest-2" },
+  });
+  view = preview2.view;
+  const next = resolveExecuteCommand(view, ctx, change, null, allocate);
+  assert.equal(next.ok, true);
+  assert.equal(next.pendingExecute.commandId, "cmd-2");
+  assert.equal(allocated.length, 2);
+
+  // Changing parameters changes the request key as well.
+  const updatedChange = buildRecomputeChange({ ...view, bandwidthMhz: 80 }, ctx).change;
+  assert.notEqual(
+    executeRequestKey(view, updatedChange, ctx),
+    executeRequestKey(view, change, ctx),
+  );
+});
+
+function parseCsvRows(text) {
+  const rows = [];
+  let row = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          quoted = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      quoted = true;
+    } else if (ch === ",") {
+      row.push(field);
+      field = "";
+    } else if (ch === "\n") {
+      row.push(field);
+      field = "";
+      rows.push(row);
+      row = [];
+    } else {
+      field += ch;
+    }
+  }
+  if (field !== "" || row.length) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
+test("csv_export_escapes_rfc4180_and_guards_formula_prefixes", () => {
+  const report = sampleReport({
+    rows: [{
+      detector: "=SUM(A1:A2)",
+      setting: "+cmd",
+      repeat: 0,
+      slot: 2,
+      source: { commit_id: 'c,"q"', block_id: "b\r\n1" },
+      windows: [{
+        name: 'w\r"x,',
+        start_s: 1e-9,
+        stop_s: 2e-9,
+        unit: "@unit",
+        original: -1.5,
+        original_valid: true,
+        original_reason: "-reason",
+        new: 2.5,
+        new_valid: true,
+        new_reason: null,
+        difference: -4,
+        difference_reason: '=HYPERLINK("x")',
+        quantized: true,
+        exact_analog: false,
+        calibration_version: "v1",
+      }],
+    }],
+  });
+  const csv = reportToCsv(report);
+  assert.ok(csv.includes('"c,""q"""'), "comma and quotes must be RFC4180 escaped");
+  assert.ok(csv.includes('"b\r\n1"'), "CR/LF fields must be quoted and kept verbatim");
+  assert.ok(csv.includes('"w\r""x,"'), "CR and quote and comma must be escaped");
+  const rows = parseCsvRows(csv);
+  assert.equal(rows.length, 2);
+  const header = rows[0];
+  const cells = rows[1];
+  assert.equal(cells.length, header.length);
+  const cell = (name) => cells[header.indexOf(name)];
+  assert.equal(cell("detector"), "'=SUM(A1:A2)");
+  assert.equal(cell("setting"), "'+cmd");
+  assert.equal(cell("source_commit_id"), 'c,"q"');
+  assert.equal(cell("source_block_id"), "b\r\n1");
+  assert.equal(cell("window"), 'w\r"x,');
+  assert.equal(cell("unit"), "'@unit");
+  assert.equal(cell("original"), "-1.5");
+  assert.equal(cell("original_reason"), "'-reason");
+  assert.equal(cell("new"), "2.5");
+  assert.equal(cell("difference"), "-4");
+  assert.equal(cell("difference_reason"), '\'=HYPERLINK("x")');
+});
+
+
+// ---------------------------------------------------------------------------
+// P8.3 panel retry identity: minimal fake DOM, real initAnalysisPanel wiring
+// ---------------------------------------------------------------------------
+
+const P83_COMPLETED_NOTICE = "本次重算已完成。修改参数并重新预览后可再次执行。";
+
+function createP83FakeDom() {
+  class FakeNode {
+    constructor(tag, props = {}, children = []) {
+      this.nodeType = 1;
+      this.tagName = String(tag || "div").toUpperCase();
+      this.props = { ...props };
+      this.attributes = new Map();
+      for (const [key, value] of Object.entries(props)) {
+        if (value === undefined || value === null) continue;
+        this.attributes.set(key, String(value));
+      }
+      this.children = [];
+      this.listeners = new Map();
+      this._text = "";
+      this.className = String(props.class || "");
+      this.id = String(props.id || "");
+      this.value = props.value === undefined ? "" : String(props.value);
+      this.checked = Boolean(props.checked);
+      this.disabled = Boolean(props.disabled);
+      this.hidden = Boolean(props.hidden);
+      this.title = String(props.title || "");
+      this.dataset = {};
+      for (const [key, value] of Object.entries(props)) {
+        if (!key.startsWith("data-")) continue;
+        const camel = key.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+        this.dataset[camel] = String(value);
+      }
+      this._append(children);
+    }
+
+    _append(children) {
+      for (const child of children.flat(Infinity)) {
+        if (child === null || child === undefined || child === false) continue;
+        if (typeof child === "object") {
+          child.parent = this;
+          this.children.push(child);
+        } else {
+          this.children.push({ nodeType: 3, textContent: String(child), children: [] });
+        }
+      }
+    }
+
+    get textContent() {
+      if (this._text) return this._text;
+      return this.children.map((child) => child.textContent || "").join("");
+    }
+
+    set textContent(value) {
+      this._text = String(value ?? "");
+      this.children = [];
+    }
+
+    append(...children) {
+      this._text = "";
+      this._append(children);
+    }
+
+    replaceChildren(...children) {
+      this.children = [];
+      this._text = "";
+      this._append(children);
+    }
+
+    addEventListener(type, fn) {
+      if (!this.listeners.has(type)) this.listeners.set(type, []);
+      this.listeners.get(type).push(fn);
+    }
+
+    dispatchEvent(event) {
+      for (const fn of this.listeners.get(event.type) || []) fn(event);
+    }
+
+    dispatch(type) {
+      this.dispatchEvent({ type, target: this });
+    }
+
+    setAttribute(key, value) {
+      this.attributes.set(key, String(value));
+      if (key === "class") this.className = String(value);
+      if (key === "id") this.id = String(value);
+    }
+
+    removeAttribute(key) {
+      this.attributes.delete(key);
+    }
+
+    getAttribute(key) {
+      return this.attributes.has(key) ? this.attributes.get(key) : null;
+    }
+
+    focus() {}
+
+    scrollIntoView() {}
+
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] || null;
+    }
+
+    querySelectorAll(selector) {
+      const matches = (node) => {
+        if (!node || node.nodeType === 3) return false;
+        if (selector.startsWith("#")) return node.id === selector.slice(1);
+        const classMatch = selector.match(/^\.([\w-]+)(?:\[([\w-]+)\])?$/);
+        if (classMatch) {
+          const classes = String(node.className || "").split(/\s+/);
+          if (!classes.includes(classMatch[1])) return false;
+          return classMatch[2] ? node.attributes.has(classMatch[2]) : true;
+        }
+        return false;
+      };
+      const found = [];
+      const walk = (node) => {
+        for (const child of node.children || []) {
+          if (matches(child)) found.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      return found;
+    }
+  }
+  const root = new FakeNode("div", {});
+  const h = (tag, props = {}, ...children) => new FakeNode(tag, props, children);
+  const previousDocument = globalThis.document;
+  globalThis.document = {
+    createTextNode: (text) => ({ nodeType: 3, textContent: String(text), children: [] }),
+  };
+  return {
+    root,
+    h,
+    byId(id) { return root.querySelector(`#${id}`); },
+    restore() {
+      if (previousDocument === undefined) delete globalThis.document;
+      else globalThis.document = previousDocument;
+    },
+  };
+}
+
+function p83PreviewBody(digest) {
+  return {
+    preview_digest: digest,
+    category: "readout",
+    operation: "readout",
+    execution: "local",
+    slot_range: [0, 2],
+    selection_range: [0, 2],
+    display_range: [0, 2],
+    history_start_slot: 0,
+    checkpoint_slot: 0,
+    commit_id: "commit-abc",
+    commit_version: 4,
+    setting: "default",
+  };
+}
+
+function p83ExecuteReceipt(commandId, extra = {}) {
+  const reportId = extra.reportId || "report-1234567890";
+  const report = sampleReport({
+    report_id: reportId,
+    source: {
+      ...sampleReport().source,
+      detector: "hd1",
+      slot_start: 0,
+      slot_stop: 2,
+    },
+    rows: [],
+  });
+  return {
+    ok: true,
+    status: 200,
+    body: {
+      command_id: commandId,
+      status: "completed",
+      duplicate: false,
+      detail: {
+        report_id: reportId,
+        category: extra.category || "readout",
+        execution: "local",
+        report,
+        comparison: report.comparison || null,
+        ...(extra.detail || {}),
+      },
+    },
+  };
+}
+
+function p83NetworkError() {
+  return {
+    ok: false,
+    status: 0,
+    network: true,
+    body: { detail: { code: "network_error", message: "simulated reply loss" } },
+  };
+}
+
+function p83PanelHarness(context = {}) {
+  const dom = createP83FakeDom();
+  const calls = [];
+  const ctxRef = {
+    current: {
+      experimentId: "exp-1",
+      branch: "main",
+      commitId: "commit-abc",
+      version: 4,
+      cursor: { setting: "default", phase: "acquired", slot: 2, completed_slots: 2 },
+      setting: "default",
+      repeat: 0,
+      periodS: 40e-9,
+      detectors: ["hd1", "hd2"],
+      ...context,
+    },
+  };
+  let responder = async () => ({ ok: true, status: 200, body: { reports: [] } });
+  const api = async (method, path, body) => {
+    const entry = {
+      method,
+      path,
+      body: body === undefined ? undefined : JSON.parse(JSON.stringify(body)),
+    };
+    calls.push(entry);
+    return responder(method, path, entry.body, entry);
+  };
+  const panel = initAnalysisPanel({
+    root: dom.root,
+    h: dom.h,
+    api,
+    getContext: () => ctxRef.current,
+    recompute: () => ({ connected: true, enabled: true }),
+    download: () => {},
+  });
+  return {
+    dom,
+    panel,
+    calls,
+    ctxRef,
+    setResponder(fn) { responder = fn; },
+    posts(filter) {
+      return calls.filter((c) => c.method === "POST" && filter(c));
+    },
+    previews() { return this.posts((c) => c.path.includes("/recompute/preview")); },
+    executes() { return this.posts((c) => c.path.includes("/recompute/execute")); },
+    notice() { return dom.byId("analysis-notice")?.textContent || ""; },
+    executeDisabled() { return Boolean(dom.byId("analysis-execute-btn")?.disabled); },
+    executeTitle() { return dom.byId("analysis-execute-btn")?.title || ""; },
+    close() { dom.restore(); },
+  };
+}
+
+function p83ReadoutResponder(state) {
+  return async (method, path, body) => {
+    if (method === "GET") return { ok: true, status: 200, body: { reports: [] } };
+    if (path.includes("/recompute/preview")) {
+      if (typeof state.preview === "function") return state.preview(body);
+      return { ok: true, status: 200, body: p83PreviewBody(state.digest || "digest-1") };
+    }
+    if (path.includes("/recompute/execute")) {
+      if (typeof state.execute === "function") return state.execute(body);
+      return p83ExecuteReceipt(body.command_id);
+    }
+    return { ok: false, status: 404, body: null };
+  };
+}
+
+test("p83_lost_reply_direct_and_same_preview_retry_reuse_command_id", async () => {
+  // Row 1: lost reply then direct execute reuses the same command id.
+  const direct = p83PanelHarness();
+  try {
+    let executes = 0;
+    direct.setResponder(p83ReadoutResponder({
+      execute(body) {
+        executes += 1;
+        return executes === 1 ? p83NetworkError() : p83ExecuteReceipt(body.command_id);
+      },
+    }));
+    await direct.panel.preview();
+    assert.equal(direct.previews().length, 1);
+    assert.equal("command_id" in direct.previews()[0].body, false);
+    await direct.panel.execute();
+    assert.ok(direct.notice().includes("网络错误"));
+    assert.equal(direct.executeDisabled(), false);
+    await direct.panel.execute();
+    const requests = direct.executes();
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].body.command_id, requests[1].body.command_id);
+    assert.deepEqual(requests[0].body, requests[1].body);
+    assert.ok(direct.notice().includes(P83_COMPLETED_NOTICE));
+    assert.equal(direct.executeDisabled(), true);
+    assert.equal(direct.executeTitle(), P83_COMPLETED_NOTICE);
+  } finally {
+    direct.close();
+  }
+
+  // Row 2: lost reply then unchanged re-preview (once or more) keeps the id.
+  const retry = p83PanelHarness();
+  try {
+    let executes = 0;
+    retry.setResponder(p83ReadoutResponder({
+      digest: "same-digest",
+      execute(body) {
+        executes += 1;
+        return executes === 1 ? p83NetworkError() : p83ExecuteReceipt(body.command_id);
+      },
+    }));
+    await retry.panel.preview();
+    await retry.panel.execute();
+    await retry.panel.preview();
+    await retry.panel.preview();
+    const previews = retry.previews();
+    assert.equal(previews.length, 3);
+    assert.ok(previews.every((item) => !("command_id" in item.body)));
+    await retry.panel.execute();
+    const requests = retry.executes();
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].body.command_id, requests[1].body.command_id);
+    assert.deepEqual(requests[0].body, requests[1].body);
+    assert.ok(retry.notice().includes(P83_COMPLETED_NOTICE));
+    assert.equal(retry.executeDisabled(), true);
+  } finally {
+    retry.close();
+  }
+});
+
+test("p83_preview_failure_and_late_responses_preserve_pending_command", async () => {
+  const h = p83PanelHarness();
+  try {
+    let executes = 0;
+    let previews = 0;
+    h.setResponder(p83ReadoutResponder({
+      preview() {
+        previews += 1;
+        if (previews === 2) {
+          return {
+            ok: false,
+            status: 500,
+            body: { detail: { code: "preview_boom", message: "preview failed" } },
+          };
+        }
+        return { ok: true, status: 200, body: p83PreviewBody("digest-1") };
+      },
+      execute(body) {
+        executes += 1;
+        return executes === 1 ? p83NetworkError() : p83ExecuteReceipt(body.command_id);
+      },
+    }));
+    await h.panel.preview();
+    await h.panel.execute();
+    await h.panel.preview(); // failure
+    assert.ok(h.notice().includes("重算预览失败"));
+    assert.equal(h.executeDisabled(), true);
+    await h.panel.preview(); // recovery with same digest
+    assert.equal(h.executeDisabled(), false);
+    await h.panel.execute();
+    const requests = h.executes();
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].body.command_id, requests[1].body.command_id);
+  } finally {
+    h.close();
+  }
+
+  // Late preview response after branch switch must not clear or overwrite.
+  const late = p83PanelHarness();
+  try {
+    let releasePreview;
+    let previewCalls = 0;
+    let executes = 0;
+    late.setResponder(async (method, path, body) => {
+      if (method === "GET") return { ok: true, status: 200, body: { reports: [] } };
+      if (path.includes("/recompute/preview")) {
+        previewCalls += 1;
+        if (previewCalls === 2) {
+          return new Promise((resolve) => { releasePreview = resolve; });
+        }
+        return { ok: true, status: 200, body: p83PreviewBody("digest-1") };
+      }
+      if (path.includes("/recompute/execute")) {
+        executes += 1;
+        return executes === 1 ? p83NetworkError() : p83ExecuteReceipt(body.command_id);
+      }
+      return { ok: false, status: 404, body: null };
+    });
+    await late.panel.preview();
+    await late.panel.execute();
+    const pending = late.panel.preview(); // deferred
+    await Promise.resolve();
+    assert.equal(typeof releasePreview, "function");
+    late.ctxRef.current = { ...late.ctxRef.current, branch: "other", commitId: "commit-other" };
+    late.panel.syncContext();
+    releasePreview({ ok: true, status: 200, body: p83PreviewBody("digest-other") });
+    await pending;
+    assert.ok(late.notice().includes("忽略迟到"));
+    assert.equal(late.panel.getView().preview, null);
+    // Switch back and re-preview the original request: original command id persists.
+    late.ctxRef.current = { ...late.ctxRef.current, branch: "main", commitId: "commit-abc" };
+    late.panel.syncContext();
+    await late.panel.preview();
+    await late.panel.execute();
+    const requests = late.executes();
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].body.command_id, requests[1].body.command_id);
+  } finally {
+    late.close();
+  }
+});
+
+test("p83_confirmed_success_blocks_same_preview_and_allows_substantive_change", async () => {
+  const h = p83PanelHarness();
+  try {
+    let previewCounter = 0;
+    h.setResponder(async (method, path, body) => {
+      if (method === "GET") return { ok: true, status: 200, body: { reports: [] } };
+      if (path.includes("/recompute/preview")) {
+        previewCounter += 1;
+        return {
+          ok: true,
+          status: 200,
+          body: p83PreviewBody(`digest-${previewCounter}`),
+        };
+      }
+      if (path.includes("/recompute/execute")) {
+        return p83ExecuteReceipt(body.command_id);
+      }
+      return { ok: false, status: 404, body: null };
+    });
+    await h.panel.preview();
+    await h.panel.execute();
+    assert.equal(h.executeDisabled(), true);
+    const firstCommand = h.executes()[0].body.command_id;
+    assert.ok(h.notice().includes(P83_COMPLETED_NOTICE));
+
+    // Unchanged re-preview: server returns the same plan digest.
+    previewCounter = 0;
+    const samePreview = h.setResponder;
+    samePreview(async (method, path, body) => {
+      if (method === "GET") return { ok: true, status: 200, body: { reports: [] } };
+      if (path.includes("/recompute/preview")) {
+        return { ok: true, status: 200, body: p83PreviewBody("digest-1") };
+      }
+      if (path.includes("/recompute/execute")) {
+        return p83ExecuteReceipt(body.command_id);
+      }
+      return { ok: false, status: 404, body: null };
+    });
+    await h.panel.preview();
+    assert.equal(h.executeDisabled(), true);
+    assert.equal(h.executeTitle(), P83_COMPLETED_NOTICE);
+    assert.ok(h.notice().includes(P83_COMPLETED_NOTICE));
+    assert.equal(h.executes().length, 1);
+    // Programmatic execute while completed is refused without any request.
+    const refused = await h.panel.execute();
+    assert.equal(refused, null);
+    assert.equal(h.executes().length, 1);
+
+    // Substantive change: new digest yields a new command id.
+    h.setResponder(async (method, path, body) => {
+      if (method === "GET") return { ok: true, status: 200, body: { reports: [] } };
+      if (path.includes("/recompute/preview")) {
+        return { ok: true, status: 200, body: p83PreviewBody("digest-2") };
+      }
+      if (path.includes("/recompute/execute")) {
+        return p83ExecuteReceipt(body.command_id);
+      }
+      return { ok: false, status: 404, body: null };
+    });
+    await h.panel.preview();
+    assert.equal(h.executeDisabled(), false);
+    await h.panel.execute();
+    const commands = h.executes().map((item) => item.body.command_id);
+    assert.equal(commands.length, 2);
+    assert.notEqual(commands[0], commands[1]);
+    assert.equal(commands[0], firstCommand);
+
+    // Input event with no actual value change does not invalidate preview.
+    const bandwidth = h.dom.byId("analysis-bandwidth-mhz");
+    const previewsBeforeNoop = h.previews().length;
+    bandwidth.value = String(h.panel.getView().bandwidthMhz);
+    bandwidth.dispatch("input");
+    assert.notEqual(h.panel.getView().preview, null);
+    assert.equal(h.previews().length, previewsBeforeNoop);
+    await h.panel.execute(); // still the completed request
+    assert.equal(h.executes().length, 2);
+  } finally {
+    h.close();
+  }
+});
+
+test("p83_substantive_changes_allocate_new_command_ids", async () => {
+  const h = p83PanelHarness();
+  try {
+    let previewSeq = 0;
+    h.setResponder(async (method, path, body) => {
+      if (method === "GET") return { ok: true, status: 200, body: { reports: [] } };
+      if (path.includes("/recompute/preview")) {
+        previewSeq += 1;
+        return { ok: true, status: 200, body: p83PreviewBody(`digest-${previewSeq}`) };
+      }
+      if (path.includes("/recompute/execute")) {
+        return p83ExecuteReceipt(body.command_id);
+      }
+      return { ok: false, status: 404, body: null };
+    });
+
+    // Policy gain: success then a real gain change must use a fresh command id.
+    const kind = h.dom.byId("analysis-change-kind");
+    kind.value = "policy";
+    kind.dispatch("change");
+    const gain = h.dom.byId("analysis-policy-gain");
+    gain.value = "4";
+    gain.dispatch("input");
+    await h.panel.preview();
+    await h.panel.execute();
+    const first = h.executes()[0];
+    assert.equal(first.body.change.kind, "policy");
+    assert.equal(first.body.change.policy_patch.controls["hd_i.phi"].gain, 4);
+    const firstId = first.body.command_id;
+
+    gain.value = "5";
+    gain.dispatch("input");
+    assert.equal(h.panel.getView().preview, null);
+    await h.panel.preview();
+    await h.panel.execute();
+    const gainRequest = h.executes()[1];
+    assert.equal(gainRequest.body.change.policy_patch.controls["hd_i.phi"].gain, 5);
+    assert.notEqual(gainRequest.body.command_id, firstId);
+
+    // Window source channel: switch detector under window change.
+    kind.value = "window";
+    kind.dispatch("change");
+    const detector = h.dom.byId("analysis-detector-select");
+    detector.value = "hd2";
+    detector.dispatch("change");
+    await h.panel.preview();
+    await h.panel.execute();
+    const windowRequest = h.executes()[2];
+    assert.equal(windowRequest.body.change.kind, "window");
+    assert.equal(windowRequest.body.change.channel, "hd2");
+    assert.notEqual(windowRequest.body.command_id, gainRequest.body.command_id);
+
+    // Slot selection change.
+    const slotStart = h.dom.byId("analysis-slot-start");
+    slotStart.value = "1";
+    slotStart.dispatch("input");
+    await h.panel.preview();
+    await h.panel.execute();
+    const slotRequest = h.executes()[3];
+    assert.equal(slotRequest.body.source.slot_start, 1);
+    assert.notEqual(slotRequest.body.command_id, windowRequest.body.command_id);
+
+    // Parent commit/version/cursor change after syncContext.
+    h.ctxRef.current = {
+      ...h.ctxRef.current,
+      commitId: "commit-next",
+      version: 5,
+      cursor: { setting: "default", phase: "acquired", slot: 3, completed_slots: 3 },
+    };
+    h.panel.syncContext();
+    await h.panel.preview();
+    await h.panel.execute();
+    const parentRequest = h.executes()[4];
+    assert.equal(parentRequest.body.expected_head.commit_id, "commit-next");
+    assert.equal(parentRequest.body.expected_head.version, 5);
+    assert.equal(parentRequest.body.expected_head.cursor.slot, 3);
+    assert.notEqual(parentRequest.body.command_id, slotRequest.body.command_id);
+
+    // Pending id after lost reply is not reused once parameters really change.
+    const fresh = p83PanelHarness();
+    try {
+      let calls = 0;
+      fresh.setResponder(async (method, path, body) => {
+        if (method === "GET") return { ok: true, status: 200, body: { reports: [] } };
+        if (path.includes("/recompute/preview")) {
+          calls += 1;
+          return { ok: true, status: 200, body: p83PreviewBody(`fresh-${calls}`) };
+        }
+        if (path.includes("/recompute/execute")) {
+          if (calls === 1) return p83NetworkError();
+          return p83ExecuteReceipt(body.command_id);
+        }
+        return { ok: false, status: 404, body: null };
+      });
+      await fresh.panel.preview();
+      await fresh.panel.execute();
+      const lostId = fresh.executes()[0].body.command_id;
+      const freshBandwidth = fresh.dom.byId("analysis-bandwidth-mhz");
+      freshBandwidth.value = "80";
+      freshBandwidth.dispatch("input");
+      await fresh.panel.preview();
+      await fresh.panel.execute();
+      const changedRequest = fresh.executes()[1];
+      assert.equal(changedRequest.body.change.patch.bandwidth_hz, 80e6);
+      assert.notEqual(changedRequest.body.command_id, lostId);
+    } finally {
+      fresh.close();
+    }
+  } finally {
+    h.close();
+  }
+});
+
+test("p83_request_key_includes_execution_semantics_and_single_flight", async () => {
+  const baseCtx = {
+    ...context(),
+    version: 4,
+    cursor: { setting: "default", phase: "acquired", slot: 2, completed_slots: 2 },
+  };
+  let view = createAnalysisView(baseCtx);
+  const change = buildRecomputeChange(view, baseCtx).change;
+  const p = beginPreview(view, baseCtx);
+  view = acceptPreviewResponse(p.view, p.token, {
+    ok: true,
+    body: { category: "readout", execution: "local", preview_digest: "digest-1" },
+  }).view;
+  const key = executeRequestKey(view, change, baseCtx);
+  // Every execution semantic changes the key.
+  assert.notEqual(executeRequestKey(view, change, { ...baseCtx, version: 5 }), key);
+  assert.notEqual(
+    executeRequestKey(view, change, {
+      ...baseCtx,
+      cursor: { ...baseCtx.cursor, completed_slots: 3 },
+    }),
+    key,
+  );
+  assert.notEqual(executeRequestKey(view, change, { ...baseCtx, branch: "other" }), key);
+  assert.notEqual(executeRequestKey(view, change, { ...baseCtx, commitId: "commit-2" }), key);
+  assert.notEqual(executeRequestKey(view, { ...change, channel: "hd2" }, baseCtx), key);
+  assert.notEqual(
+    executeRequestKey(
+      view,
+      buildRecomputeChange({ ...view, bandwidthMhz: 60 }, baseCtx).change,
+      baseCtx,
+    ),
+    key,
+  );
+  const changedPreview = acceptPreviewResponse(
+    beginPreview(view, baseCtx).view,
+    beginPreview(view, baseCtx).token,
+    { ok: true, body: { category: "readout", execution: "local", preview_digest: "digest-2" } },
+  ).view;
+  assert.notEqual(executeRequestKey(changedPreview, change, baseCtx), key);
+  // Key is independent of object key order.
+  const reordered = { channel: change.channel, patch: change.patch, kind: change.kind };
+  assert.equal(executeRequestKey(view, reordered, baseCtx), key);
+
+  // Single flight: double preview/execute clicks while pending send one request.
+  const h = p83PanelHarness();
+  try {
+    let releasePreview;
+    let releaseExecute;
+    let executeCalls = 0;
+    h.setResponder(async (method, path, body) => {
+      if (method === "GET") return { ok: true, status: 200, body: { reports: [] } };
+      if (path.includes("/recompute/preview")) {
+        return new Promise((resolve) => { releasePreview = resolve; });
+      }
+      if (path.includes("/recompute/execute")) {
+        executeCalls += 1;
+        return new Promise((resolve) => { releaseExecute = resolve; });
+      }
+      return { ok: false, status: 404, body: null };
+    });
+    const p1 = h.panel.preview();
+    const p2 = h.panel.preview();
+    await Promise.resolve();
+    assert.equal(h.previews().length, 1);
+    assert.equal(await p2, null);
+    releasePreview({ ok: true, status: 200, body: p83PreviewBody("digest-1") });
+    await p1;
+    const e1 = h.panel.execute();
+    const e2 = h.panel.execute();
+    await Promise.resolve();
+    assert.equal(h.executes().length, 1);
+    assert.equal(await e2, null);
+    const commandId = h.executes()[0].body.command_id;
+    releaseExecute({
+      ok: true,
+      status: 200,
+      body: p83ExecuteReceipt(commandId).body,
+    });
+    await e1;
+    assert.equal(executeCalls, 1);
+    assert.ok(h.notice().includes(P83_COMPLETED_NOTICE));
+  } finally {
+    h.close();
+  }
 });

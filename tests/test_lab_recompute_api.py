@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -294,7 +295,11 @@ def test_old_version_conflicts_and_window_offline_report(env: Path) -> None:
     configure_default_service(store=store)
     source = {"detector": "hd", "slot_start": 2, "slot_stop": 5}
     windows = [{"name": "inner", "start_s": 10e-9, "stop_s": 30e-9}]
-    change = {"kind": "window", "feeds_control": False}
+    change = {
+        "kind": "window",
+        "feeds_control": False,
+        "windows": copy.deepcopy(windows),
+    }
     preview = _preview("p7-win", "main", {**source, "change": change})
     assert preview["execution"] == "offline_analysis"
     body = _exec_body(
@@ -1347,6 +1352,29 @@ def test_p82_feedback_change_contract(env: Path) -> None:
     assert driver_logs[0]["control_delay_s"] == pytest.approx(50e-9, abs=1e-18)
 
 
+def test_p82_control_delay_target_slot_limit_api(env: Path) -> None:
+    store, _run = _p82_change_store(env)
+    configure_default_service(store=store)
+    exp_id = "p82-change-api"
+    source = {"detector": "hd1", "slot_start": 2, "slot_stop": 4}
+    started = time.perf_counter()
+    resp = client.post(
+        f"/network/experiments/{exp_id}/branches/main/recompute/preview",
+        json={
+            **source,
+            "change": {
+                "kind": "feedback_delay",
+                "binding_id": "b_phase",
+                "value": 1e15,
+            },
+        },
+    )
+    elapsed = time.perf_counter() - started
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "target_slot_too_large"
+    assert elapsed < 2.0
+
+
 def test_p82_retry_after_report_insert_failure(env: Path) -> None:
     """P8.2: report insert failure after derived commits recovers by replay."""
     import sqlite3
@@ -1591,3 +1619,505 @@ def test_p82_retry_after_report_insert_failure(env: Path) -> None:
         assert len(lost_store.list_experiments()) == 2
     finally:
         reset_default_service()
+
+
+def test_p83_lost_reply_same_preview_reuses_result(env: Path) -> None:
+    """P8.3 A3: lost reply, unchanged re-preview and reload retry write once."""
+    from tests.test_lab_feedback_recompute import _four_setting_store, _parent_snapshot
+
+    change = {
+        "kind": "control_gain",
+        "binding_id": "b_phase",
+        "gain": 6.0,
+        "offset": 0.0,
+    }
+    source = {
+        "experiment_id": "p83-lost",
+        "branch": "main",
+        "detector": "hd1",
+        "setting": "x",
+        "slot_start": 2,
+        "slot_stop": 4,
+    }
+    command_id = "cmd-p83-lost-same"
+
+    reset_default_service()
+    try:
+        store, _run, _session = _four_setting_store(
+            env / "lost", "p83-lost", quadratures=("x", "p"), slots=6
+        )
+        service = configure_default_service(store=store)
+        parent_before = _parent_snapshot(store, "p83-lost")
+        before_experiments = sorted(
+            item["experiment_id"] for item in store.list_experiments()
+        )
+        parent_branch_id = store.get_branch("main", "p83-lost")["branch_id"]
+        assert store.list_reports("p83-lost", parent_branch_id) == []
+
+        preview1 = _preview("p83-lost", "main", {"source": source, "change": change})
+        assert preview1["execution"] == "feedback_resim"
+        assert preview1["preview_digest"]
+        assert service is not None
+        # Preview is read-only and allocates no command or report row.
+        assert sorted(
+            item["experiment_id"] for item in store.list_experiments()
+        ) == before_experiments
+        assert store.list_reports("p83-lost", parent_branch_id) == []
+
+        body = _exec_body(
+            store,
+            "p83-lost",
+            change=change,
+            source=source,
+            preview=preview1,
+            command_id=command_id,
+        )
+        # First real execution writes and commits; the page loses its reply.
+        first = _execute("p83-lost", "main", body)
+        assert first.status_code == 200, first.text
+        first_receipt = first.json()
+        assert first_receipt["status"] == "completed"
+        assert first_receipt["duplicate"] is False
+        first_detail = first_receipt["detail"]
+        derived_id = first_detail["new_experiment_id"]
+        report_id = first_detail["report_id"]
+        first_report = first_detail["report"]
+        assert first_report["recompute"]["execution"] == "feedback_resim"
+        assert len(first_report["recompute"]["optical_records"]) == 24
+        assert first_detail["category"] == "control_gain"
+
+        # The user re-previews unchanged and retries with the original command_id.
+        preview2 = _preview("p83-lost", "main", {"source": source, "change": change})
+        assert preview2["preview_digest"] == preview1["preview_digest"]
+        retry = _execute("p83-lost", "main", copy.deepcopy(body))
+        assert retry.status_code == 200, retry.text
+        retry_receipt = retry.json()
+        assert retry_receipt["status"] == "completed"
+        assert retry_receipt["duplicate"] is True
+        assert retry_receipt["detail"]["new_experiment_id"] == derived_id
+        assert retry_receipt["detail"]["report_id"] == report_id
+        assert retry_receipt["detail"]["report"] == first_report
+
+        derived_ids = [
+            item["experiment_id"]
+            for item in store.list_experiments()
+            if item["experiment_id"] != "p83-lost"
+        ]
+        assert derived_ids == [derived_id]
+        assert sorted(
+            item["experiment_id"] for item in store.list_experiments()
+        ) == sorted(before_experiments + [derived_id])
+        parent_reports = store.list_reports("p83-lost", parent_branch_id)
+        assert [item["report_id"] for item in parent_reports] == [report_id]
+        parent_after = _parent_snapshot(store, "p83-lost")
+        assert parent_after["experiment"] == parent_before["experiment"]
+        assert parent_after["branch"] == parent_before["branch"]
+        assert parent_after["lineage"] == parent_before["lineage"]
+        assert parent_after["result_count"] == parent_before["result_count"]
+        assert [item["report_id"] for item in parent_after["reports"]] == [report_id]
+
+        # Reopen the same database and retry with the same command_id again.
+        db_path = store.path
+        reset_default_service()
+        store.close()
+        reopened = ExperimentStore(db_path)
+        configure_default_service(store=reopened)
+        reopened_preview = _preview(
+            "p83-lost", "main", {"source": source, "change": change}
+        )
+        assert reopened_preview["preview_digest"] == preview1["preview_digest"]
+        reopened_resp = _execute("p83-lost", "main", copy.deepcopy(body))
+        assert reopened_resp.status_code == 200, reopened_resp.text
+        reopened_receipt = reopened_resp.json()
+        assert reopened_receipt["duplicate"] is True
+        assert reopened_receipt["detail"]["new_experiment_id"] == derived_id
+        assert reopened_receipt["detail"]["report_id"] == report_id
+        assert reopened_receipt["detail"]["report"] == first_report
+        reopened_branch_id = reopened.get_branch("main", "p83-lost")["branch_id"]
+        assert len(reopened.list_reports("p83-lost", reopened_branch_id)) == 1
+        assert sorted(
+            item["experiment_id"] for item in reopened.list_experiments()
+        ) == sorted(before_experiments + [derived_id])
+        derived_branch_id = reopened.get_branch("main", derived_id)["branch_id"]
+        assert len(
+            reopened.resolve_lineage(derived_id, derived_branch_id)["lineage"]
+        ) == 13
+
+        # Same command_id with different parameters is rejected, not merged.
+        conflicting_body = copy.deepcopy(body)
+        conflicting_body["change"] = {**change, "gain": 5.0}
+        conflict = _execute("p83-lost", "main", conflicting_body)
+        assert conflict.status_code == 409, conflict.text
+        assert conflict.json()["detail"]["code"] == "command_conflict"
+        assert len(reopened.list_reports("p83-lost", reopened_branch_id)) == 1
+        assert sorted(
+            item["experiment_id"] for item in reopened.list_experiments()
+        ) == sorted(before_experiments + [derived_id])
+
+        # Independent database with a different command_id is not merged.
+        reset_default_service()
+        reopened.close()
+        control_store, _control_run, _control_session = _four_setting_store(
+            env / "control", "p83-lost", quadratures=("x", "p"), slots=6
+        )
+        configure_default_service(store=control_store)
+        control_preview = _preview(
+            "p83-lost", "main", {"source": source, "change": change}
+        )
+        assert control_preview["preview_digest"]
+        control_body = _exec_body(
+            control_store,
+            "p83-lost",
+            change=change,
+            source=source,
+            preview=control_preview,
+            command_id="cmd-p83-control-other",
+        )
+        control_resp = _execute("p83-lost", "main", control_body)
+        assert control_resp.status_code == 200, control_resp.text
+        control_receipt = control_resp.json()
+        assert control_receipt["duplicate"] is False
+        assert control_receipt["detail"]["new_experiment_id"] != derived_id
+        assert control_receipt["detail"]["report_id"] != report_id
+        control_branch_id = control_store.get_branch("main", "p83-lost")["branch_id"]
+        assert len(control_store.list_reports("p83-lost", control_branch_id)) == 1
+        assert len(control_store.list_experiments()) == 2
+        control_retry = _execute(
+            "p83-lost", "main", copy.deepcopy(control_body)
+        )
+        assert control_retry.status_code == 200, control_retry.text
+        assert control_retry.json()["duplicate"] is True
+        assert control_retry.json()["detail"]["report_id"] == control_receipt["detail"]["report_id"]
+        assert len(control_store.list_experiments()) == 2
+        assert len(control_store.list_reports("p83-lost", control_branch_id)) == 1
+    finally:
+        reset_default_service()
+
+
+def test_recompute_retry_reconciles_report_side_effect_after_head_advances(
+    env: Path,
+) -> None:
+    store, _run = _build_engineering_store(env, exp_id="head-retry", slots=6)
+    service = configure_default_service(store=store)
+    source = {"detector": "hd", "slot_start": 4, "slot_stop": 6}
+    change = {"kind": "readout", "channel": "hd", "patch": {"bandwidth_hz": 5e7}}
+    preview = _preview("head-retry", "main", {**source, "change": change})
+    body = _exec_body(
+        store,
+        "head-retry",
+        change=change,
+        source=source,
+        preview=preview,
+        command_id="rc-head-retry",
+    )
+    original_put = store.put_command
+    state = {"failed": False}
+
+    def flaky_put(exp, branch, cmd, record, **kwargs):
+        if record.get("status") == "completed" and not state["failed"]:
+            state["failed"] = True
+            raise StoreError("storage_failure", "模拟写入失败")
+        return original_put(exp, branch, cmd, record, **kwargs)
+
+    store.put_command = flaky_put  # type: ignore[method-assign]
+    try:
+        failed = _execute("head-retry", "main", body)
+    finally:
+        store.put_command = original_put  # type: ignore[method-assign]
+    assert failed.status_code == 503, failed.text
+    branch_id = store.get_branch("main", "head-retry")["branch_id"]
+    reports = store.list_reports("head-retry", branch_id)
+    assert len(reports) == 1
+    report_id = reports[0]["report_id"]
+    old_head = _expected_head(store, "head-retry", "main")
+
+    checkpoint = service.submit_command(
+        "head-retry",
+        "main",
+        {
+            "command_id": "advance-head",
+            "op": "checkpoint",
+            "expected_head": {
+                "commit_id": old_head["commit_id"],
+                "version": old_head["version"],
+                "cursor": old_head["cursor"],
+            },
+        },
+    )
+    assert checkpoint.version == old_head["version"] + 1
+
+    retry = _execute("head-retry", "main", body)
+    assert retry.status_code == 200, retry.text
+    receipt = retry.json()
+    assert receipt["duplicate"] is True
+    assert receipt["detail"]["report_id"] == report_id
+    assert receipt["version"] == old_head["version"]
+    assert len(store.list_reports("head-retry", branch_id)) == 1
+    assert store.get_branch("main", "head-retry")["version"] == old_head["version"] + 1
+
+    conflict = _execute(
+        "head-retry",
+        "main",
+        _exec_body(
+            store,
+            "head-retry",
+            change={"kind": "readout", "channel": "hd", "patch": {"bandwidth_hz": 6e7}},
+            source=source,
+            preview=preview,
+            command_id="rc-head-retry",
+        ),
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["code"] == "command_conflict"
+
+    stale_body = _exec_body(
+        store,
+        "head-retry",
+        change=change,
+        source=source,
+        preview=preview,
+        command_id="rc-head-new",
+    )
+    stale_body["expected_head"] = {
+        "commit_id": old_head["commit_id"],
+        "version": old_head["version"],
+        "cursor": old_head["cursor"],
+    }
+    stale = _execute("head-retry", "main", stale_body)
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "head_conflict"
+
+
+def test_recompute_retry_reconciles_derived_side_effect_after_head_advances(
+    env: Path,
+) -> None:
+    store, _run = _p82_change_store(env, exp_id="head-fb", slots=6)
+    service = configure_default_service(store=store)
+    source = {
+        "experiment_id": "head-fb",
+        "branch": "main",
+        "detector": "hd1",
+        "slot_start": 2,
+        "slot_stop": 4,
+    }
+    change = {
+        "kind": "control_gain",
+        "binding_id": "b_phase",
+        "gain": 6.0,
+        "offset": 0.0,
+    }
+    preview = _preview("head-fb", "main", {"source": source, "change": change})
+    body = _exec_body(
+        store,
+        "head-fb",
+        change=change,
+        source=source,
+        preview=preview,
+        command_id="rc-head-fb",
+    )
+    original_put = store.put_command
+    state = {"failed": False}
+
+    def flaky_put(exp, branch, cmd, record, **kwargs):
+        if record.get("status") == "completed" and not state["failed"]:
+            state["failed"] = True
+            raise StoreError("storage_failure", "模拟写入失败")
+        return original_put(exp, branch, cmd, record, **kwargs)
+
+    store.put_command = flaky_put  # type: ignore[method-assign]
+    try:
+        failed = _execute("head-fb", "main", body)
+    finally:
+        store.put_command = original_put  # type: ignore[method-assign]
+    assert failed.status_code == 503, failed.text
+    derived_ids = [
+        item["experiment_id"]
+        for item in store.list_experiments()
+        if item["experiment_id"] != "head-fb"
+    ]
+    assert len(derived_ids) == 1
+    old_head = _expected_head(store, "head-fb", "main")
+    checkpoint = service.submit_command(
+        "head-fb",
+        "main",
+        {
+            "command_id": "advance-head-fb",
+            "op": "checkpoint",
+            "expected_head": {
+                "commit_id": old_head["commit_id"],
+                "version": old_head["version"],
+                "cursor": old_head["cursor"],
+            },
+        },
+    )
+    assert checkpoint.version == old_head["version"] + 1
+    retry = _execute("head-fb", "main", body)
+    assert retry.status_code == 200, retry.text
+    receipt = retry.json()
+    assert receipt["duplicate"] is True
+    assert receipt["detail"]["new_experiment_id"] == derived_ids[0]
+    assert receipt["version"] == old_head["version"]
+    assert len(store.list_experiments()) == 2
+    branch_id = store.get_branch("main", "head-fb")["branch_id"]
+    assert len(store.list_reports("head-fb", branch_id)) == 1
+
+
+def test_window_preview_rejects_invalid_windows_api(env: Path) -> None:
+    reset_default_service()
+    store, _run = _build_engineering_store(env, exp_id="p7-wincheck", slots=6)
+    configure_default_service(store=store)
+    source = {"detector": "hd", "slot_start": 4, "slot_stop": 6}
+    legal = {
+        "kind": "window",
+        "windows": [{"name": "inner", "start_s": 10e-9, "stop_s": 30e-9}],
+    }
+    legal_resp = client.post(
+        "/network/experiments/p7-wincheck/branches/main/recompute/preview",
+        json={**source, "change": legal},
+    )
+    assert legal_resp.status_code == 200, legal_resp.text
+    assert legal_resp.json()["execution"] == "offline_analysis"
+    before_branch = store.get_branch("main", "p7-wincheck")
+    before_experiments = sorted(item["experiment_id"] for item in store.list_experiments())
+    offline_cases = [
+        ({"kind": "window"}, "invalid_windows"),
+        ({"kind": "window", "windows": []}, "invalid_windows"),
+        (
+            {
+                "kind": "window",
+                "windows": [{"name": "inner", "start_s": 30e-9, "stop_s": 10e-9}],
+            },
+            "invalid_window",
+        ),
+        (
+            {
+                "kind": "window",
+                "windows": [
+                    {"name": "inner", "start_s": 10e-9, "stop_s": PERIOD + 1e-9}
+                ],
+            },
+            "invalid_window",
+        ),
+        (
+            {
+                "kind": "window",
+                "windows": [{"name": "inner", "start_s": -1e-9, "stop_s": 10e-9}],
+            },
+            "invalid_window",
+        ),
+    ]
+    for change, code in offline_cases:
+        resp = client.post(
+            "/network/experiments/p7-wincheck/branches/main/recompute/preview",
+            json={**source, "change": change},
+        )
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == code
+        assert store.get_branch("main", "p7-wincheck") == before_branch
+        assert sorted(item["experiment_id"] for item in store.list_experiments()) == (
+            before_experiments
+        )
+
+    fb_store, _fb_run = _p82_change_store(env, exp_id="p82-wincheck", slots=8)
+    reset_default_service()
+    configure_default_service(store=fb_store)
+    fb_source = {"detector": "hd1", "slot_start": 2, "slot_stop": 4}
+    legal_fb = {
+        "kind": "window",
+        "windows": [
+            {"name": "full", "start_s": 0.0, "stop_s": 30e-9, "integration": "rectangular"}
+        ],
+    }
+    fb_legal = client.post(
+        "/network/experiments/p82-wincheck/branches/main/recompute/preview",
+        json={**fb_source, "change": legal_fb},
+    )
+    assert fb_legal.status_code == 200, fb_legal.text
+    assert fb_legal.json()["preview_kind"] == "feedback_resim"
+    offline_inner = {
+        "kind": "window",
+        "windows": [
+            {
+                "name": "inner",
+                "start_s": 10e-9,
+                "stop_s": 30e-9,
+                "integration": "rectangular",
+            }
+        ],
+    }
+    fb_offline_ok = client.post(
+        "/network/experiments/p82-wincheck/branches/main/recompute/preview",
+        json={**fb_source, "change": offline_inner},
+    )
+    assert fb_offline_ok.status_code == 200, fb_offline_ok.text
+    assert fb_offline_ok.json()["execution"] == "offline_analysis"
+    before_fb_experiments = sorted(
+        item["experiment_id"] for item in fb_store.list_experiments()
+    )
+    before_fb_branches = sorted(
+        item["branch"] for item in fb_store.list_branches("p82-wincheck")
+    )
+    fb_cases = [
+        ({"kind": "feedback_window", "binding_id": "b_phase"}, "missing_field"),
+        (
+            {"kind": "feedback_window", "binding_id": "b_phase", "windows": []},
+            "invalid_windows",
+        ),
+        (
+            {
+                "kind": "feedback_window",
+                "binding_id": "b_phase",
+                "windows": [{"name": "full", "start_s": 30e-9, "stop_s": 10e-9}],
+            },
+            "invalid_window",
+        ),
+        (
+            {
+                "kind": "feedback_window",
+                "binding_id": "b_phase",
+                "windows": [
+                    {"name": "full", "start_s": 0.0, "stop_s": PERIOD + 1e-9}
+                ],
+            },
+            "invalid_window",
+        ),
+        (
+            {
+                "kind": "feedback_window",
+                "binding_id": "b_phase",
+                "windows": [{"name": "full", "start_s": -1e-9, "stop_s": 10e-9}],
+            },
+            "invalid_window",
+        ),
+        ({"kind": "window", "windows": []}, "invalid_windows"),
+        (
+            {
+                "kind": "window",
+                "windows": [{"name": "inner", "start_s": 30e-9, "stop_s": 10e-9}],
+            },
+            "invalid_window",
+        ),
+        (
+            {
+                "kind": "window",
+                "windows": [
+                    {"name": "inner", "start_s": 0.0, "stop_s": PERIOD + 1e-9}
+                ],
+            },
+            "invalid_window",
+        ),
+    ]
+    for change, code in fb_cases:
+        resp = client.post(
+            "/network/experiments/p82-wincheck/branches/main/recompute/preview",
+            json={**fb_source, "change": change},
+        )
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == code
+        assert sorted(item["experiment_id"] for item in fb_store.list_experiments()) == (
+            before_fb_experiments
+        )
+        assert (
+            sorted(item["branch"] for item in fb_store.list_branches("p82-wincheck"))
+            == before_fb_branches
+        )

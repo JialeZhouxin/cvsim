@@ -21,6 +21,8 @@ import {
   contextKey,
   coverageSummary,
   createAnalysisView,
+  EXECUTE_COMPLETED_NOTICE,
+  executeRequestKey,
   flattenReportRows,
   formatDifference,
   formatNs,
@@ -34,6 +36,7 @@ import {
   reportTableStats,
   reportToCsv,
   reportToExportJson,
+  resolveExecuteCommand,
   selectionSummary,
   sToNs,
   syncAnalysisContext,
@@ -314,6 +317,33 @@ export function initAnalysisPanel({
     }
   }
 
+  const NUMERIC_RECOMPUTE_FIELDS = new Set(["bandwidthMhz", "policyGain", "policyOffset"]);
+
+  function sameInputValue(current, next, numeric = false) {
+    if (typeof current === "boolean" || typeof next === "boolean") {
+      return Boolean(current) === Boolean(next);
+    }
+    const a = String(current ?? "").trim();
+    const b = String(next ?? "").trim();
+    if (a === b) return true;
+    if (numeric && a !== "" && b !== "") {
+      const na = Number(a);
+      const nb = Number(b);
+      return Number.isFinite(na) && Number.isFinite(nb) && na === nb;
+    }
+    return false;
+  }
+
+  function changedFields(patch) {
+    const changed = {};
+    for (const [key, value] of Object.entries(patch)) {
+      if (!sameInputValue(view[key], value, NUMERIC_RECOMPUTE_FIELDS.has(key))) {
+        changed[key] = value;
+      }
+    }
+    return changed;
+  }
+
   function invalidateSelection(patch) {
     view = {
       ...view,
@@ -324,6 +354,7 @@ export function initAnalysisPanel({
       previewPending: false,
       previewContextKey: null,
       executePending: false,
+      executedRequestKey: null,
     };
     pendingExecute = null;
     return view;
@@ -339,12 +370,21 @@ export function initAnalysisPanel({
         id: `analysis-window-remove-${index}`, type: "button", class: "btn btn--ghost btn--small",
       }, "移除");
       const sync = () => {
-        windowRows[index] = {
-          ...windowRows[index],
+        const current = windowRows[index];
+        const next = {
+          ...current,
           name: nameInput.value.trim(),
           start_ns: Number(startInput.value),
           stop_ns: Number(stopInput.value),
         };
+        if (
+          sameInputValue(current.name, next.name)
+          && sameInputValue(current.start_ns, next.start_ns, true)
+          && sameInputValue(current.stop_ns, next.stop_ns, true)
+        ) {
+          return;
+        }
+        windowRows[index] = next;
         invalidateSelection({ windows: windowRows.map((w) => ({ ...w })), preview: null, previewStale: false });
         renderSelection();
       };
@@ -369,14 +409,22 @@ export function initAnalysisPanel({
     });
   }
 
+  function currentExecuteKey() {
+    const builtChange = buildRecomputeChange(view, context());
+    return builtChange.ok ? executeRequestKey(view, builtChange.change, context()) : null;
+  }
+
   function renderPreview() {
     previewNode.textContent = previewText(view.preview);
     const hasPreview = Boolean(view.preview?.preview_digest) && !view.previewStale;
-    executeBtn.disabled = !hasPreview || view.executePending || view.previewPending;
-    executeBtn.title = hasPreview
-      ? ""
-      : (view.previewStale ? "预览已过期，请重新预览" : "请先执行重算预览");
-    previewBtn.disabled = view.previewPending;
+    const executed = Boolean(view.executedRequestKey && view.executedRequestKey === currentExecuteKey());
+    executeBtn.disabled = !hasPreview || view.executePending || view.previewPending || executed;
+    executeBtn.title = executed
+      ? EXECUTE_COMPLETED_NOTICE
+      : hasPreview
+        ? ""
+        : (view.previewStale ? "预览已过期，请重新预览" : "请先执行重算预览");
+    previewBtn.disabled = view.previewPending || view.executePending;
     const child = view.childBranch || view.childExperiment;
     openChildBtn.hidden = !child;
     if (view.childBranch) openChildBtn.title = `打开子分支 ${view.childBranch.branch}`;
@@ -805,6 +853,7 @@ export function initAnalysisPanel({
   }
 
   async function onPreview() {
+    if (view.previewPending || view.executePending) return null;
     const ctx = context();
     const builtChange = buildRecomputeChange(view, ctx);
     if (!builtChange.ok) {
@@ -820,16 +869,23 @@ export function initAnalysisPanel({
     }
     const started = beginPreview(view, ctx);
     view = started.view;
-    pendingExecute = null;
     renderSelection();
     const result = await api("POST", built.path, built.body);
     const accepted = acceptPreviewResponse(view, started.token, result);
     view = accepted.view;
+    if (
+      accepted.accepted
+      && view.executedRequestKey
+      && view.executedRequestKey === executeRequestKey(view, builtChange.change, ctx)
+    ) {
+      view = { ...view, notice: EXECUTE_COMPLETED_NOTICE };
+    }
     renderSelection();
     return { builtChange, built, result, accepted };
   }
 
   async function onExecute() {
+    if (view.executePending || view.previewPending) return null;
     const ctx = context();
     const builtChange = buildRecomputeChange(view, ctx);
     if (!builtChange.ok) {
@@ -846,21 +902,29 @@ export function initAnalysisPanel({
       commit_id: ctx.commitId,
     };
     if (!source.detector) delete source.detector;
-    const executeKey = JSON.stringify([builtChange.change, view.preview?.preview_digest, ctx.experimentId, ctx.branch, ctx.commitId]);
-    if (!pendingExecute || pendingExecute.key !== executeKey) {
-      executeCounter += 1;
-      pendingExecute = {
-        key: executeKey,
-        commandId: `ui-recompute-${pageNonce}-${executeCounter}`,
-      };
+    const preflight = buildExecuteCommand(view, ctx, builtChange.change, "__preflight__", source);
+    if (!preflight.ok) {
+      view = { ...view, error: preflight.error, notice: preflight.error };
+      renderSelection();
+      return null;
     }
-    const built = buildExecuteCommand(view, ctx, builtChange.change, pendingExecute.commandId, source);
+    const resolved = resolveExecuteCommand(view, ctx, builtChange.change, pendingExecute, () => {
+      executeCounter += 1;
+      return `ui-recompute-${pageNonce}-${executeCounter}`;
+    });
+    if (!resolved.ok) {
+      view = { ...view, notice: resolved.error };
+      renderSelection();
+      return null;
+    }
+    const built = buildExecuteCommand(view, ctx, builtChange.change, resolved.pendingExecute.commandId, source);
     if (!built.ok) {
       view = { ...view, error: built.error, notice: built.error };
       renderSelection();
       return null;
     }
-    const started = beginExecute(view, ctx);
+    pendingExecute = resolved.pendingExecute;
+    const started = beginExecute(view, ctx, pendingExecute.key);
     view = started.view;
     renderSelection();
     const result = await api("POST", built.path, built.body);
@@ -1027,11 +1091,14 @@ export function initAnalysisPanel({
   }
 
   function changeUpdated(patch) {
-    invalidateSelection({ ...patch, preview: null, previewStale: false, notice: "变更参数已修改，请重新预览" });
+    const changed = changedFields(patch);
+    if (!Object.keys(changed).length) return;
+    invalidateSelection({ ...changed, preview: null, previewStale: false, notice: "变更参数已修改，请重新预览" });
     renderSelection();
   }
 
   detectorSelect.addEventListener("change", () => {
+    if (sameInputValue(view.detector, detectorSelect.value)) return;
     reportLoadToken += 1;
     reportOpenToken += 1;
     compareToken += 1;
@@ -1050,11 +1117,15 @@ export function initAnalysisPanel({
     renderSelection();
   });
   slotStartInput.addEventListener("input", () => {
-    invalidateSelection({ slotStart: slotStartInput.value, preview: null, previewStale: false });
+    const changed = changedFields({ slotStart: slotStartInput.value });
+    if (!Object.keys(changed).length) return;
+    invalidateSelection({ ...changed, preview: null, previewStale: false });
     renderSelection();
   });
   slotStopInput.addEventListener("input", () => {
-    invalidateSelection({ slotStop: slotStopInput.value, preview: null, previewStale: false });
+    const changed = changedFields({ slotStop: slotStopInput.value });
+    if (!Object.keys(changed).length) return;
+    invalidateSelection({ ...changed, preview: null, previewStale: false });
     renderSelection();
   });
   addWindowBtn.addEventListener("click", () => {
@@ -1070,6 +1141,7 @@ export function initAnalysisPanel({
   exportJsonBtn.addEventListener("click", () => onExport("json"));
   exportCsvBtn.addEventListener("click", () => onExport("csv"));
   changeKindSelect.addEventListener("change", () => {
+    if (changeKindSelect.value === view.changeKind) return;
     invalidateSelection({
       changeKind: changeKindSelect.value,
       preview: null,
