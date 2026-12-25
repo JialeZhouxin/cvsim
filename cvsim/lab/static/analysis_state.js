@@ -287,6 +287,31 @@ export function beginRequest(view, ctx) {
   };
 }
 
+function ignoredResponse(view, token, kind) {
+  const justSwitched = token && token.contextKey !== view.contextKey
+    && view.resultEpoch === token.resultEpoch + 1 && !view.error && !view.branchComparePending;
+  return {
+    accepted: false,
+    late: true,
+    view: {
+      ...view,
+      staleIgnored: view.staleIgnored + 1,
+      ...(justSwitched ? { notice: `忽略迟到的旧分支/旧${kind}响应，当前选择未被覆盖` } : {}),
+    },
+  };
+}
+
+export function validReportBody(report) {
+  const records = (items) => Array.isArray(items) && items.every(isPlainObject);
+  return isPlainObject(report)
+    && records(report.rows)
+    && report.rows.every((row) => records(row.windows))
+    && (report.windows == null || records(report.windows))
+    && (report.missing == null || records(report.missing))
+    && (report.comparison == null || (isPlainObject(report.comparison)
+      && (report.comparison.rows == null || records(report.comparison.rows))));
+}
+
 export function acceptAnalysisResponse(view, token, result) {
   if (
     !token
@@ -295,24 +320,7 @@ export function acceptAnalysisResponse(view, token, result) {
     || view.requestContextKey !== token.contextKey
     || token.resultEpoch !== view.resultEpoch
   ) {
-    const hasNewerState = Boolean(
-      view.report
-      || view.execution
-      || view.childBranch
-      || view.childExperiment
-      || view.pending
-      || view.previewPending
-      || view.executePending,
-    );
-    return {
-      accepted: false,
-      late: true,
-      view: {
-        ...view,
-        staleIgnored: view.staleIgnored + 1,
-        ...(hasNewerState ? {} : { notice: "忽略迟到的旧分支/旧请求响应；当前选择未被覆盖" }),
-      },
-    };
+    return ignoredResponse(view, token, "请求");
   }
   if (!result?.ok) {
     const detail = result?.body?.detail;
@@ -326,7 +334,7 @@ export function acceptAnalysisResponse(view, token, result) {
     };
   }
   const report = result.body;
-  if (!isPlainObject(report) || !nonEmptyString(report.report_id)) {
+  if (!validReportBody(report) || !nonEmptyString(report.report_id)) {
     const text = "响应缺少有效报告";
     return {
       accepted: false,
@@ -613,6 +621,7 @@ export function beginPreview(view, ctx) {
       pending: false,
       requestContextKey: null,
       previewPending: true,
+      branchComparePending: false,
       previewContextKey: contextKey(ctx),
       previewStale: false,
       resultPrevious: hasDisplayedRecompute ? true : view.resultPrevious,
@@ -685,24 +694,7 @@ export function acceptPreviewResponse(view, token, result) {
     || view.previewContextKey !== token.contextKey
     || token.resultEpoch !== view.resultEpoch
   ) {
-    const hasNewerState = Boolean(
-      view.report
-      || view.execution
-      || view.childBranch
-      || view.childExperiment
-      || view.pending
-      || view.previewPending
-      || view.executePending,
-    );
-    return {
-      accepted: false,
-      late: true,
-      view: {
-        ...view,
-        staleIgnored: view.staleIgnored + 1,
-        ...(hasNewerState ? {} : { notice: "忽略迟到的旧分支/旧预览响应；当前选择未被覆盖" }),
-      },
-    };
+    return ignoredResponse(view, token, "预览");
   }
   if (!result?.ok) {
     const detail = detailText(result);
@@ -827,6 +819,7 @@ function validateCompletedReceipt(receipt, commandId, change, preview) {
   if (report.report_id !== detail.report_id) {
     return { kind: "unknown", reason: "report_id_mismatch" };
   }
+  if (!validReportBody(report)) return { kind: "unknown", reason: "invalid_report" };
   if (
     isPlainObject(report.execution)
     && "command_id" in report.execution
@@ -977,7 +970,7 @@ export function replaceDisplayedResult(view, result) {
       ...view,
       resultSource: null,
       resultPrevious: false,
-      executePending: view.executePending,
+      executePending: false,
       execution: null,
       executedRequestKey: null,
       report: null,

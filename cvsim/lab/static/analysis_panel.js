@@ -43,6 +43,7 @@ import {
   selectionSummary,
   sToNs,
   syncAnalysisContext,
+  validReportBody,
   validityText,
 } from "./analysis_state.js";
 import {
@@ -1123,6 +1124,8 @@ export function initAnalysisPanel({
     if (accepted.accepted) {
       const requestKey = executeRequestKey(view, builtChange.change, ctx);
       const record = executeRecords.get(requestKey);
+      // 只有重新预览同一请求，才允许在途回执重新接管当前显示。
+      if (record?.status === "inflight") record.previewEpoch = view.resultEpoch;
       if (record && record.status === "completed" && record.receipt) {
         view = applyCompletedReceipt(view, requestKey, record.receipt);
         reportLoadToken += 1;
@@ -1231,8 +1234,9 @@ export function initAnalysisPanel({
         && view.requestContextKey === started.token.contextKey
         && currentCtxKey === started.token.contextKey
         && started.token.resultEpoch === view.resultEpoch;
-      const sameRequestNow = Boolean(currentKey && currentKey === key && hasValidPreview);
-      if (tokenCurrent || sameRequestNow) {
+      const sameRequestNow = currentKey === key && hasValidPreview
+        && currentCtxKey === started.token.contextKey && view.contextKey === currentCtxKey;
+      if (tokenCurrent || (sameRequestNow && record.previewEpoch === view.resultEpoch)) {
         if (outcome.kind === "success" || outcome.kind === "rejected") {
           const base = tokenCurrent
             ? view
@@ -1276,6 +1280,7 @@ export function initAnalysisPanel({
         view = {
           ...view,
           staleIgnored: (view.staleIgnored || 0) + 1,
+          ...(sameRequestNow && outcome.kind === "rejected" ? { previewStale: true } : {}),
         };
         accepted = { accepted: false, late: true };
       }
@@ -1379,13 +1384,9 @@ export function initAnalysisPanel({
     const outerId = body.report_id;
     if (typeof outerId !== "string" || !outerId) return fail("响应缺少报告标识");
     if (outerId !== reportId) return fail(`报告标识不符：请求 ${reportId}，返回 ${outerId}`);
-    const report = body.report;
-    if (!isPlainRecord(report)) return fail("响应缺少有效报告");
-    if (report.report_id === undefined || report.report_id === null) {
-      if (!isPlainRecord(report.source) && !Array.isArray(report.rows)) {
-        return fail("响应缺少有效报告");
-      }
-    } else if (typeof report.report_id !== "string" || !report.report_id) {
+    if (!validReportBody(body.report)) return fail("响应缺少有效报告");
+    const report = { ...body.report, report_id: body.report.report_id ?? outerId };
+    if (typeof report.report_id !== "string" || !report.report_id) {
       return fail("响应缺少有效报告");
     } else if (report.report_id !== reportId) {
       return fail(`报告标识不符：请求 ${reportId}，报告为 ${report.report_id}`);

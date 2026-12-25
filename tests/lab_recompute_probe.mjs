@@ -1468,10 +1468,18 @@ try {
 
   const p84Snapshot = async (expId) => {
     const detail = await serverGet(`/network/experiments/${expId}`);
-    const main = (detail.body?.branches || []).find((b) => b.branch === "main") || (detail.body?.branches || [])[0] || {};
+    const main = detail.body?.branches?.find((b) => b.branch === "main");
+    if (detail.status !== 200 || detail.body?.experiment_id !== expId || !main?.commit_id) {
+      throw new Error(`Invalid experiment snapshot: ${expId} (HTTP ${detail.status})`);
+    }
     const results = await serverGet(`/network/experiments/${expId}/branches/main/results?limit=1000`);
     const reports = await serverGet(`/network/experiments/${expId}/branches/main/recompute/reports`);
-    const rows = results.body?.rows || [];
+    if (results.status !== 200 || !Array.isArray(results.body?.rows)
+      || reports.status !== 200 || !Array.isArray(reports.body?.reports)
+      || reports.body.reports.some((r) => !r?.report_id)) {
+      throw new Error(`Invalid results or reports: ${expId} (HTTP ${results.status}/${reports.status})`);
+    }
+    const rows = results.body.rows;
     return {
       commit_id: main.commit_id ?? null,
       version: main.version ?? null,
@@ -1503,7 +1511,10 @@ try {
 
   const p84AllExperimentIds = async () => {
     const list = await serverGet("/network/experiments");
-    return (list.body?.experiments || []).map((item) => item.experiment_id).sort();
+    if (list.status !== 200 || !Array.isArray(list.body?.experiments) || !list.body.experiments.length) {
+      throw new Error(`Invalid experiment list (HTTP ${list.status})`);
+    }
+    return list.body.experiments.map((item) => item.experiment_id).sort();
   };
 
   const p84SetReadout = async () => {
@@ -2961,6 +2972,10 @@ try {
     for (const rid of snap.report_ids) {
       const resp = await serverGet(`/network/experiments/${expId}/branches/main/recompute/reports/${rid}`);
       const report = resp.body?.report ?? null;
+      if (resp.status !== 200 || resp.body?.experiment_id !== expId || resp.body?.report_id !== rid
+        || report?.report_id !== rid || !Array.isArray(report.rows)) {
+        throw new Error(`Invalid saved report: ${expId}/${rid} (HTTP ${resp.status})`);
+      }
       hashes[rid] = crypto.createHash("sha256").update(JSON.stringify(report)).digest("hex");
     }
     return hashes;
@@ -2970,6 +2985,10 @@ try {
     for (const id of ids) {
       const resp = await serverGet(`/network/experiments/${id}`);
       const meta = resp.body?.metadata || {};
+      if (resp.status !== 200 || resp.body?.experiment_id !== id || !meta.source_command_id
+        || !meta.parent?.experiment_id || !meta.parent.commit_id) {
+        throw new Error(`Missing derived experiment provenance: ${id} (HTTP ${resp.status})`);
+      }
       out[id] = {
         source_command_id: meta.source_command_id ?? null,
         request_digest: meta.request_digest ?? null,

@@ -4299,6 +4299,160 @@ test("p86_history_after_execute", async () => {
   }
 });
 
+for (const source of ["offline", "history"]) {
+  for (const order of ["read-first", "execute-first"]) {
+    for (const outcome of ["success", "rejected", "unknown"]) {
+      test(`p86_review_late_execute ${source} ${order} ${outcome}`, async () => {
+        const h = p83PanelHarness();
+        const exec = p84Deferred();
+        const read = p84Deferred();
+        const report = p85Report("report-new-source");
+        const base = p86Responder({ execute: () => exec.promise });
+        h.setResponder((method, path, body) => {
+          if (path.endsWith("/analysis/windows") || path.endsWith("/reports/report-new-source")) {
+            return read.promise;
+          }
+          return base(method, path, body);
+        });
+        try {
+          await h.panel.preview();
+          const executing = h.panel.execute();
+          const command = h.executes()[0].body.command_id;
+          h.dom.byId("analysis-report-select").value = report.report_id;
+          const reading = source === "offline" ? h.panel.runAnalysis() : h.panel.openReport();
+          const finishRead = async () => {
+            const body = source === "offline" ? report : { report_id: report.report_id, report };
+            read.resolve({ ok: true, status: 200, body });
+            await reading;
+          };
+          if (order === "read-first") await finishRead();
+          const notice = h.notice();
+          const rejected = { ok: false, status: 409, body: { detail: { code: "command_conflict" } } };
+          exec.resolve(outcome === "success" ? p86AReceipt(command, "report-A")
+            : outcome === "unknown" ? p83NetworkError() : rejected);
+          await executing;
+          assert.equal(h.notice(), notice);
+          if (order === "execute-first") await finishRead();
+          const v = h.panel.getView();
+          assert.equal(v.resultSource, source);
+          assert.equal(v.report.report_id, report.report_id);
+          assert.equal(v.childExperiment, null);
+          assert.equal(v.pending || v.executePending, false);
+          assert.equal(h.executes().length, 1);
+          if (outcome === "success") {
+            await h.panel.preview();
+            assert.equal(h.panel.getView().report.report_id, "report-A");
+            assert.equal(h.executes().length, 1);
+          } else if (outcome === "rejected") {
+            assert.equal(h.executeDisabled(), true);
+            await h.panel.preview();
+            assert.equal(h.executeDisabled(), false);
+          } else {
+            await h.panel.execute();
+            assert.equal(h.executes()[1].body.command_id, command);
+          }
+        } finally {
+          exec.resolve(p83NetworkError());
+          read.resolve({ ok: false, status: 404 });
+          await p86Settle();
+          h.close();
+        }
+      });
+    }
+  }
+}
+
+test("p86_review_preserve_history_notice", async () => {
+  for (const start of ["preview", "runAnalysis"]) {
+    for (const readFirst of [true, false]) {
+      const h = p83PanelHarness();
+      const old = p84Deferred();
+      const history = p84Deferred();
+      try {
+        h.setResponder((method) => method === "POST" ? old.promise : history.promise);
+        const pending = h.panel[start]();
+        h.dom.byId("analysis-report-select").value = "missing";
+        const opening = h.panel.openReport();
+        const fail = async () => {
+          history.resolve({ ok: false, status: 404, body: { detail: "not found" } });
+          await opening;
+        };
+        if (readFirst) await fail();
+        const notice = h.notice();
+        old.resolve(p83NetworkError());
+        await pending;
+        assert.equal(h.notice(), notice);
+        if (!readFirst) await fail();
+        assert.match(h.notice(), /重新打开报告失败/);
+      } finally {
+        h.close();
+      }
+    }
+  }
+});
+
+test("p86_review_invalid_reports", async () => {
+  for (const fields of [{}, { rows: {} }, { rows: [null] }, { rows: [{ windows: {} }] },
+    { rows: [], windows: {} }, { rows: [], missing: [null] }, { rows: [], comparison: { rows: {} } }]) {
+    const h = p83PanelHarness();
+    try {
+      const report = { report_id: "invalid", ...fields };
+      const receipt = p83ExecuteReceipt("invalid-body");
+      receipt.body.detail = { report_id: report.report_id, report };
+      assert.equal(classifyExecuteResult(receipt, "invalid-body", { kind: "readout" }).kind, "unknown");
+      h.setResponder((method) => ({ ok: true, status: 200,
+        body: method === "GET" ? { report_id: "invalid", report } : report }));
+      await h.panel.runAnalysis();
+      assert.match(h.notice(), /离线分析失败/);
+      assert.equal(h.panel.getView().report, null);
+      h.dom.byId("analysis-report-select").value = "invalid";
+      await h.panel.openReport();
+      assert.match(h.notice(), /重新打开报告失败/);
+      assert.equal(h.panel.getView().report, null);
+    } finally {
+      h.close();
+    }
+  }
+});
+
+test("p86_review_legacy_export_id", async () => {
+  const downloads = [];
+  const h = p83PanelHarness({}, { download: (text, name, type) => downloads.push({ text, name, type }) });
+  try {
+    const report = p85Report("old-H");
+    delete report.report_id;
+    h.setResponder(() => ({ ok: true, status: 200, body: { report_id: "old-H", report } }));
+    h.dom.byId("analysis-report-select").value = "old-H";
+    await h.panel.openReport();
+    assert.equal(h.dom.byId("analysis-result-source").dataset.reportId, "old-H");
+    assert.equal(p85Exports(h, downloads).json.report_id, "old-H");
+    assert.equal(report.report_id, undefined);
+  } finally {
+    h.close();
+  }
+});
+
+test("p86_review_preview_cancels_pending_compare", async () => {
+  const h = p83PanelHarness({ branches: ["main", "child"] });
+  const gate = p84Deferred();
+  const base = p86Responder();
+  try {
+    h.setResponder((method, path, body) => path.includes("/compare") ? gate.promise : base(method, path, body));
+    h.dom.byId("analysis-compare-branch").value = "child";
+    const comparing = h.panel.compareBranches();
+    assert.equal(h.panel.getView().branchComparePending, true);
+    await h.panel.preview();
+    const notice = h.notice();
+    gate.resolve({ ok: true, body: p85Report("old").comparison });
+    await comparing;
+    assert.equal(h.panel.getView().branchComparePending, false);
+    assert.equal(h.panel.getView().branchComparison, null);
+    assert.equal(h.notice(), notice);
+  } finally {
+    h.close();
+  }
+});
+
 test("p86_late_result_sources", async () => {
   // 1. Suspended history read released after a newer offline result.
   {
