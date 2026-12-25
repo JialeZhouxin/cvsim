@@ -7,6 +7,7 @@ import {
   acceptAnalysisResponse,
   acceptExecuteResponse,
   acceptPreviewResponse,
+  applyCompletedReceipt,
   beginExecute,
   beginPreview,
   beginRequest,
@@ -16,6 +17,7 @@ import {
   buildPreviewRequest,
   buildRecomputeChange,
   buildReportsRequest,
+  classifyExecuteResult,
   comparisonRows,
   comparisonSummaryText,
   contextKey,
@@ -36,6 +38,7 @@ import {
   reportTableStats,
   reportToCsv,
   reportToExportJson,
+  replaceDisplayedResult,
   resolveExecuteCommand,
   selectionSummary,
   sToNs,
@@ -116,7 +119,12 @@ export function initAnalysisPanel({
   let windowRows = view.windows.map((w) => ({ ...w }));
   const pageNonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   let executeCounter = 0;
-  let pendingExecute = null;
+  // P8.4: keyed by the full execute request key, not by a single pending slot.
+  // Editing parameters can invalidate the preview but must not forget which
+  // command ids were sent, confirmed, or still await a reply.
+  const executeRecords = new Map();
+  let executeSendCounter = 0;
+  let activeExecuteSendId = null;
   let reportLoadToken = 0;
   let reportOpenToken = 0;
   let compareToken = 0;
@@ -137,6 +145,7 @@ export function initAnalysisPanel({
   const addWindowBtn = h("button", { id: "analysis-add-window-btn", type: "button", class: "btn btn--ghost btn--small" }, "添加窗口");
   const selectionNode = h("div", { id: "analysis-selection", class: "exp-detail mono small" }, "");
   const noticeNode = h("div", { id: "analysis-notice", class: "status exp-notice", role: "status", "aria-live": "polite" });
+  const resultSourceNode = h("div", { id: "analysis-result-source", class: "status exp-result-source", role: "status", "aria-live": "polite" });
   const coverageNode = h("pre", { id: "analysis-coverage", class: "exp-detail mono small analysis-coverage" }, "");
   const summaryNode = h("div", { id: "analysis-summary", class: "hint small" }, "");
   const tableNode = h("div", { id: "analysis-table", class: "table-wrap analysis-table" });
@@ -195,6 +204,7 @@ export function initAnalysisPanel({
   const reportSelect = h("select", { id: "analysis-report-select", class: "select mono" },
     h("option", { value: "" }, "选择已保存报告重新打开"),
   );
+  const reloadReportsBtn = btn("analysis-reload-reports-btn", "刷新报告列表");
   const timelineSummary = h("pre", { id: "analysis-timeline-summary", class: "exp-detail mono small" }, "尚无信号时间线");
   const timelineDetail = h("pre", { id: "analysis-timeline-detail", class: "exp-detail mono small" }, "点击指令可定位来源窗口与受控器件");
   const timelineTable = h("div", { id: "analysis-timeline-table", class: "table-wrap analysis-table" });
@@ -217,6 +227,7 @@ export function initAnalysisPanel({
       h("div", { class: "exp-row" },
         originalBtn, runBtn, recomputeBtn, exportJsonBtn, exportCsvBtn),
       noticeNode,
+      resultSourceNode,
       h("div", { class: "analysis-grid" },
         h("div", {}, h("h4", { class: "section-title" }, "来源与覆盖率"), coverageNode),
         h("div", {}, h("h4", { class: "section-title" }, "统计"), summaryNode),
@@ -253,6 +264,7 @@ export function initAnalysisPanel({
           h("label", { class: "field exp-field" },
             h("span", { class: "field__label" }, "对比分支"), compareBranchSelect),
           compareBtn,
+          reloadReportsBtn,
         ),
         configDiffNode,
         compareSummaryNode,
@@ -345,6 +357,9 @@ export function initAnalysisPanel({
   }
 
   function invalidateSelection(patch) {
+    const keepsDisplayed = !("report" in patch) && !("selectedReportId" in patch);
+    const hasRecomputeResult = view.resultSource === "recompute"
+      && Boolean(view.report || view.execution || view.childBranch || view.childExperiment);
     view = {
       ...view,
       ...patch,
@@ -354,9 +369,17 @@ export function initAnalysisPanel({
       previewPending: false,
       previewContextKey: null,
       executePending: false,
-      executedRequestKey: null,
+      ...(keepsDisplayed
+        ? (hasRecomputeResult ? { resultPrevious: true } : {})
+        : {
+          resultSource: null,
+          resultPrevious: false,
+          execution: null,
+          executedRequestKey: null,
+          childBranch: null,
+          childExperiment: null,
+        }),
     };
-    pendingExecute = null;
     return view;
   }
 
@@ -414,21 +437,149 @@ export function initAnalysisPanel({
     return builtChange.ok ? executeRequestKey(view, builtChange.change, context()) : null;
   }
 
+  function executeDecision() {
+    const ctx = context();
+    const builtChange = buildRecomputeChange(view, ctx);
+    if (!builtChange.ok) {
+      return {
+        ok: false,
+        state: "invalid_change",
+        ctx,
+        builtChange,
+        error: builtChange.error,
+        key: null,
+        record: null,
+      };
+    }
+    const change = builtChange.change;
+    const key = executeRequestKey(view, change, ctx);
+    const record = executeRecords.get(key) || null;
+    const hasPreview = Boolean(view.preview?.preview_digest) && !view.previewStale;
+    const preflight = buildExecuteCommand(view, ctx, change, "__preflight__");
+    if (!preflight.ok) {
+      const state = preflight.error === EXECUTE_COMPLETED_NOTICE
+        ? "completed"
+        : (view.previewStale ? "stale" : (hasPreview ? "invalid_context" : "no_preview"));
+      return {
+        ok: false,
+        state,
+        ctx,
+        builtChange,
+        change,
+        key,
+        record,
+        error: preflight.error,
+        preflight,
+      };
+    }
+    if (
+      (record && record.status === "completed")
+      || (view.executedRequestKey && view.executedRequestKey === key)
+    ) {
+      return {
+        ok: false,
+        state: "completed",
+        ctx,
+        builtChange,
+        change,
+        key,
+        record,
+        error: EXECUTE_COMPLETED_NOTICE,
+        preflight,
+      };
+    }
+    if (record && record.status === "inflight") {
+      return {
+        ok: false,
+        state: "inflight",
+        ctx,
+        builtChange,
+        change,
+        key,
+        record,
+        error: "相同请求正在执行，请等待响应（不会重复发送）",
+        preflight,
+      };
+    }
+    if (record && record.status === "unknown") {
+      return {
+        ok: true,
+        state: "unknown",
+        ctx,
+        builtChange,
+        change,
+        key,
+        record,
+        pendingExecute: { key, commandId: record.commandId },
+        preflight,
+      };
+    }
+    return {
+      ok: true,
+      state: "new",
+      ctx,
+      builtChange,
+      change,
+      key,
+      record: null,
+      pendingExecute: null,
+      preflight,
+    };
+  }
+
+  function recordExecuteOutcome(record, result, sendContext) {
+    const outcome = classifyExecuteResult(
+      result,
+      sendContext.commandId,
+      sendContext.change,
+      sendContext.preview,
+    );
+    if (outcome.kind === "success") {
+      record.status = "completed";
+      record.receipt = result.body;
+      return outcome;
+    }
+    if (outcome.kind === "rejected") {
+      if (executeRecords.get(record.key) === record) executeRecords.delete(record.key);
+      return outcome;
+    }
+    // Network failure, read interruption, 5xx and malformed/incomplete bodies
+    // all leave the write result unknown; keep the command id for retry.
+    record.status = "unknown";
+    return outcome;
+  }
+
+  function unknownExecuteNotice(result, outcome, commandId) {
+    const reason = errorText(result);
+    if (outcome.reason === "network_error" || result?.network || result?.status === 0) {
+      return `网络错误：${reason}；暂时无法确认重算结果，重试将使用原命令号，重试将复用命令标识 ${commandId}。`;
+    }
+    return `执行结果未确认：${reason}；暂时无法确认重算结果，重试将使用原命令号（${commandId}）。`;
+  }
+
   function renderPreview() {
     previewNode.textContent = previewText(view.preview);
     const hasPreview = Boolean(view.preview?.preview_digest) && !view.previewStale;
-    const executed = Boolean(view.executedRequestKey && view.executedRequestKey === currentExecuteKey());
-    executeBtn.disabled = !hasPreview || view.executePending || view.previewPending || executed;
-    executeBtn.title = executed
+    const decision = executeDecision();
+    const completed = decision.state === "completed";
+    const inflight = decision.state === "inflight";
+    executeBtn.disabled = !decision.ok || view.executePending || view.previewPending;
+    executeBtn.title = completed
       ? EXECUTE_COMPLETED_NOTICE
-      : hasPreview
-        ? ""
-        : (view.previewStale ? "预览已过期，请重新预览" : "请先执行重算预览");
+      : inflight
+        ? "相同请求正在执行，请等待响应"
+        : view.executePending
+          ? "正在执行重算，请等待响应"
+          : !hasPreview
+            ? (view.previewStale ? "预览已过期，请重新预览" : "请先执行重算预览")
+            : (!decision.ok ? decision.error : "");
     previewBtn.disabled = view.previewPending || view.executePending;
     const child = view.childBranch || view.childExperiment;
     openChildBtn.hidden = !child;
+    openChildBtn.disabled = !child;
     if (view.childBranch) openChildBtn.title = `打开子分支 ${view.childBranch.branch}`;
     else if (view.childExperiment) openChildBtn.title = `打开新实验 ${view.childExperiment.new_experiment_id}`;
+    else openChildBtn.title = "";
   }
 
   function renderComparison() {
@@ -486,17 +637,86 @@ export function initAnalysisPanel({
   }
 
   function renderReportOptions() {
-    const previous = view.selectedReportId || reportSelect.value;
     reportSelect.replaceChildren(h("option", { value: "" }, "选择已保存报告重新打开"));
-    for (const item of view.reportList || []) {
-      const label = `${item.kind || "report"} · ${String(item.report_id || "").slice(0, 10)} · ${item.execution?.category || item.execution?.execution || ""}`;
-      reportSelect.append(h("option", { value: item.report_id }, label));
+    const items = Array.isArray(view.reportList) ? view.reportList : [];
+    const seen = new Set();
+    for (const item of items) {
+      const id = item?.report_id;
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const label = `${item.kind || "report"} · ${String(id).slice(0, 10)} · ${item.execution?.category || item.execution?.execution || ""}`;
+      reportSelect.append(h("option", { value: id }, label));
     }
-    if (previous && (view.reportList || []).some((item) => item.report_id === previous)) {
-      reportSelect.value = previous;
-    } else if (view.report?.report_id && (view.reportList || []).some((item) => item.report_id === view.report.report_id)) {
+    // A confirmed recompute or opened history report that has not reached the
+    // saved list yet still needs its full id selectable; offline reports never
+    // join the saved list.
+    const currentId = view.report?.report_id || view.selectedReportId || null;
+    if (
+      (view.resultSource === "recompute" || view.resultSource === "history")
+      && currentId
+      && !seen.has(currentId)
+    ) {
+      const label = `${view.resultSource === "history" ? "历史报告" : "重算报告"} · ${currentId}`;
+      reportSelect.append(h("option", { value: currentId }, label));
+      seen.add(currentId);
+    }
+    if (view.resultSource === "offline") {
+      reportSelect.value = "";
+    } else if (view.selectedReportId && seen.has(view.selectedReportId)) {
+      reportSelect.value = view.selectedReportId;
+    } else if (
+      !view.selectedReportId
+      && view.report?.report_id
+      && seen.has(view.report.report_id)
+    ) {
       reportSelect.value = view.report.report_id;
+    } else {
+      reportSelect.value = "";
     }
+  }
+
+  function resultSourceState() {
+    const hasResult = Boolean(view.report || view.execution || view.childBranch || view.childExperiment);
+    if (!hasResult) {
+      let text = "当前没有可用的分析结果";
+      if (view.executePending) text = "正在执行重算，等待结果…";
+      else if (view.pending) text = "正在读取离线分析结果…";
+      else if (view.previewPending) text = "正在计算重算预览；当前没有可用的分析结果";
+      return { source: "", reportId: "", previous: false, text };
+    }
+    let source = view.resultSource;
+    if (!source) {
+      if (view.execution || view.childBranch || view.childExperiment) source = "recompute";
+      else if (view.report) source = "history";
+    }
+    const reportId = view.report?.report_id || "";
+    const previous = Boolean(view.resultSource === "recompute" && view.resultPrevious);
+    let label = "分析结果";
+    if (source === "offline") label = "离线分析";
+    else if (source === "history") label = "历史报告";
+    else if (source === "recompute") label = previous ? "上次已完成的结果" : "重算结果";
+    let target = "";
+    if (reportId) target = `报告 ${reportId}`;
+    else if (view.childBranch?.branch) target = `子分支 ${view.childBranch.branch}`;
+    else if (view.childExperiment?.new_experiment_id) target = `新实验 ${view.childExperiment.new_experiment_id}`;
+    else if (view.execution?.command_id) target = `命令 ${view.execution.command_id}`;
+    const suffix = previous ? "（参数或预览已变化；导出与入口仍属于该结果）" : "";
+    return {
+      source,
+      reportId,
+      previous,
+      text: `${label}${target ? ` · ${target}` : ""}${suffix}`,
+    };
+  }
+
+  function renderResultSource() {
+    const info = resultSourceState();
+    resultSourceNode.textContent = info.text;
+    resultSourceNode.dataset.source = info.source;
+    resultSourceNode.dataset.reportId = info.reportId;
+    resultSourceNode.dataset.previous = String(info.previous);
+    resultSourceNode.dataset.hasResult = String(Boolean(view.report || view.execution || view.childBranch || view.childExperiment));
+    resultSourceNode.className = `status exp-result-source${view.error ? " status--error" : ""}`;
   }
 
   const TIMELINE_STATUS_LABELS = {
@@ -692,6 +912,7 @@ export function initAnalysisPanel({
     selectionNode.textContent = selectionSummary(view, ctx);
     noticeNode.textContent = view.notice || "";
     noticeNode.className = `status exp-notice${view.error ? " status--error" : ""}`;
+    renderResultSource();
     const periodNs = Number(ctx.periodS ? sToNs(ctx.periodS) : 40);
     const parsed = parseWindows(view.windows, periodNs);
     windowTable.dataset.valid = String(parsed.ok);
@@ -712,6 +933,10 @@ export function initAnalysisPanel({
     renderPreview();
     renderComparison();
     renderReportOptions();
+    const hasResult = Boolean(view.report || view.execution || view.childBranch || view.childExperiment);
+    exportJsonBtn.disabled = !(view.report || view.branchComparison || hasResult);
+    exportCsvBtn.disabled = !(view.report || hasResult);
+    originalBtn.disabled = !view.report;
     renderTimeline();
   }
 
@@ -807,22 +1032,34 @@ export function initAnalysisPanel({
       renderSelection();
       return null;
     }
+    reportOpenToken += 1;
+    compareToken += 1;
     const started = beginRequest(view, ctx);
     view = started.view;
     renderSelection();
-    const result = await api("POST", built.path, built.body);
+    let result;
+    try {
+      result = await api("POST", built.path, built.body);
+    } catch (err) {
+      result = {
+        ok: false,
+        status: 0,
+        network: true,
+        body: { detail: { code: "network_error", message: String(err?.message || err) } },
+      };
+    }
     const accepted = acceptAnalysisResponse(view, started.token, result);
     view = accepted.view;
+    if (accepted.accepted) {
+      reportOpenToken += 1;
+      compareToken += 1;
+    }
     renderSelection();
     return { built, result, accepted };
   }
 
-  function onViewOriginal() {
-    if (!view.report) {
-      view = { ...view, error: null, notice: "原记录随离线分析报告一起从已提交数据读取；请先点击离线分析" };
-      renderSelection();
-      return;
-    }
+  function viewOriginalAction() {
+    if (!view.report) return;
     view = { ...view, originalOnly: !view.originalOnly, notice: view.originalOnly ? "仅查看原记录（不显示换窗值）" : "已返回原值与新值对比" };
     if (typeof onViewOriginal === "function") onViewOriginal(view.report);
     renderSelection();
@@ -870,26 +1107,65 @@ export function initAnalysisPanel({
     const started = beginPreview(view, ctx);
     view = started.view;
     renderSelection();
-    const result = await api("POST", built.path, built.body);
+    let result;
+    try {
+      result = await api("POST", built.path, built.body);
+    } catch (err) {
+      result = {
+        ok: false,
+        status: 0,
+        network: true,
+        body: { detail: { code: "network_error", message: String(err?.message || err) } },
+      };
+    }
     const accepted = acceptPreviewResponse(view, started.token, result);
     view = accepted.view;
-    if (
-      accepted.accepted
-      && view.executedRequestKey
-      && view.executedRequestKey === executeRequestKey(view, builtChange.change, ctx)
-    ) {
-      view = { ...view, notice: EXECUTE_COMPLETED_NOTICE };
+    if (accepted.accepted) {
+      const requestKey = executeRequestKey(view, builtChange.change, ctx);
+      const record = executeRecords.get(requestKey);
+      if (record && record.status === "completed" && record.receipt) {
+        view = applyCompletedReceipt(view, requestKey, record.receipt);
+        reportLoadToken += 1;
+        reportOpenToken += 1;
+        compareToken += 1;
+      } else if (
+        view.executedRequestKey
+        && view.executedRequestKey === requestKey
+        && view.execution
+      ) {
+        view = applyCompletedReceipt(view, requestKey, view.execution);
+        reportLoadToken += 1;
+        reportOpenToken += 1;
+        compareToken += 1;
+      }
     }
     renderSelection();
     return { builtChange, built, result, accepted };
   }
 
   async function onExecute() {
-    if (view.executePending || view.previewPending) return null;
-    const ctx = context();
-    const builtChange = buildRecomputeChange(view, ctx);
-    if (!builtChange.ok) {
-      view = { ...view, error: builtChange.error, notice: builtChange.error };
+    if (view.previewPending) return null;
+    const decision = executeDecision();
+    if (!decision.ok) {
+      const message = decision.error || "当前请求不能执行";
+      if (decision.state === "completed" || decision.state === "inflight") {
+        view = { ...view, notice: message, error: null };
+      } else if (decision.state === "stale" && view.error) {
+        view = { ...view, notice: view.notice || message, error: view.error };
+      } else {
+        view = { ...view, error: message, notice: message };
+      }
+      renderSelection();
+      return null;
+    }
+    if (view.executePending) return null;
+    const { ctx, builtChange, change, key, pendingExecute } = decision;
+    const resolved = resolveExecuteCommand(view, ctx, change, pendingExecute, () => {
+      executeCounter += 1;
+      return `ui-recompute-${pageNonce}-${executeCounter}`;
+    });
+    if (!resolved.ok) {
+      view = { ...view, notice: resolved.error };
       renderSelection();
       return null;
     }
@@ -902,67 +1178,145 @@ export function initAnalysisPanel({
       commit_id: ctx.commitId,
     };
     if (!source.detector) delete source.detector;
-    const preflight = buildExecuteCommand(view, ctx, builtChange.change, "__preflight__", source);
-    if (!preflight.ok) {
-      view = { ...view, error: preflight.error, notice: preflight.error };
-      renderSelection();
-      return null;
-    }
-    const resolved = resolveExecuteCommand(view, ctx, builtChange.change, pendingExecute, () => {
-      executeCounter += 1;
-      return `ui-recompute-${pageNonce}-${executeCounter}`;
-    });
-    if (!resolved.ok) {
-      view = { ...view, notice: resolved.error };
-      renderSelection();
-      return null;
-    }
-    const built = buildExecuteCommand(view, ctx, builtChange.change, resolved.pendingExecute.commandId, source);
+    const built = buildExecuteCommand(view, ctx, change, resolved.pendingExecute.commandId, source);
     if (!built.ok) {
       view = { ...view, error: built.error, notice: built.error };
       renderSelection();
       return null;
     }
-    pendingExecute = resolved.pendingExecute;
-    const started = beginExecute(view, ctx, pendingExecute.key);
+    const sendId = ++executeSendCounter;
+    const sendChange = JSON.parse(JSON.stringify(change));
+    const sendPreview = view.preview ? { ...view.preview } : null;
+    const record = {
+      key,
+      commandId: resolved.pendingExecute.commandId,
+      status: "inflight",
+      path: built.path,
+      body: built.body,
+      sendId,
+    };
+    // Register before the first await so a concurrent click/call sees it.
+    executeRecords.set(key, record);
+    activeExecuteSendId = sendId;
+    reportOpenToken += 1;
+    compareToken += 1;
+    const started = beginExecute(view, ctx, key);
     view = started.view;
     renderSelection();
-    const result = await api("POST", built.path, built.body);
-    if (!result.ok && (result.network || result.status === 0)) {
-      if (started.token.seq !== view.seq || started.token.contextKey !== view.contextKey) {
-        return { built, result, accepted: { accepted: false, late: true } };
+    let result;
+    let accepted;
+    try {
+      try {
+        result = await api("POST", built.path, built.body);
+      } catch (err) {
+        result = {
+          ok: false,
+          status: 0,
+          network: true,
+          body: { detail: { code: "network_error", message: String(err?.message || err) } },
+        };
       }
-      view = {
-        ...view,
-        executePending: false,
-        requestContextKey: null,
-        error: errorText(result),
-        notice: `网络错误：${errorText(result)}；重试将复用命令标识 ${pendingExecute.commandId}`,
-      };
+      const outcome = recordExecuteOutcome(record, result, {
+        commandId: record.commandId,
+        change: sendChange,
+        preview: sendPreview,
+      });
+      // First judge the command result by its send-time key and command id,
+      // then decide whether the current view may display it.
+      const currentCtxKey = contextKey(context());
+      const currentKey = currentExecuteKey();
+      const hasValidPreview = Boolean(view.preview?.preview_digest) && !view.previewStale;
+      const tokenCurrent = started.token.seq === view.seq
+        && started.token.contextKey === view.contextKey
+        && view.requestContextKey === started.token.contextKey
+        && currentCtxKey === started.token.contextKey
+        && started.token.resultEpoch === view.resultEpoch;
+      const sameRequestNow = Boolean(currentKey && currentKey === key && hasValidPreview);
+      if (tokenCurrent || sameRequestNow) {
+        if (outcome.kind === "success" || outcome.kind === "rejected") {
+          const base = tokenCurrent
+            ? view
+            : {
+                ...view,
+                requestContextKey: view.contextKey,
+                executePending: true,
+              };
+          const token = tokenCurrent
+            ? started.token
+            : {
+                seq: base.seq,
+                resultEpoch: base.resultEpoch,
+                contextKey: base.contextKey,
+                requestContextKey: base.contextKey,
+                kind: "execute",
+                requestKey: key,
+              };
+          accepted = acceptExecuteResponse(base, token, result);
+          view = accepted.view;
+          reportLoadToken += 1;
+          reportOpenToken += 1;
+          compareToken += 1;
+          // Render the confirmed or rejected outcome before refreshing the
+          // saved report list; list latency/failure only affects options.
+          renderSelection();
+          if (accepted.accepted) {
+            loadReports().catch(() => {});
+          }
+        } else {
+          view = {
+            ...view,
+            executePending: false,
+            requestContextKey: null,
+            error: errorText(result),
+            notice: unknownExecuteNotice(result, outcome, record.commandId),
+          };
+          accepted = { accepted: false, late: false };
+        }
+      } else {
+        view = {
+          ...view,
+          staleIgnored: (view.staleIgnored || 0) + 1,
+        };
+        accepted = { accepted: false, late: true };
+      }
+    } finally {
+      // Release only this send's lock; another in-flight request keeps its own.
+      if (executeRecords.get(key) === record && record.status === "inflight") {
+        record.status = "unknown";
+      }
+      if (activeExecuteSendId === sendId) {
+        activeExecuteSendId = null;
+        if (view.executePending) {
+          view = { ...view, executePending: false, requestContextKey: null };
+        }
+      }
       renderSelection();
-      return { built, result, accepted: { accepted: false, late: false } };
     }
-    const accepted = acceptExecuteResponse(view, started.token, result);
-    view = accepted.view;
-    if (accepted.accepted) {
-      pendingExecute = null;
-      await loadReports();
-    }
-    renderSelection();
     return { builtChange, built, result, accepted };
   }
 
   async function loadReports() {
     const ctx = context();
     const built = buildReportsRequest(ctx);
-    if (!built.ok) return;
+    if (!built.ok) return null;
     const token = ++reportLoadToken;
     const ctxKey = view.contextKey;
-    const result = await api("GET", built.path);
-    if (token !== reportLoadToken || view.contextKey !== ctxKey || contextKey(context()) !== ctxKey) return;
-    if (!result.ok) return;
-    view = { ...view, reportList: result.body?.reports || [] };
+    let result;
+    try {
+      result = await api("GET", built.path);
+    } catch (err) {
+      return null;
+    }
+    if (token !== reportLoadToken || view.contextKey !== ctxKey || contextKey(context()) !== ctxKey) return null;
+    if (!result?.ok) return null;
+    const reports = Array.isArray(result.body?.reports) ? result.body.reports : [];
+    view = { ...view, reportList: reports };
     renderReportOptions();
+    return reports;
+  }
+
+  function isPlainRecord(value) {
+    return Boolean(value) && typeof value === "object" && !Array.isArray(value);
   }
 
   async function onOpenReport() {
@@ -973,25 +1327,86 @@ export function initAnalysisPanel({
     if (!built.ok) return null;
     const token = ++reportOpenToken;
     const ctxKey = view.contextKey;
-    const result = await api("GET", built.path);
-    if (token !== reportOpenToken || view.contextKey !== ctxKey || contextKey(context()) !== ctxKey) {
+    const resultEpoch = view.resultEpoch + 1;
+    const seq = view.seq + 1;
+    compareToken += 1;
+    const cleared = replaceDisplayedResult(view, null);
+    view = {
+      ...cleared,
+      seq,
+      resultEpoch,
+      pending: false,
+      requestContextKey: null,
+      previewPending: false,
+      previewContextKey: null,
+      selectedReportId: null,
+      error: null,
+      notice: `正在读取历史报告 ${reportId}…`,
+    };
+    renderSelection();
+    let result;
+    try {
+      result = await api("GET", built.path);
+    } catch (err) {
+      result = {
+        ok: false,
+        status: 0,
+        network: true,
+        body: { detail: { code: "network_error", message: String(err?.message || err) } },
+      };
+    }
+    if (
+      token !== reportOpenToken
+      || view.contextKey !== ctxKey
+      || contextKey(context()) !== ctxKey
+      || view.resultEpoch !== resultEpoch
+    ) {
       return result;
     }
-    if (!result.ok) {
-      view = { ...view, error: errorText(result), notice: `重新打开报告失败：${errorText(result)}` };
+    const fail = (text) => {
+      view = {
+        ...view,
+        selectedReportId: null,
+        error: text,
+        notice: `重新打开报告失败：${text}`,
+      };
       renderSelection();
       return result;
+    };
+    if (!result?.ok) return fail(errorText(result));
+    const body = result.body;
+    if (!isPlainRecord(body)) return fail("响应缺少有效报告");
+    const outerId = body.report_id;
+    if (typeof outerId !== "string" || !outerId) return fail("响应缺少报告标识");
+    if (outerId !== reportId) return fail(`报告标识不符：请求 ${reportId}，返回 ${outerId}`);
+    const report = body.report;
+    if (!isPlainRecord(report)) return fail("响应缺少有效报告");
+    if (report.report_id === undefined || report.report_id === null) {
+      if (!isPlainRecord(report.source) && !Array.isArray(report.rows)) {
+        return fail("响应缺少有效报告");
+      }
+    } else if (typeof report.report_id !== "string" || !report.report_id) {
+      return fail("响应缺少有效报告");
+    } else if (report.report_id !== reportId) {
+      return fail(`报告标识不符：请求 ${reportId}，报告为 ${report.report_id}`);
     }
-    const report = result.body?.report || null;
-    view = {
-      ...view,
-      selectedReportId: reportId,
+    const displayed = replaceDisplayedResult(view, {
+      source: "history",
       report,
-      comparison: report?.comparison || null,
-      originalOnly: false,
-      branchComparison: null,
+      selectedReportId: reportId,
+      comparison: report.comparison ?? null,
+      execution: null,
+      childBranch: null,
+      childExperiment: null,
+      previous: false,
+    });
+    const markerNote = body.needs_recompute ? "（旧报告标记：需重新计算，原件保留）" : "";
+    view = {
+      ...displayed,
+      resultEpoch: view.resultEpoch + 1,
+      selectedReportId: reportId,
       error: null,
-      notice: `已重新打开报告 ${reportId}（${report?.source?.detector || "-"} 槽 ${report?.source?.slot_start ?? "-"}..${report?.source?.slot_stop ?? "-"}）`,
+      notice: `已重新打开报告 ${reportId}（${report?.source?.detector || "-"} 槽 ${report?.source?.slot_start ?? "-"}..${report?.source?.slot_stop ?? "-"}）${markerNote}`,
     };
     renderSelection();
     return result;
@@ -1009,10 +1424,22 @@ export function initAnalysisPanel({
       return null;
     }
     const token = ++compareToken;
+    const startEpoch = view.resultEpoch;
     view = { ...view, branchComparePending: true, notice: `正在对比分支结果 ${right}…` };
     renderSelection();
-    const result = await api("GET", built.path);
+    let result;
+    try {
+      result = await api("GET", built.path);
+    } catch (err) {
+      result = {
+        ok: false,
+        status: 0,
+        network: true,
+        body: { detail: { code: "network_error", message: String(err?.message || err) } },
+      };
+    }
     if (token !== compareToken) return result;
+    if (view.resultEpoch !== startEpoch) return result;
     const currentCtx = { ...context(), detector: view.detector };
     const currentScope = [
       currentCtx.experimentId || "",
@@ -1060,6 +1487,7 @@ export function initAnalysisPanel({
   }
 
   function onOpenChild() {
+    if (!view.childBranch && !view.childExperiment) return;
     if (view.childBranch && typeof onOpenBranch === "function") {
       onOpenBranch(view.childBranch);
       return;
@@ -1071,14 +1499,18 @@ export function initAnalysisPanel({
 
   function onExport(kind) {
     if (!view.report) {
-      if (view.branchComparison) {
+      if (view.branchComparison && kind === "json") {
         save("branch-comparison.json", JSON.stringify(view.branchComparison, null, 2), "application/json");
         view = { ...view, notice: "已准备分支对比 JSON" };
         renderSelection();
         return;
       }
-      view = { ...view, notice: "尚无分析报告可导出；请先执行离线分析或重算" };
-      renderSelection();
+      const hasValidRecomputeTarget = view.resultSource === "recompute"
+        && Boolean(view.execution || view.childBranch || view.childExperiment);
+      if (hasValidRecomputeTarget) {
+        view = { ...view, notice: "尚无分析报告可导出；请先执行离线分析或重算" };
+        renderSelection();
+      }
       return;
     }
     view = { ...view, notice: `已准备 ${view.report.source?.detector || ""} 槽 ${view.report.source?.slot_start}..${view.report.source?.slot_stop} 报告 ${kind.toUpperCase()}` };
@@ -1102,18 +1534,28 @@ export function initAnalysisPanel({
     reportLoadToken += 1;
     reportOpenToken += 1;
     compareToken += 1;
-    invalidateSelection({
+    const cleared = replaceDisplayedResult(view, null);
+    view = {
+      ...cleared,
       detector: detectorSelect.value,
-      report: null,
-      comparison: null,
+      seq: view.seq + 1,
+      resultEpoch: view.resultEpoch + 1,
+      pending: false,
+      requestContextKey: null,
       reportList: [],
       selectedReportId: null,
       branchComparison: null,
       branchComparePending: false,
+      resultSource: null,
+      resultPrevious: false,
       preview: null,
+      previewPending: false,
       previewStale: false,
+      previewContextKey: null,
+      executePending: false,
+      error: null,
       notice: "探测器已切换，旧报告、预览与对比清空",
-    });
+    };
     renderSelection();
   });
   slotStartInput.addEventListener("input", () => {
@@ -1135,7 +1577,7 @@ export function initAnalysisPanel({
     renderWindowEditor();
     renderSelection();
   });
-  originalBtn.addEventListener("click", onViewOriginal);
+  originalBtn.addEventListener("click", viewOriginalAction);
   runBtn.addEventListener("click", () => { onRun().catch(() => {}); });
   recomputeBtn.addEventListener("click", () => { onRecompute().catch(() => {}); });
   exportJsonBtn.addEventListener("click", () => onExport("json"));
@@ -1166,6 +1608,7 @@ export function initAnalysisPanel({
   executeBtn.addEventListener("click", () => { onExecute().catch(() => {}); });
   openChildBtn.addEventListener("click", onOpenChild);
   compareBtn.addEventListener("click", () => { onCompareBranches().catch(() => {}); });
+  reloadReportsBtn.addEventListener("click", () => { loadReports().catch(() => {}); });
   reportSelect.addEventListener("change", () => { onOpenReport().catch(() => {}); });
   timelineExportBtn.addEventListener("click", () => { onExportTimeline(); });
 
@@ -1203,7 +1646,7 @@ export function initAnalysisPanel({
     getWindowRows: () => windowRows.map((w) => ({ ...w })),
     syncContext,
     runAnalysis: onRun,
-    viewOriginal: onViewOriginal,
+    viewOriginal: viewOriginalAction,
     preview: onPreview,
     execute: onExecute,
     openReport: onOpenReport,

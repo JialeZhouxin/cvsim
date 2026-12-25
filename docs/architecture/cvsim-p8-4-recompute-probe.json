@@ -1,0 +1,800 @@
+{
+  "browser": "Edg/159.0.4402.72",
+  "viewport": {
+    "width": 1440,
+    "height": 1000
+  },
+  "pause_restart": {
+    "paused": 3,
+    "final_phase": "completed",
+    "final_commit": "13e71d2d815449ca80ec1bf26ac9f179"
+  },
+  "readout_report": {
+    "report_id": "06ee4519aded12e926fddd620e3aa7e2",
+    "source_commit": "13e71d2d815449ca80ec1bf26ac9f179",
+    "fallback": {
+      "preview_kind": null,
+      "execution": "full_recompute",
+      "category": null,
+      "operation": null,
+      "effective_from_slot": null,
+      "recomputed_from_slot": 0,
+      "history_start_slot": 0,
+      "model_effective_slot": 2,
+      "slot_range": null,
+      "selection_range": [
+        2,
+        6
+      ],
+      "first_affected_slot": null,
+      "first_actual_difference": null,
+      "first_different_phase_slot": null,
+      "first_optical_difference_slot": null,
+      "first_control_issuance_slot": null,
+      "first_control_target_slot": null,
+      "first_affected_control_target": null,
+      "response_history": null,
+      "output_range": [
+        2,
+        7
+      ],
+      "actual_compute_range": null,
+      "display_range": null,
+      "new_experiment_id": null,
+      "derived_experiment": null,
+      "branch": null,
+      "checkpoint_used": null,
+      "checkpoint_candidate_slot": null,
+      "compatible_checkpoint": null,
+      "replayed_prefix_slots": 0,
+      "truly_reused_slots": 0,
+      "cached_hit_slots": 0,
+      "new_model_slots": 7,
+      "total_computed_slots": 7,
+      "fallback_reason": "no_compatible_history",
+      "grid_changed": false,
+      "effective_change": true,
+      "feedback_resimulation": false
+    },
+    "first_divergence": {
+      "slot": 2,
+      "channel": "hd",
+      "window": "full",
+      "window_start_s": 8e-8,
+      "window_stop_s": 1.2000000000000002e-7,
+      "time_s": 8e-8,
+      "left": 0.5898437499999998,
+      "right": 0.56591796875,
+      "left_valid": true,
+      "right_valid": true,
+      "reason": "value_differs"
+    }
+  },
+  "p82_dual_window": {
+    "summary": "配对依据：可配对 · same_seed_feedback_resimulation\n左 4/4 有效 · 右 4/4 有效 · 可比对 4 · 平均差 0 · 最大绝对差 0\n首次分歧：无（或未提供）\n真实回退位置：执行 feedback_resim · 类别 window · 操作 control_window · 配置生效槽 0 · 模型生效槽 0 · 重算起点槽 0 · 选区 [2, 4) · 历史起点槽 2 · 检查点 - · 复用 0 · 重放前缀 0 · 新模型 0 · 原因 frozen_engineering_config_changed\n首次实际差异：首次相移槽 - · 测量槽 - · 首次指令差异：无 · 原因 no_observable_difference",
+    "report_id": "d4811f39784341e2f61efcfb8b51a02c",
+    "request_preview": {
+      "kind": "window",
+      "channel": "hd2",
+      "windows": [
+        {
+          "name": "shared",
+          "start_s": 1e-8,
+          "stop_s": 3.0000000000000004e-8,
+          "integration": "rectangular"
+        }
+      ]
+    },
+    "shared": {
+      "name": "shared",
+      "start_s": 9e-8,
+      "stop_s": 1.1e-7,
+      "relative_start_s": 1e-8,
+      "relative_stop_s": 3.0000000000000004e-8,
+      "unit": "voltage",
+      "original": -0.56640625,
+      "original_valid": true,
+      "original_reason": null,
+      "original_window": {
+        "name": "shared",
+        "start_s": 9e-8,
+        "stop_s": 1.1e-7,
+        "unit": "voltage",
+        "calibration_version": "synthetic-v1",
+        "reference_plane": "adc_input",
+        "window_source_device": "integ2",
+        "source_commit_id": "83b48f813a8445c885868673512aef62",
+        "source_row_index": 7
+      },
+      "new": -0.56640625,
+      "new_valid": true,
+      "new_reason": null,
+      "difference": 0,
+      "difference_reason": null,
+      "calibration_version": "synthetic-v1",
+      "reference_plane": "adc_input",
+      "window_source_device": "integ2",
+      "weights": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0.025000000000000546,
+        0.04999999999999977,
+        0.05000000000000043,
+        0.04999999999999977,
+        0.04999999999999977,
+        0.04999999999999977,
+        0.05000000000000043,
+        0.04999999999999977,
+        0.04999999999999977,
+        0.05000000000000043,
+        0.04999999999999977,
+        0.04999999999999977,
+        0.04999999999999977,
+        0.05000000000000043,
+        0.04999999999999977,
+        0.05000000000000043,
+        0.04999999999999977,
+        0.04999999999999977,
+        0.04999999999999977,
+        0.07500000000000032,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "quantized": true,
+      "exact_analog": false,
+      "triggers_control": true,
+      "prefix_reused": false,
+      "regenerated": true,
+      "delivery": {
+        "delivered": true,
+        "pending": false,
+        "measured_s": 1.2000000000000002e-7,
+        "available_s": 1.23e-7,
+        "delivered_s": 1.23e-7,
+        "quantized": true
+      }
+    }
+  },
+  "p83_retry": {
+    "command_id": "ui-recompute-mxzu1v9q-t051-1",
+    "preview_digest": "87672890391b4a7c16b0cfc86c685f684f1661422adb5893722a2a8a4e28471d",
+    "report_id": "7a62b53f40e9bf9451ceb0451505d1e7",
+    "new_experiment_id": "p83-probe~r~ui-recompute-mxzu1v9q-t051-1",
+    "recovery": {
+      "mid": {
+        "new_experiments": [
+          "p83-probe~r~ui-recompute-mxzu1v9q-t051-1"
+        ],
+        "new_reports": [
+          "7a62b53f40e9bf9451ceb0451505d1e7"
+        ]
+      },
+      "repreview_disabled": false,
+      "after": {
+        "new_experiments": [
+          "p83-probe~r~ui-recompute-mxzu1v9q-t051-1"
+        ],
+        "new_reports": [
+          "7a62b53f40e9bf9451ceb0451505d1e7"
+        ],
+        "parent_commit_unchanged": true
+      }
+    },
+    "requests": [
+      {
+        "url": "/network/experiments/p83-probe/branches/main/recompute/preview",
+        "change": {
+          "kind": "window",
+          "channel": "hd2",
+          "windows": [
+            {
+              "name": "shared",
+              "start_s": 1e-8,
+              "stop_s": 3.0000000000000004e-8,
+              "integration": "rectangular"
+            }
+          ]
+        }
+      },
+      {
+        "url": "/network/experiments/p83-probe/branches/main/recompute/execute",
+        "command_id": "ui-recompute-mxzu1v9q-t051-1",
+        "change": {
+          "kind": "window",
+          "channel": "hd2",
+          "windows": [
+            {
+              "name": "shared",
+              "start_s": 1e-8,
+              "stop_s": 3.0000000000000004e-8,
+              "integration": "rectangular"
+            }
+          ]
+        }
+      },
+      {
+        "url": "/network/experiments/p83-probe/branches/main/recompute/preview",
+        "change": {
+          "kind": "window",
+          "channel": "hd2",
+          "windows": [
+            {
+              "name": "shared",
+              "start_s": 1e-8,
+              "stop_s": 3.0000000000000004e-8,
+              "integration": "rectangular"
+            }
+          ]
+        }
+      },
+      {
+        "url": "/network/experiments/p83-probe/branches/main/recompute/execute",
+        "command_id": "ui-recompute-mxzu1v9q-t051-1",
+        "change": {
+          "kind": "window",
+          "channel": "hd2",
+          "windows": [
+            {
+              "name": "shared",
+              "start_s": 1e-8,
+              "stop_s": 3.0000000000000004e-8,
+              "integration": "rectangular"
+            }
+          ]
+        }
+      }
+    ],
+    "exec_results": [
+      {
+        "status": 200,
+        "command_id": "ui-recompute-mxzu1v9q-t051-1",
+        "duplicate": false,
+        "report_id": "7a62b53f40e9bf9451ceb0451505d1e7",
+        "new_experiment_id": "p83-probe~r~ui-recompute-mxzu1v9q-t051-1"
+      },
+      {
+        "status": 200,
+        "command_id": "ui-recompute-mxzu1v9q-t051-1",
+        "duplicate": true,
+        "report_id": "7a62b53f40e9bf9451ceb0451505d1e7",
+        "new_experiment_id": "p83-probe~r~ui-recompute-mxzu1v9q-t051-1"
+      }
+    ],
+    "network_notice": "网络错误：network_error：Failed to fetch；重试将复用命令标识 ui-recompute-mxzu1v9q-t051-1",
+    "retry_notice": "本次重算已完成。修改参数并重新预览后可再次执行。报告 7a62b53f · 类别 window · 原实验未改",
+    "retry_button": {
+      "disabled": true,
+      "title": "本次重算已完成。修改参数并重新预览后可再次执行。"
+    }
+  },
+  "p84": {
+    "readout": {
+      "a1": {
+        "preview_digests": [
+          "2cd38c0b5382781445ec31000ffdfa9e9bf59565ac25ae05f474b71328ebce83",
+          "030eb91e7b17123f47464e732db0ac1171fca78cc19f24a53d4bd84f69ebdb79",
+          "2cd38c0b5382781445ec31000ffdfa9e9bf59565ac25ae05f474b71328ebce83"
+        ],
+        "preview_executions": [
+          "local",
+          "local",
+          "local"
+        ],
+        "preview_paths": [
+          "/network/experiments/p84-a1/branches/main/recompute/preview",
+          "/network/experiments/p84-a1/branches/main/recompute/preview",
+          "/network/experiments/p84-a1/branches/main/recompute/preview"
+        ],
+        "execute_path": "/network/experiments/p84-a1/branches/main/recompute/execute",
+        "execute_count": 2,
+        "command_id": "ui-recompute-mxzu3tdg-b6g1-1",
+        "same_command": true,
+        "same_body": true,
+        "receipts": [
+          {
+            "command_id": "ui-recompute-mxzu3tdg-b6g1-1",
+            "duplicate": false,
+            "report_id": "8f72676d391e45b80b52c4116dcdfe63",
+            "new_experiment_id": null,
+            "category": "readout",
+            "execution": "local",
+            "status": "completed"
+          },
+          {
+            "command_id": "ui-recompute-mxzu3tdg-b6g1-1",
+            "duplicate": true,
+            "report_id": "8f72676d391e45b80b52c4116dcdfe63",
+            "new_experiment_id": null,
+            "category": "readout",
+            "execution": "local",
+            "status": "completed"
+          }
+        ],
+        "report_id": "8f72676d391e45b80b52c4116dcdfe63",
+        "derived_experiment_id": null,
+        "button": {
+          "disabled": true,
+          "title": "本次重算已完成。修改参数并重新预览后可再次执行。",
+          "notice": "本次重算已完成。修改参数并重新预览后可再次执行。报告 8f72676d · 类别 readout · 原实验未改",
+          "preview_text": "类别 readout · 操作 readout · 执行方式 local · 预览摘要 2cd38c0b5382\n父提交 903f72984bc5 · 版本 v7 · 设置 default\n选区 [4, 6) · 显示区间 [4, 6) · 配置生效槽 - · 模型生效槽 4 · 实际重算起点槽 -\n需要补算的历史：历史起点槽 1 · 检查点槽 1（verified）· 重放前缀 无 · 重算区间 [1, 6) · 输出区间 [4, 6)\n首个可能受影响：槽 4 · 事件 - · 时间 160 ns · 目标 -\n配对依据：可配对 · same_sample_grid_model_changed · 随机策略 same\n副作用：新分支 否 · 新实验 否 · 前馈重算 否 · 受影响通道 hd\n变更摘要：- · 操作 -\n资源估计：重算 5 槽 · 输出 2 槽 · 估算 16712 字节 / 预算 67108864 字节 · 预算内"
+        },
+        "retry_button": {
+          "disabled": false,
+          "title": "",
+          "notice": "预览完成：readout/readout/local · 选区 [4, 6) · 显示区间 [4, 6) · 配置生效槽 - · 模型生效槽 4 · 重算起点槽 - · 首个可能受影响槽 4 · 历史起点槽 1 · 检查点 1",
+          "preview_text": "类别 readout · 操作 readout · 执行方式 local · 预览摘要 2cd38c0b5382\n父提交 903f72984bc5 · 版本 v7 · 设置 default\n选区 [4, 6) · 显示区间 [4, 6) · 配置生效槽 - · 模型生效槽 4 · 实际重算起点槽 -\n需要补算的历史：历史起点槽 1 · 检查点槽 1（verified）· 重放前缀 无 · 重算区间 [1, 6) · 输出区间 [4, 6)\n首个可能受影响：槽 4 · 事件 - · 时间 160 ns · 目标 -\n配对依据：可配对 · same_sample_grid_model_changed · 随机策略 same\n副作用：新分支 否 · 新实验 否 · 前馈重算 否 · 受影响通道 hd\n变更摘要：- · 操作 -\n资源估计：重算 5 槽 · 输出 2 槽 · 估算 16712 字节 / 预算 67108864 字节 · 预算内"
+        },
+        "network_notice": "网络错误：network_error：Failed to fetch；重试将复用命令标识 ui-recompute-mxzu3tdg-b6g1-1",
+        "before_report_ids": [],
+        "mid_report_ids": [
+          "8f72676d391e45b80b52c4116dcdfe63"
+        ],
+        "after_report_ids": [
+          "8f72676d391e45b80b52c4116dcdfe63"
+        ],
+        "before_experiments": 7,
+        "mid_experiments": 7,
+        "after_experiments": 7,
+        "parent_core_unchanged": true
+      },
+      "a2": {
+        "preview_digests": [
+          "b53c42e20ca420e1149b72396aa63dbc44259bf39f18970ab04f9357d73e8ab4",
+          "a36cede0d7734d04d0cd89d1afd1d05cb62881a428ebe66cef030355f7e9c699",
+          "b53c42e20ca420e1149b72396aa63dbc44259bf39f18970ab04f9357d73e8ab4"
+        ],
+        "preview_paths": [
+          "/network/experiments/p84-a2/branches/main/recompute/preview",
+          "/network/experiments/p84-a2/branches/main/recompute/preview",
+          "/network/experiments/p84-a2/branches/main/recompute/preview"
+        ],
+        "execute_path": "/network/experiments/p84-a2/branches/main/recompute/execute",
+        "execute_count": 1,
+        "command_id": "ui-recompute-mxzu49ib-8ouy-1",
+        "receipts": [
+          {
+            "command_id": "ui-recompute-mxzu49ib-8ouy-1",
+            "duplicate": false,
+            "report_id": "fba6057bb1955af459b8754215a60525",
+            "new_experiment_id": null,
+            "category": "readout",
+            "execution": "local",
+            "status": "completed"
+          }
+        ],
+        "report_id": "fba6057bb1955af459b8754215a60525",
+        "derived_experiment_id": null,
+        "first_button": {
+          "disabled": true,
+          "title": "本次重算已完成。修改参数并重新预览后可再次执行。",
+          "notice": "本次重算已完成。修改参数并重新预览后可再次执行。报告 fba6057b · 类别 readout · 原实验未改",
+          "preview_text": "类别 readout · 操作 readout · 执行方式 local · 预览摘要 b53c42e20ca4\n父提交 12c460ee2d72 · 版本 v7 · 设置 default\n选区 [4, 6) · 显示区间 [4, 6) · 配置生效槽 - · 模型生效槽 4 · 实际重算起点槽 -\n需要补算的历史：历史起点槽 1 · 检查点槽 1（verified）· 重放前缀 无 · 重算区间 [1, 6) · 输出区间 [4, 6)\n首个可能受影响：槽 4 · 事件 - · 时间 160 ns · 目标 -\n配对依据：可配对 · same_sample_grid_model_changed · 随机策略 same\n副作用：新分支 否 · 新实验 否 · 前馈重算 否 · 受影响通道 hd\n变更摘要：- · 操作 -\n资源估计：重算 5 槽 · 输出 2 槽 · 估算 16712 字节 / 预算 67108864 字节 · 预算内"
+        },
+        "button": {
+          "disabled": true,
+          "title": "本次重算已完成。修改参数并重新预览后可再次执行。",
+          "notice": "本次重算已完成。修改参数并重新预览后可再次执行。",
+          "preview_text": "类别 readout · 操作 readout · 执行方式 local · 预览摘要 b53c42e20ca4\n父提交 12c460ee2d72 · 版本 v7 · 设置 default\n选区 [4, 6) · 显示区间 [4, 6) · 配置生效槽 - · 模型生效槽 4 · 实际重算起点槽 -\n需要补算的历史：历史起点槽 1 · 检查点槽 1（verified）· 重放前缀 无 · 重算区间 [1, 6) · 输出区间 [4, 6)\n首个可能受影响：槽 4 · 事件 - · 时间 160 ns · 目标 -\n配对依据：可配对 · same_sample_grid_model_changed · 随机策略 same\n副作用：新分支 否 · 新实验 否 · 前馈重算 否 · 受影响通道 hd\n变更摘要：- · 操作 -\n资源估计：重算 5 槽 · 输出 2 槽 · 估算 16712 字节 / 预算 67108864 字节 · 预算内"
+        },
+        "before_report_ids": [],
+        "after_report_ids": [
+          "fba6057bb1955af459b8754215a60525"
+        ],
+        "before_experiments": 8,
+        "after_experiments": 8,
+        "parent_core_unchanged": true
+      },
+      "a3": {
+        "preview_digests": [
+          "f6b950d70b8566250aa936b773bda1810649531564ee7d261128ffc4f9007339",
+          "09854a87e87591ad972478cda9bbe7b62e1527ff005a2069f5435f1865840702",
+          "f6b950d70b8566250aa936b773bda1810649531564ee7d261128ffc4f9007339"
+        ],
+        "preview_paths": [
+          "/network/experiments/p84-a3/branches/main/recompute/preview",
+          "/network/experiments/p84-a3/branches/main/recompute/preview",
+          "/network/experiments/p84-a3/branches/main/recompute/preview"
+        ],
+        "execute_path": "/network/experiments/p84-a3/branches/main/recompute/execute",
+        "execute_count": 1,
+        "command_id": "ui-recompute-mxzu5bp6-ed4w-1",
+        "receipts": [
+          {
+            "command_id": "ui-recompute-mxzu5bp6-ed4w-1",
+            "duplicate": false,
+            "report_id": "3dd25679aa93d73b5ec730711aa6e512",
+            "new_experiment_id": null,
+            "category": "readout",
+            "execution": "local",
+            "status": "completed"
+          }
+        ],
+        "report_id": "3dd25679aa93d73b5ec730711aa6e512",
+        "derived_experiment_id": null,
+        "in_flight_button": {
+          "disabled": true,
+          "title": "相同请求正在执行，请等待响应",
+          "notice": "预览完成：readout/readout/local · 选区 [4, 6) · 显示区间 [4, 6) · 配置生效槽 - · 模型生效槽 4 · 重算起点槽 - · 首个可能受影响槽 4 · 历史起点槽 1 · 检查点 1",
+          "preview_text": "类别 readout · 操作 readout · 执行方式 local · 预览摘要 f6b950d70b85\n父提交 6717da62c772 · 版本 v7 · 设置 default\n选区 [4, 6) · 显示区间 [4, 6) · 配置生效槽 - · 模型生效槽 4 · 实际重算起点槽 -\n需要补算的历史：历史起点槽 1 · 检查点槽 1（verified）· 重放前缀 无 · 重算区间 [1, 6) · 输出区间 [4, 6)\n首个可能受影响：槽 4 · 事件 - · 时间 160 ns · 目标 -\n配对依据：可配对 · same_sample_grid_model_changed · 随机策略 same\n副作用：新分支 否 · 新实验 否 · 前馈重算 否 · 受影响通道 hd\n变更摘要：- · 操作 -\n资源估计：重算 5 槽 · 输出 2 槽 · 估算 16712 字节 / 预算 67108864 字节 · 预算内"
+        },
+        "button": {
+          "disabled": true,
+          "title": "本次重算已完成。修改参数并重新预览后可再次执行。",
+          "notice": "本次重算已完成。修改参数并重新预览后可再次执行。报告 3dd25679 · 类别 readout · 原实验未改",
+          "preview_text": "类别 readout · 操作 readout · 执行方式 local · 预览摘要 f6b950d70b85\n父提交 6717da62c772 · 版本 v7 · 设置 default\n选区 [4, 6) · 显示区间 [4, 6) · 配置生效槽 - · 模型生效槽 4 · 实际重算起点槽 -\n需要补算的历史：历史起点槽 1 · 检查点槽 1（verified）· 重放前缀 无 · 重算区间 [1, 6) · 输出区间 [4, 6)\n首个可能受影响：槽 4 · 事件 - · 时间 160 ns · 目标 -\n配对依据：可配对 · same_sample_grid_model_changed · 随机策略 same\n副作用：新分支 否 · 新实验 否 · 前馈重算 否 · 受影响通道 hd\n变更摘要：- · 操作 -\n资源估计：重算 5 槽 · 输出 2 槽 · 估算 16712 字节 / 预算 67108864 字节 · 预算内"
+        },
+        "before_report_ids": [],
+        "after_report_ids": [
+          "3dd25679aa93d73b5ec730711aa6e512"
+        ],
+        "before_experiments": 9,
+        "after_experiments": 9,
+        "parent_core_unchanged": true
+      }
+    },
+    "dual": {
+      "preview_digests": [
+        "01ce0625b4ec0897acfc495be20ed66ca03491adf4bf4d08cc99a2588710df87",
+        "2fe2622b3140e4923f6ff0e1a3bbcb3a6d04a19916f185be37854937a878c3d4",
+        "01ce0625b4ec0897acfc495be20ed66ca03491adf4bf4d08cc99a2588710df87"
+      ],
+      "preview_window_starts_ns": [
+        10,
+        11,
+        10
+      ],
+      "preview_window_stops_ns": [
+        30,
+        30,
+        30
+      ],
+      "preview_paths": [
+        "/network/experiments/p84-dual/branches/main/recompute/preview",
+        "/network/experiments/p84-dual/branches/main/recompute/preview",
+        "/network/experiments/p84-dual/branches/main/recompute/preview"
+      ],
+      "execute_path": "/network/experiments/p84-dual/branches/main/recompute/execute",
+      "execute_count": 2,
+      "command_id": "ui-recompute-mxzu5r59-rtut-1",
+      "same_command": true,
+      "same_body": true,
+      "receipts": [
+        {
+          "command_id": "ui-recompute-mxzu5r59-rtut-1",
+          "duplicate": false,
+          "report_id": "da45c7592145fb4b2616f3528719f7ca",
+          "new_experiment_id": "p84-dual~r~ui-recompute-mxzu5r59-rtut-1",
+          "category": "window",
+          "execution": "feedback_resim",
+          "status": "completed"
+        },
+        {
+          "command_id": "ui-recompute-mxzu5r59-rtut-1",
+          "duplicate": true,
+          "report_id": "da45c7592145fb4b2616f3528719f7ca",
+          "new_experiment_id": "p84-dual~r~ui-recompute-mxzu5r59-rtut-1",
+          "category": "window",
+          "execution": "feedback_resim",
+          "status": "completed"
+        }
+      ],
+      "report_id": "da45c7592145fb4b2616f3528719f7ca",
+      "derived_experiment_id": "p84-dual~r~ui-recompute-mxzu5r59-rtut-1",
+      "derived_mid": [
+        "p84-dual~r~ui-recompute-mxzu5r59-rtut-1"
+      ],
+      "derived_after": [
+        "p84-dual~r~ui-recompute-mxzu5r59-rtut-1"
+      ],
+      "before_report_ids": [],
+      "mid_report_ids": [
+        "da45c7592145fb4b2616f3528719f7ca"
+      ],
+      "after_report_ids": [
+        "da45c7592145fb4b2616f3528719f7ca"
+      ],
+      "button": {
+        "disabled": true,
+        "title": "本次重算已完成。修改参数并重新预览后可再次执行。",
+        "notice": "本次重算已完成。修改参数并重新预览后可再次执行。报告 da45c759 · 类别 window · 原实验未改",
+        "preview_text": "类别 window · 操作 control_window · 执行方式 feedback_resim · 预览摘要 01ce0625b4ec\n父提交 dbb2ea11783f · 版本 v7 · 设置 default\n选区 [2, 4) · 显示区间 [2, 4) · 配置生效槽 0 · 模型生效槽 0 · 实际重算起点槽 0 · 冻结配置变更自槽 0 生效并完整重算；选区只限制结果显示\n需要补算的历史：历史起点槽 2 · 检查点槽 2（incompatible_config_change）· 重放前缀 无 · 重算区间 [0, 6) · 输出区间 [2, 6)\n首个可能受影响：槽 2 · 事件 - · 时间 80 ns · 目标 pm2.theta\n配对依据：可配对 · same_seed_feedback_resimulation · 随机策略 same\n副作用：新分支 否 · 新实验 是 · 前馈重算 是 · 受影响通道 hd2\n变更摘要：window · 操作 control_window · 窗口 shared[10..30ns]\n受影响控制：pm2.theta gain=- offset=-；pm2.theta gain=- offset=-；pm2.theta gain=- offset=-；pm2.theta gain=- offset=-\n资源估计：重算 6 槽 · 输出 4 槽 · 估算 24160 字节 / 预算 67108864 字节 · 预算内\n回退原因：frozen_engineering_config_changed\n诊断：feedback_closed_loop_resimulation · 工程窗口控制变化会传播到后续光学事件，执行独立派生实验闭环重算\n诊断：derived_experiment_full_recompute · 冻结工程配置变更生成带父来源的独立实验，从槽 0 重新推进完整会话\n诊断：checkpoint_incompatible_with_config_change · 旧检查点状态与变更后的冻结工程配置不兼容，不能直接续接\n诊断：frozen_config_effective_from_slot_zero · 冻结配置变更自槽 0 生效并完整重算；选区只限制结果显示，首个可能受影响目标与选区独立记录"
+      },
+      "retry_button": {
+        "disabled": false,
+        "title": "",
+        "notice": "预览完成：window/control_window/feedback_resim · 选区 [2, 4) · 显示区间 [2, 4) · 配置生效槽 0 · 模型生效槽 0 · 重算起点槽 0 · 首个可能受影响槽 2 · 历史起点槽 2 · 检查点 2 · 冻结配置变更自槽 0 生效并完整重算；选区只限制结果显示 · 回退原因 frozen_engineering_config_changed",
+        "preview_text": "类别 window · 操作 control_window · 执行方式 feedback_resim · 预览摘要 01ce0625b4ec\n父提交 dbb2ea11783f · 版本 v7 · 设置 default\n选区 [2, 4) · 显示区间 [2, 4) · 配置生效槽 0 · 模型生效槽 0 · 实际重算起点槽 0 · 冻结配置变更自槽 0 生效并完整重算；选区只限制结果显示\n需要补算的历史：历史起点槽 2 · 检查点槽 2（incompatible_config_change）· 重放前缀 无 · 重算区间 [0, 6) · 输出区间 [2, 6)\n首个可能受影响：槽 2 · 事件 - · 时间 80 ns · 目标 pm2.theta\n配对依据：可配对 · same_seed_feedback_resimulation · 随机策略 same\n副作用：新分支 否 · 新实验 是 · 前馈重算 是 · 受影响通道 hd2\n变更摘要：window · 操作 control_window · 窗口 shared[10..30ns]\n受影响控制：pm2.theta gain=- offset=-；pm2.theta gain=- offset=-；pm2.theta gain=- offset=-；pm2.theta gain=- offset=-\n资源估计：重算 6 槽 · 输出 4 槽 · 估算 24160 字节 / 预算 67108864 字节 · 预算内\n回退原因：frozen_engineering_config_changed\n诊断：feedback_closed_loop_resimulation · 工程窗口控制变化会传播到后续光学事件，执行独立派生实验闭环重算\n诊断：derived_experiment_full_recompute · 冻结工程配置变更生成带父来源的独立实验，从槽 0 重新推进完整会话\n诊断：checkpoint_incompatible_with_config_change · 旧检查点状态与变更后的冻结工程配置不兼容，不能直接续接\n诊断：frozen_config_effective_from_slot_zero · 冻结配置变更自槽 0 生效并完整重算；选区只限制结果显示，首个可能受影响目标与选区独立记录"
+      },
+      "network_notice": "网络错误：network_error：Failed to fetch；重试将复用命令标识 ui-recompute-mxzu5r59-rtut-1",
+      "parent_core_unchanged": true
+    },
+    "reopen": {
+      "p84-a1": {
+        "core_unchanged": true,
+        "reports_equal": true,
+        "report_ids": [
+          "8f72676d391e45b80b52c4116dcdfe63"
+        ],
+        "commit_id": "903f72984bc545788de2baaf30a0d669",
+        "version": 7
+      },
+      "p84-a2": {
+        "core_unchanged": true,
+        "reports_equal": true,
+        "report_ids": [
+          "fba6057bb1955af459b8754215a60525"
+        ],
+        "commit_id": "12c460ee2d72418e9a3207aecc682552",
+        "version": 7
+      },
+      "p84-a3": {
+        "core_unchanged": true,
+        "reports_equal": true,
+        "report_ids": [
+          "3dd25679aa93d73b5ec730711aa6e512"
+        ],
+        "commit_id": "6717da62c772431fb77201be9559b00e",
+        "version": 7
+      },
+      "p84-dual": {
+        "core_unchanged": true,
+        "reports_equal": true,
+        "report_ids": [
+          "da45c7592145fb4b2616f3528719f7ca"
+        ],
+        "commit_id": "dbb2ea11783f4da99f1f41b9574cd6e7",
+        "version": 7
+      }
+    },
+    "visibility": [
+      {
+        "step": "create:p84-a1",
+        "visible": true
+      },
+      {
+        "step": "install:p84-readout-a1",
+        "visible": true
+      },
+      {
+        "step": "create:p84-a2",
+        "visible": true
+      },
+      {
+        "step": "install:p84-readout-a2",
+        "visible": true
+      },
+      {
+        "step": "create:p84-a3",
+        "visible": true
+      },
+      {
+        "step": "install:p84-readout-a3",
+        "visible": true
+      },
+      {
+        "step": "create:p84-dual",
+        "visible": true
+      },
+      {
+        "step": "install:p84-dual",
+        "visible": true
+      }
+    ]
+  },
+  "screenshot": "cvsim-p7-recompute-panel.png",
+  "console": {
+    "errors": [],
+    "console": [],
+    "external": []
+  },
+  "checks": [
+    {
+      "name": "boot: 网络工作台与工程面板加载",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "create: 工程实验 p7-probe 创建",
+      "ok": true,
+      "detail": "已创建工程实验 p7-probe"
+    },
+    {
+      "name": "pause: 后台推进可暂停并停在完整提交",
+      "ok": true,
+      "detail": "{\"phase\":\"paused\",\"completed\":3}"
+    },
+    {
+      "name": "restart: 重启服务后恢复暂停实验并推进至完成",
+      "ok": true,
+      "detail": "{\"recovered\":true,\"completed\":true,\"phase\":\"completed\"}"
+    },
+    {
+      "name": "inputs: 槽范围与窗口输入生效",
+      "ok": true,
+      "detail": "{\"start\":\"2\",\"stop\":\"6\",\"winStart\":\"10\"}"
+    },
+    {
+      "name": "offline: 四行原值/新值/差值且父提交未变",
+      "ok": true,
+      "detail": "{\"notice\":\"离线分析完成：4 行，缺失槽 0，报告 2a654a60\",\"row0\":[\"2\",\"90000000000..110000000000\",\"hd\",\"inner\",\"0.58984375\",\"0.60546875\",\"0.015625\",\"voltage\",\"有效/可比\",\"5a5124bf\"]}"
+    },
+    {
+      "name": "offline-export: JSON 含来源与校验字段，无内部理想轨迹",
+      "ok": true,
+      "detail": "p7-probe-main-analysis.json"
+    },
+    {
+      "name": "recompute-entry: 重新仿真按钮可用并触发预览与聚焦",
+      "ok": true,
+      "detail": "{\"recomputeButtonState\":{\"disabled\":false,\"reason\":\"\"},\"recomputeEntry\":{\"focused\":true,\"preview\":true,\"disabled\":false}}"
+    },
+    {
+      "name": "preview: 带宽变更显示检查点、补算历史、配对与资源",
+      "ok": true,
+      "detail": "类别 readout · 操作 readout · 执行方式 full_recompute · 预览摘要 0088fa2b18cc\n父提交 13e71d2d8154 · 版本 v122 · 设置 default\n选区 [2, 6) · 显示区间 [2, 6) · 配置生效槽 - · 模型生效槽 2 · 实际重算起点槽 -\n需要补算的历史：历史起点槽 0 · 检查点槽 -（none_before_history_start）· 重放前缀 无 · 重算区间 [0, 7) · 输出区间 [2, 7)\n首个可能受影响：槽 2 · 事件 - · 时间 80 ns "
+    },
+    {
+      "name": "stale-preview: 过期预览摘要被拒并禁用执行，要求重新预览",
+      "ok": true,
+      "detail": "{\"notice\":\"执行冲突（预览已过期或分支版本已前进）：stale_preview：预览摘要与当前冻结配置、变更或位置不一致；请重新预览后再执行；请重新预览\",\"disabled\":true}"
+    },
+    {
+      "name": "execute: 局部/全量精算生成独立报告、对比摘要、回退位置与配置差异",
+      "ok": true,
+      "detail": "{\"summary\":\"配对依据：可配对 · same_sample_grid_model_changed\\n左 4/4 有效 · 右 4/4 有效 · 可比对 4 · 平均差 -0.000122070312 · 最大绝对差 0.0239257812\\n首次分歧：槽 2 · hd · 窗口 full · 左 0.58984375 / 右 0.565917969 · 80 ns\\n真实回退位置：执行 full_recompute · 类别 - · 操作 - · 配置生效槽 - · 模型生效槽 2 · 重算起点槽 0 · 选区 [2, 6) · 历史起点槽 0 · 检查点 - · 复用 0 · 重放前缀 0 · 新模型 7 · 原因 no_compatible_hi\",\"configDiff\":\"配置差异（42 项）：\\nchange_summary.bandwidth_hz.new: null → 50000000\\nchange_summary.bandwidth_hz.old: null → 100000000\\nchange_summary.channel: null → \\\"hd\\\"\\nchange_summary.fields[0]: null → \\\"bandwidth_hz\\\"\\nclock\"}"
+    },
+    {
+      "name": "report-export: 含配置差异、配对依据、回退位置与数据来源，无内部理想轨迹",
+      "ok": true,
+      "detail": "p7-probe-main-analysis.json"
+    },
+    {
+      "name": "report-export: CSV 下载",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "layout: 窄屏无横向溢出且能读到回退位置",
+      "ok": true,
+      "detail": "{\"narrowOk\":true}"
+    },
+    {
+      "name": "reopen: 刷新页面后从报告列表重新打开持久报告与对比",
+      "ok": true,
+      "detail": "{\"reportId\":\"06ee4519aded12e926fddd620e3aa7e2\",\"options\":2}"
+    },
+    {
+      "name": "ff: 前馈网络创建独立实验 ff-probe",
+      "ok": true,
+      "detail": "已创建实验 ff-probe"
+    },
+    {
+      "name": "policy-preview: 显示检查点、首次受影响事件、受影响控制与配对依据",
+      "ok": true,
+      "detail": "类别 policy · 操作 future_policy · 执行方式 branch · 预览摘要 2679b27bf3ed\n父提交 3baf0a3d02d5 · 版本 v2 · 设置 default\n选区 [0, 2) · 显示区间 [2, 5) · 配置生效槽 2 · 模型生效槽 2 · 实际重算起点槽 2 · 未来策略从生效槽起作用于后续生成的新指令；已排队指令保持不变\n需要补算的历史：历史起点槽 2 · 检查点槽 2（verified）· 重放前缀 无 · 重算区间 [2, 5) · 输出区间 [2, 5)\n首个可能受影响：槽 2 · 事件 - · 时间 80 ns · 目标 hd_i.phi\n配对依据：可配对 · same"
+    },
+    {
+      "name": "policy-execute: 写子分支、父实验未改、可打开子分支",
+      "ok": true,
+      "detail": "{\"branches\":[\"main\",\"child-probe\"],\"notice\":\"本次重算已完成。修改参数并重新预览后可再次执行。已创建子分支 child-probe（ff-probe/child-probe）；可在实验面板切换到该分支运行、暂停并对比\"}"
+    },
+    {
+      "name": "policy-open-child: 刷新分支列表并切换子分支",
+      "ok": true,
+      "detail": "{\"childValue\":\"ff-probe/child-probe\",\"mainValue\":\"ff-probe/main\"}"
+    },
+    {
+      "name": "late-response: 切换分支后忽略迟到旧预览响应",
+      "ok": true,
+      "detail": "{\"switched\":\"ff-probe/child-probe\",\"lateHits\":1,\"notice\":\"忽略迟到的旧分支/旧预览响应；当前选择未被覆盖\",\"preview\":\"尚无重算预览；修改变更后点击“重算预览”查看检查点、需要补算的历史、资源估计与前馈影响。\"}"
+    },
+    {
+      "name": "child: 切换到子分支并运行至完成",
+      "ok": true,
+      "detail": "实验 ff-probe · 分支 child-probe · 版本 v5\n提交 3431c1c9008f4ec28df860a9ca1e3252\n阶段 已完成（completed）· 已提交 finalized=true · 可恢复=false\n设置 default · 已完成槽 5 · 最后完成槽 4\n下一事件 slot 4 · 在途 0 · 记录 15 · 矩 0\n检查点 0 个\n阶段显示 已完成"
+    },
+    {
+      "name": "main: 父分支推进至完成以对齐对比",
+      "ok": true,
+      "detail": "实验 ff-probe · 分支 main · 版本 v6\n提交 9d1a5a9583be4da98bd9a5d3cadda139\n阶段 已完成（completed）· 已提交 finalized=true · 可恢复=false\n设置 default · 已完成槽 5 · 最后完成槽 4\n下一事件 slot 4 · 在途 0 · 记录 15 · 矩 0\n检查点 0 个\n阶段显示 已完成"
+    },
+    {
+      "name": "compare: 父子结果并排显示配置差异、测量值、首次分歧与配对依据",
+      "ok": true,
+      "detail": "{\"summary\":\"配对依据：可配对 · same_underlying_random_process_until_policy_change\\n左 5/5 有效 · 右 5/5 有效 · 可比对 5 · 平均差 0.0243214358 · 最大绝对差 0.121607179\\n首次分歧：槽 4 · hd_i · 窗口 record:homodyne · 左 0.619304471 / 右 0.740911649 · 160 ns\\n真实回退位置：执行 branch_compare · 类别 - · 操作 - · 配置生效槽 - · 模型生效槽 2 · 重算起点槽 2 · 选区 - · 历史起点槽 2 · 检查点 - · 复用 2 · 重放前缀 0 · 新\",\"diff\":\"配置差异（12 项）：\\nbranch: \\\"main\\\" → \\\"child-probe\\\"\\nbranch_id: \\\"ff-probe/main\\\" → \\\"ff-probe/child-probe\\\"\\ncommit_id: \\\"9d1a5a9583be4da98bd9a5d3cadda139\\\" → \\\"3431c1c9008f4ec28df860a9ca1e3252\\\"\\nfork_commit_id: null →\",\"rows\":5,\"notice\":\"分支对比完成：可配对 · 5 行\"}"
+    },
+    {
+      "name": "compare-export: 分支对比 JSON 含数据来源与配对依据",
+      "ok": true,
+      "detail": "branch-comparison.json"
+    },
+    {
+      "name": "p82-dual: 双链同名窗夹具创建工程实验并完成",
+      "ok": true,
+      "detail": "{\"valid\":true,\"created\":true,\"done\":true,\"notice\":\"已创建工程实验 p82-probe\"}"
+    },
+    {
+      "name": "p82-dual-window: 真实页面选择 hd2 提交同名窗并请求携带 channel=hd2",
+      "ok": true,
+      "detail": "{\"preview\":\"类别 window · 操作 control_window · 执行方式 feedback_resim · 预览摘要 6f94ae90bcad\\n父提交 0278f117e92b · 版本 v7 · 设置 default\\n选区 [2, 4) · 显示区间 [2, 4) · 配置生效槽 0 · 模型生效槽 0 · 实际重算起点槽 0 · 冻结配置变更自槽 0 生效并完整重算；选区只限制结果显示\\n需要补算的历史：历史起点槽 2 · 检查点槽 2（incompatible_config_change）· 重放前缀 无 · 重算区间 [0, 6) · 输出区间 [2, 6)\\n首个可能受影响：槽 2 · 事件 - · 时间 80 ns · 目标\",\"requests\":[{\"url\":\"/network/experiments/p82-probe/branches/main/recompute/preview\",\"change\":{\"kind\":\"window\",\"channel\":\"hd2\",\"windows\":[{\"name\":\"shared\",\"start_s\":1e-8,\"stop_s\":3.0000000000000004e-8,\"integration\":\"rectangular\"}]}},{\"url\":\"/network/experiments/p82-probe/branches/main/recompute/execute\",\"change\":{\"kind\":\"window\",\"channel\":\"hd2\",\"windows\":[{\"name\":\"shared\",\"start_s\":1e-8,\"stop_s\":3.0000000000000004e-8,\"integration\":\"rectangular\"}]},\"detector\":\"hd2\"}]}"
+    },
+    {
+      "name": "p82-dual-window-export: 同名窗原值重算差值为零，来源为 integ2 的 [90,110) ns",
+      "ok": true,
+      "detail": "{\"summary\":\"配对依据：可配对 · same_seed_feedback_resimulation\\n左 4/4 有效 · 右 4/4 有效 · 可比对 4 · 平均差 0 · 最大绝对差 0\\n首次分歧：无（或未提供）\\n真实回退位置：执行 feedback_resim · 类别 window · 操作 control_window · 配置生效槽 0 · 模型生效槽 0 · 重算起点槽 0 · 选区 [2, 4) · 历史起点槽 2 · 检查点 - · 复用 0 · 重放前缀 0 · 新模型 0 · 原因 frozen_engineering_config_changed\\n首次实际差异：首次相移槽 - · 测量槽 - · 首次指令差异：无 · 原因 no_observable_difference\",\"rows\":2,\"shared\":{\"name\":\"shared\",\"start_s\":9e-8,\"stop_s\":1.1e-7,\"relative_start_s\":1e-8,\"relative_stop_s\":3.0000000000000004e-8,\"unit\":\"voltage\",\"original\":-0.56640625,\"original_valid\":true,\"original_reason\":null,\"original_window\":{\"name\":\"shared\",\"start_s\":9e-8,\"stop_s\":1.1e-7,\"unit\":\"voltage\",\"calibration_version\":\"synthetic-v1\",\"reference_plane\":\"adc_input\",\"window_source_device\":\"integ2\",\"source_commit_id\":\"83b48f813a8445c885868673512aef62\",\"source_row_index\":7},\"new\":-0.56640625,\"new_valid\":true,\"new_reason\":null,\"difference\":0,\"difference_reason\":null,\"calibration_version\":\"synthetic-v1\",\"reference_plane\":\"adc_input\",\"window_source_device\":\"integ2\",\"weights\":[0,0,0,0,0,0,0,0,0,0,0.025000000000000546,0.04999999999999977,0.05000000000000043,0.04999999999999977,0.04999999999999977,0.04999999999999977,0.05000000000000043,0.04999999999999977,0.04999999999999977,0.05000000000000043,0.04999999999999977,0.04999999999999977,0.04999999999999977,0.05000000000000043,0.04999999999999977,0.05000000000000043,0.04999999999999977,0.04999999999999977,0.04999999999999977,0.07500000000000032,0,0,0,0,0,0,0,0,0,0],\"quantized\":true,\"exact_analog\":false,\"triggers_control\":true,\"prefix_reused\":false,\"regenerated\":true,\"delivery\":{\"delivered\":true,\"pending\":false,\"measured_s\":1.2000000000000002e-7,\"available_s\":1.23e-7,\"delivered_s\":1.23e-7,\"quantized\":true}},\"optical\":12,\"delivered\":16}"
+    },
+    {
+      "name": "p82-dual-reopen: 刷新重开报告与 JSON/CSV 导出数值一致",
+      "ok": true,
+      "detail": "{\"flags\":{\"ready\":true,\"reopened\":true,\"rowsOk\":true,\"summaryOk\":true,\"reportOk\":true,\"rowsEqual\":true,\"opticalEqual\":true,\"csvLenOk\":true,\"csvOk\":true},\"reportId\":\"d4811f39784341e2f61efcfb8b51a02c\",\"options\":2,\"rows\":4,\"csvLines\":5,\"sharedCsv\":[\"hd2\",\"default\",\"0\",\"2\",\"0278f117e92b4448968a8303c9d741da\",\"\",\"shared\",\"9e-8\",\"1.1e-7\",\"voltage\",\"-0.56640625\",\"true\",\"\",\"-0.56640625\",\"true\",\"\",\"0\",\"\",\"true\",\"false\",\"synthetic-v1\"],\"reopenedSummary\":\"差 0\\n首次分歧：无（或未提供）\\n真实回退位置：执行 feedback_resim · 类别 window · 操作 control_window · 配置生效槽 0 · 模型生效槽 0 · 重算起点槽 0 · 选区 [2, 4) · 历史起点槽 2 · 检查点 - · 复用 0 · 重放前缀 0 · 新模型 0 · 原因 frozen_engineering_config_changed\\n首次实际差异：首次相移槽 - · 测量槽 - · 首次指令差异：无 · 原因 no_observable_difference\"}"
+    },
+    {
+      "name": "p83-retry: 独立双链改窗实验创建并完成",
+      "ok": true,
+      "detail": "{\"valid\":true,\"created\":true,\"done\":true,\"notice\":\"已创建工程实验 p83-probe\"}"
+    },
+    {
+      "name": "p83-retry: 回包丢失后原样预览再执行同号同内容，只写入一份结果与报告",
+      "ok": true,
+      "detail": "{\"previews\":[{\"has_command\":false},{\"has_command\":false}],\"executes\":[{\"command_id\":\"ui-recompute-mxzu1v9q-t051-1\",\"preview_digest\":\"87672890391b4a7c16b0cfc86c685f684f1661422adb5893722a2a8a4e28471d\",\"change\":{\"kind\":\"window\",\"channel\":\"hd2\",\"windows\":[{\"name\":\"shared\",\"start_s\":1e-8,\"stop_s\":3.0000000000000004e-8,\"integration\":\"rectangular\"}]}},{\"command_id\":\"ui-recompute-mxzu1v9q-t051-1\",\"preview_digest\":\"87672890391b4a7c16b0cfc86c685f684f1661422adb5893722a2a8a4e28471d\",\"change\":{\"kind\":\"window\",\"channel\":\"hd2\",\"windows\":[{\"name\":\"shared\",\"start_s\":1e-8,\"stop_s\":3.0000000000000004e-8,\"integration\":\"rectangular\"}]}}],\"exec_results\":[{\"status\":200,\"command_id\":\"ui-recompute-mxzu1v9q-t051-1\",\"duplicate\":false,\"report_id\":\"7a62b53f40e9bf9451ceb0451505d1e7\",\"new_experiment_id\":\"p83-probe~r~ui-recompute-mxzu1v9q-t051-1\",\"body_status\":200},{\"status\":200,\"command_id\":\"ui-recompute-mxzu1v9q-t051-1\",\"duplicate\":true,\"report_id\":\"7a62b53f40e9bf9451ceb0451505d1e7\",\"new_experiment_id\":\"p83-probe~r~ui-recompute-mxzu1v9q-t051-1\",\"body_status\":200}],\"recovery\":{\"mid\":{\"new_experiments\":[\"p83-probe~r~ui-recompute-mxzu1v9q-t051-1\"],\"new_reports\":[\"7a62b53f40e9bf9451ceb0451505d1e7\"]},\"repreview_disabled\":false,\"after\":{\"new_experiments\":[\"p83-probe~r~ui-recompute-mxzu1v9q-t051-1\"],\"new_reports\":[\"7a62b53f40e9bf9451ceb0451505d1e7\"],\"parent_commit_unchanged\":true}},\"network_notice\":\"网络错误：network_error：Failed to fetch；重试将复用命令标识 ui-recompute-mxzu1v9q-t051-1\",\"retry_notice\":\"本次重算已完成。修改参数并重新预览后可再次执行。报告 7a62b53f · 类别 window · 原实验未改\",\"retry_button\":{\"disabled\":true,\"title\":\"本次重算已完成。修改参数并重新预览后可再次执行。\"},\"flags\":{\"preview_no_command\":true,\"preview_same\":true,\"same_command\":true,\"same_body\":true,\"receipt\":true,\"counts\":true,\"notice_button\":true}}"
+    },
+    {
+      "name": "p84-readout-a1: 50->51->50 丢包改回后同号同请求重试，只新增一份报告且无派生实验",
+      "ok": true,
+      "detail": "{\"create\":{\"valid\":true,\"created\":true,\"done\":true,\"selected\":true,\"reloaded\":true,\"nodesReady\":false,\"contextSynced\":true},\"previews\":[{\"digest\":\"2cd38c0b5382781445ec31000ffdfa9e9bf59565ac25ae05f474b71328ebce83\",\"execution\":\"local\",\"category\":\"readout\",\"change\":{\"kind\":\"readout\",\"channel\":\"hd\",\"patch\":{\"bandwidth_hz\":50000000}},\"has_command\":false},{\"digest\":\"030eb91e7b17123f47464e732db0ac1171fca78cc19f24a53d4bd84f69ebdb79\",\"execution\":\"local\",\"category\":\"readout\",\"change\":{\"kind\":\"readout\",\"channel\":\"hd\",\"patch\":{\"bandwidth_hz\":51000000}},\"has_command\":false},{\"digest\":\"2cd38c0b5382781445ec31000ffdfa9e9bf59565ac25ae05f474b71328ebce83\",\"execution\":\"local\",\"category\":\"readout\",\"change\":{\"kind\":\"readout\",\"channel\":\"hd\",\"patch\":{\"bandwidth_hz\":50000000}},\"has_command\":false}],\"executes\":[{\"body\":{\"command_id\":\"ui-recompute-mxzu3tdg-b6g1-1\",\"op\":\"recompute\",\"change\":{\"kind\":\"readout\",\"channel\":\"hd\",\"patch\":{\"bandwidth_hz\":50000000}},\"source\":{\"detector\":\"hd\",\"slot_start\":4,\"slot_stop\":6,\"setting\":\"default\",\"repeat\":0,\"commit_id\":\"903f72984bc545788de2baaf30a0d669\"},\"preview_digest\":\"2cd38c0b5382781445ec31000ffdfa9e9bf59565ac25ae05f474b71328ebce83\",\"expected_head\":{\"commit_id\":\"903f72984bc545788de2baaf30a0d669\",\"version\":7,\"cursor\":{\"setting\":\"default\",\"setting_index\":0,\"phase\":\"completed\",\"slot\":5,\"event_index\":4,\"slot_open\":false,\"completed_slots\":6}}},\"path\":\"/network/experiments/p84-a1/branches/main/recompute/execute\"},{\"body\":{\"command_id\":\"ui-recompute-mxzu3tdg-b6g1-1\",\"op\":\"recompute\",\"change\":{\"kind\":\"readout\",\"channel\":\"hd\",\"patch\":{\"bandwidth_hz\":50000000}},\"source\":{\"detector\":\"hd\",\"slot_start\":4,\"slot_stop\":6,\"setting\":\"default\",\"repeat\":0,\"commit_id\":\"903f72984bc545788de2baaf30a0d669\"},\"preview_digest\":\"2cd38c0b5382781445ec31000ffdfa9e9bf59565ac25ae05f474b71328ebce83\",\"expected_head\":{\"commit_id\":\"903f72984bc545788de2baaf30a0d669\",\"version\":7,\"cursor\":{\"setting\":\"default\",\"setting_index\":0,\"phase\":\"completed\",\"slot\":5,\"event_index\":4,\"slot_open\":false,\"completed_slots\":6}}},\"path\":\"/network/experiments/p84-a1/branches/main/recompute/execute\"}],\"receipts\":[{\"command_id\":\"ui-recompute-mxzu3tdg-b6g1-1\",\"duplicate\":false,\"report_id\":\"8f72676d391e45b80b52c4116dcdfe63\",\"new_experiment_id\":null,\"category\":\"readout\",\"execution\":\"local\",\"status\":\"completed\"},{\"command_id\":\"ui-recompute-mxzu3tdg-b6g1-1\",\"duplicate\":true,\"report_id\":\"8f72676d391e45b80b52c4116dcdfe63\",\"new_experiment_id\":null,\"category\":\"readout\",\"execution\":\"local\",\"status\":\"completed\"}],\"before\":{\"report_ids\":[],\"result_count\":17},\"mid\":{\"report_ids\":[\"8f72676d391e45b80b52c4116dcdfe63\"],\"exps\":7},\"after\":{\"report_ids\":[\"8f72676d391e45b80b52c4116dcdfe63\"],\"exps\":7},\"button\":{\"disabled\":true,\"title\":\"本次重算已完成。修改参数并重新预览后可再次执行。\",\"notice\":\"本次重算已完成。修改参数并重新预览后可再次执行。报告 8f72676d · 类别 readout · 原实验未改\",\"preview_text\":\"类别 readout · 操作 readout · 执行方式 local · 预览摘要 2cd38c0b5382\\n父提交 903f72984bc5 · 版本 v7 · 设置 default\\n选区 [4, 6) · 显示区间 [4, 6) · 配置生效槽 - · 模型生效槽 4 · 实际重算起点槽 -\\n需要补算的历史：历史起点槽 1 · 检查点槽 1（verified）· 重放前缀 无 · 重算区间 [1, 6) · 输出区间 [4, 6)\\n首个可能受影响：槽 4 · 事件 - · 时间 160 ns · 目标 -\\n配对依据：可配对 · same_sample_grid_model_changed · 随机策略 same\\n副作用：新分支 否 · 新实验 否 · 前馈重算 否 · 受影响通道 hd\\n变更摘要：- · 操作 -\\n资源估计：重算 5 槽 · 输出 2 槽 · 估算 16712 字节 / 预算 67108864 字节 · 预算内\"},\"network_notice\":\"网络错误：network_error：Failed to fetch；重试将复用命令标识 ui-recompute-mxzu3tdg-b6g1-1\"}"
+    },
+    {
+      "name": "p84-readout-a2: 首次成功后 50->51->50 改回保持禁用，执行请求仍只有 1 次",
+      "ok": true,
+      "detail": "{\"previews\":[{\"digest\":\"b53c42e20ca420e1149b72396aa63dbc44259bf39f18970ab04f9357d73e8ab4\",\"execution\":\"local\",\"category\":\"readout\",\"change\":{\"kind\":\"readout\",\"channel\":\"hd\",\"patch\":{\"bandwidth_hz\":50000000}},\"has_command\":false},{\"digest\":\"a36cede0d7734d04d0cd89d1afd1d05cb62881a428ebe66cef030355f7e9c699\",\"execution\":\"local\",\"category\":\"readout\",\"change\":{\"kind\":\"readout\",\"channel\":\"hd\",\"patch\":{\"bandwidth_hz\":51000000}},\"has_command\":false},{\"digest\":\"b53c42e20ca420e1149b72396aa63dbc44259bf39f18970ab04f9357d73e8ab4\",\"execution\":\"local\",\"category\":\"readout\",\"change\":{\"kind\":\"readout\",\"channel\":\"hd\",\"patch\":{\"bandwidth_hz\":50000000}},\"has_command\":false}],\"executes\":[{\"body\":{\"command_id\":\"ui-recompute-mxzu49ib-8ouy-1\",\"op\":\"recompute\",\"change\":{\"kind\":\"readout\",\"channel\":\"hd\",\"patch\":{\"bandwidth_hz\":50000000}},\"source\":{\"detector\":\"hd\",\"slot_start\":4,\"slot_stop\":6,\"setting\":\"default\",\"repeat\":0,\"commit_id\":\"12c460ee2d72418e9a3207aecc682552\"},\"preview_digest\":\"b53c42e20ca420e1149b72396aa63dbc44259bf39f18970ab04f9357d73e8ab4\",\"expected_head\":{\"commit_id\":\"12c460ee2d72418e9a3207aecc682552\",\"version\":7,\"cursor\":{\"setting\":\"default\",\"setting_index\":0,\"phase\":\"completed\",\"slot\":5,\"event_index\":4,\"slot_open\":false,\"completed_slots\":6}}},\"path\":\"/network/experiments/p84-a2/branches/main/recompute/execute\"}],\"receipts\":[{\"command_id\":\"ui-recompute-mxzu49ib-8ouy-1\",\"duplicate\":false,\"report_id\":\"fba6057bb1955af459b8754215a60525\",\"new_experiment_id\":null,\"category\":\"readout\",\"execution\":\"local\",\"status\":\"completed\"}],\"first_button\":{\"disabled\":true,\"title\":\"本次重算已完成。修改参数并重新预览后可再次执行。\",\"notice\":\"本次重算已完成。修改参数并重新预览后可再次执行。报告 fba6057b · 类别 readout · 原实验未改\",\"preview_text\":\"类别 readout · 操作 readout · 执行方式 local · 预览摘要 b53c42e20ca4\\n父提交 12c460ee2d72 · 版本 v7 · 设置 default\\n选区 [4, 6) · 显示区间 [4, 6) · 配置生效槽 - · 模型生效槽 4 · 实际重算起点槽 -\\n需要补算的历史：历史起点槽 1 · 检查点槽 1（verified）· 重放前缀 无 · 重算区间 [1, 6) · 输出区间 [4, 6)\\n首个可能受影响：槽 4 · 事件 - · 时间 160 ns · 目标 -\\n配对依据：可配对 · same_sample_grid_model_changed · 随机策略 same\\n副作用：新分支 否 · 新实验 否 · 前馈重算 否 · 受影响通道 hd\\n变更摘要：- · 操作 -\\n资源估计：重算 5 槽 · 输出 2 槽 · 估算 16712 字节 / 预算 67108864 字节 · 预算内\"},\"after_button\":{\"disabled\":true,\"title\":\"本次重算已完成。修改参数并重新预览后可再次执行。\",\"notice\":\"本次重算已完成。修改参数并重新预览后可再次执行。\",\"preview_text\":\"类别 readout · 操作 readout · 执行方式 local · 预览摘要 b53c42e20ca4\\n父提交 12c460ee2d72 · 版本 v7 · 设置 default\\n选区 [4, 6) · 显示区间 [4, 6) · 配置生效槽 - · 模型生效槽 4 · 实际重算起点槽 -\\n需要补算的历史：历史起点槽 1 · 检查点槽 1（verified）· 重放前缀 无 · 重算区间 [1, 6) · 输出区间 [4, 6)\\n首个可能受影响：槽 4 · 事件 - · 时间 160 ns · 目标 -\\n配对依据：可配对 · same_sample_grid_model_changed · 随机策略 same\\n副作用：新分支 否 · 新实验 否 · 前馈重算 否 · 受影响通道 hd\\n变更摘要：- · 操作 -\\n资源估计：重算 5 槽 · 输出 2 槽 · 估算 16712 字节 / 预算 67108864 字节 · 预算内\"},\"report_ids\":[\"fba6057bb1955af459b8754215a60525\"],\"experiments_delta\":0}"
+    },
+    {
+      "name": "p84-readout-a3: 首个请求在途时改回只发一次，释放成功后保持禁用",
+      "ok": true,
+      "detail": "{\"previews\":[{\"digest\":\"f6b950d70b8566250aa936b773bda1810649531564ee7d261128ffc4f9007339\",\"execution\":\"local\",\"category\":\"readout\",\"change\":{\"kind\":\"readout\",\"channel\":\"hd\",\"patch\":{\"bandwidth_hz\":50000000}},\"has_command\":false},{\"digest\":\"09854a87e87591ad972478cda9bbe7b62e1527ff005a2069f5435f1865840702\",\"execution\":\"local\",\"category\":\"readout\",\"change\":{\"kind\":\"readout\",\"channel\":\"hd\",\"patch\":{\"bandwidth_hz\":51000000}},\"has_command\":false},{\"digest\":\"f6b950d70b8566250aa936b773bda1810649531564ee7d261128ffc4f9007339\",\"execution\":\"local\",\"category\":\"readout\",\"change\":{\"kind\":\"readout\",\"channel\":\"hd\",\"patch\":{\"bandwidth_hz\":50000000}},\"has_command\":false}],\"executes\":[{\"body\":{\"command_id\":\"ui-recompute-mxzu5bp6-ed4w-1\",\"op\":\"recompute\",\"change\":{\"kind\":\"readout\",\"channel\":\"hd\",\"patch\":{\"bandwidth_hz\":50000000}},\"source\":{\"detector\":\"hd\",\"slot_start\":4,\"slot_stop\":6,\"setting\":\"default\",\"repeat\":0,\"commit_id\":\"6717da62c772431fb77201be9559b00e\"},\"preview_digest\":\"f6b950d70b8566250aa936b773bda1810649531564ee7d261128ffc4f9007339\",\"expected_head\":{\"commit_id\":\"6717da62c772431fb77201be9559b00e\",\"version\":7,\"cursor\":{\"setting\":\"default\",\"setting_index\":0,\"phase\":\"completed\",\"slot\":5,\"event_index\":4,\"slot_open\":false,\"completed_slots\":6}}},\"path\":\"/network/experiments/p84-a3/branches/main/recompute/execute\"}],\"receipts\":[{\"command_id\":\"ui-recompute-mxzu5bp6-ed4w-1\",\"duplicate\":false,\"report_id\":\"3dd25679aa93d73b5ec730711aa6e512\",\"new_experiment_id\":null,\"category\":\"readout\",\"execution\":\"local\",\"status\":\"completed\"}],\"in_flight_button\":{\"disabled\":true,\"title\":\"相同请求正在执行，请等待响应\",\"notice\":\"预览完成：readout/readout/local · 选区 [4, 6) · 显示区间 [4, 6) · 配置生效槽 - · 模型生效槽 4 · 重算起点槽 - · 首个可能受影响槽 4 · 历史起点槽 1 · 检查点 1\",\"preview_text\":\"类别 readout · 操作 readout · 执行方式 local · 预览摘要 f6b950d70b85\\n父提交 6717da62c772 · 版本 v7 · 设置 default\\n选区 [4, 6) · 显示区间 [4, 6) · 配置生效槽 - · 模型生效槽 4 · 实际重算起点槽 -\\n需要补算的历史：历史起点槽 1 · 检查点槽 1（verified）· 重放前缀 无 · 重算区间 [1, 6) · 输出区间 [4, 6)\\n首个可能受影响：槽 4 · 事件 - · 时间 160 ns · 目标 -\\n配对依据：可配对 · same_sample_grid_model_changed · 随机策略 same\\n副作用：新分支 否 · 新实验 否 · 前馈重算 否 · 受影响通道 hd\\n变更摘要：- · 操作 -\\n资源估计：重算 5 槽 · 输出 2 槽 · 估算 16712 字节 / 预算 67108864 字节 · 预算内\"},\"button\":{\"disabled\":true,\"title\":\"本次重算已完成。修改参数并重新预览后可再次执行。\",\"notice\":\"本次重算已完成。修改参数并重新预览后可再次执行。报告 3dd25679 · 类别 readout · 原实验未改\",\"preview_text\":\"类别 readout · 操作 readout · 执行方式 local · 预览摘要 f6b950d70b85\\n父提交 6717da62c772 · 版本 v7 · 设置 default\\n选区 [4, 6) · 显示区间 [4, 6) · 配置生效槽 - · 模型生效槽 4 · 实际重算起点槽 -\\n需要补算的历史：历史起点槽 1 · 检查点槽 1（verified）· 重放前缀 无 · 重算区间 [1, 6) · 输出区间 [4, 6)\\n首个可能受影响：槽 4 · 事件 - · 时间 160 ns · 目标 -\\n配对依据：可配对 · same_sample_grid_model_changed · 随机策略 same\\n副作用：新分支 否 · 新实验 否 · 前馈重算 否 · 受影响通道 hd\\n变更摘要：- · 操作 -\\n资源估计：重算 5 槽 · 输出 2 槽 · 估算 16712 字节 / 预算 67108864 字节 · 预算内\"},\"report_ids\":[\"3dd25679aa93d73b5ec730711aa6e512\"],\"experiments_delta\":0}"
+    },
+    {
+      "name": "p84-dual: 双链 hd2 shared 10->11->10 ns 丢包改回后只新增一个派生实验与一份报告",
+      "ok": true,
+      "detail": "{\"previews\":[{\"digest\":\"01ce0625b4ec0897acfc495be20ed66ca03491adf4bf4d08cc99a2588710df87\",\"execution\":\"feedback_resim\",\"category\":\"window\",\"change\":{\"kind\":\"window\",\"channel\":\"hd2\",\"windows\":[{\"name\":\"shared\",\"start_s\":1e-8,\"stop_s\":3.0000000000000004e-8,\"integration\":\"rectangular\"}]},\"has_command\":false},{\"digest\":\"2fe2622b3140e4923f6ff0e1a3bbcb3a6d04a19916f185be37854937a878c3d4\",\"execution\":\"feedback_resim\",\"category\":\"window\",\"change\":{\"kind\":\"window\",\"channel\":\"hd2\",\"windows\":[{\"name\":\"shared\",\"start_s\":1.1000000000000001e-8,\"stop_s\":3.0000000000000004e-8,\"integration\":\"rectangular\"}]},\"has_command\":false},{\"digest\":\"01ce0625b4ec0897acfc495be20ed66ca03491adf4bf4d08cc99a2588710df87\",\"execution\":\"feedback_resim\",\"category\":\"window\",\"change\":{\"kind\":\"window\",\"channel\":\"hd2\",\"windows\":[{\"name\":\"shared\",\"start_s\":1e-8,\"stop_s\":3.0000000000000004e-8,\"integration\":\"rectangular\"}]},\"has_command\":false}],\"executes\":[{\"body\":{\"command_id\":\"ui-recompute-mxzu5r59-rtut-1\",\"op\":\"recompute\",\"change\":{\"kind\":\"window\",\"channel\":\"hd2\",\"windows\":[{\"name\":\"shared\",\"start_s\":1e-8,\"stop_s\":3.0000000000000004e-8,\"integration\":\"rectangular\"}]},\"source\":{\"detector\":\"hd2\",\"slot_start\":2,\"slot_stop\":4,\"setting\":\"default\",\"repeat\":0,\"commit_id\":\"dbb2ea11783f4da99f1f41b9574cd6e7\"},\"preview_digest\":\"01ce0625b4ec0897acfc495be20ed66ca03491adf4bf4d08cc99a2588710df87\",\"expected_head\":{\"commit_id\":\"dbb2ea11783f4da99f1f41b9574cd6e7\",\"version\":7,\"cursor\":{\"setting\":\"default\",\"setting_index\":0,\"phase\":\"completed\",\"slot\":5,\"event_index\":7,\"slot_open\":false,\"completed_slots\":6}}},\"path\":\"/network/experiments/p84-dual/branches/main/recompute/execute\"},{\"body\":{\"command_id\":\"ui-recompute-mxzu5r59-rtut-1\",\"op\":\"recompute\",\"change\":{\"kind\":\"window\",\"channel\":\"hd2\",\"windows\":[{\"name\":\"shared\",\"start_s\":1e-8,\"stop_s\":3.0000000000000004e-8,\"integration\":\"rectangular\"}]},\"source\":{\"detector\":\"hd2\",\"slot_start\":2,\"slot_stop\":4,\"setting\":\"default\",\"repeat\":0,\"commit_id\":\"dbb2ea11783f4da99f1f41b9574cd6e7\"},\"preview_digest\":\"01ce0625b4ec0897acfc495be20ed66ca03491adf4bf4d08cc99a2588710df87\",\"expected_head\":{\"commit_id\":\"dbb2ea11783f4da99f1f41b9574cd6e7\",\"version\":7,\"cursor\":{\"setting\":\"default\",\"setting_index\":0,\"phase\":\"completed\",\"slot\":5,\"event_index\":7,\"slot_open\":false,\"completed_slots\":6}}},\"path\":\"/network/experiments/p84-dual/branches/main/recompute/execute\"}],\"receipts\":[{\"command_id\":\"ui-recompute-mxzu5r59-rtut-1\",\"duplicate\":false,\"report_id\":\"da45c7592145fb4b2616f3528719f7ca\",\"new_experiment_id\":\"p84-dual~r~ui-recompute-mxzu5r59-rtut-1\",\"category\":\"window\",\"execution\":\"feedback_resim\",\"status\":\"completed\"},{\"command_id\":\"ui-recompute-mxzu5r59-rtut-1\",\"duplicate\":true,\"report_id\":\"da45c7592145fb4b2616f3528719f7ca\",\"new_experiment_id\":\"p84-dual~r~ui-recompute-mxzu5r59-rtut-1\",\"category\":\"window\",\"execution\":\"feedback_resim\",\"status\":\"completed\"}],\"derived_mid\":[\"p84-dual~r~ui-recompute-mxzu5r59-rtut-1\"],\"derived_after\":[\"p84-dual~r~ui-recompute-mxzu5r59-rtut-1\"],\"reports_mid\":[\"da45c7592145fb4b2616f3528719f7ca\"],\"reports_after\":[\"da45c7592145fb4b2616f3528719f7ca\"],\"button\":{\"disabled\":true,\"title\":\"本次重算已完成。修改参数并重新预览后可再次执行。\",\"notice\":\"本次重算已完成。修改参数并重新预览后可再次执行。报告 da45c759 · 类别 window · 原实验未改\",\"preview_text\":\"类别 window · 操作 control_window · 执行方式 feedback_resim · 预览摘要 01ce0625b4ec\\n父提交 dbb2ea11783f · 版本 v7 · 设置 default\\n选区 [2, 4) · 显示区间 [2, 4) · 配置生效槽 0 · 模型生效槽 0 · 实际重算起点槽 0 · 冻结配置变更自槽 0 生效并完整重算；选区只限制结果显示\\n需要补算的历史：历史起点槽 2 · 检查点槽 2（incompatible_config_change）· 重放前缀 无 · 重算区间 [0, 6) · 输出区间 [2, 6)\\n首个可能受影响：槽 2 · 事件 - · 时间 80 ns · 目标 pm2.theta\\n配对依据：可配对 · same_seed_feedback_resimulation · 随机策略 same\\n副作用：新分支 否 · 新实验 是 · 前馈重算 是 · 受影响通道 hd2\\n变更摘要：window · 操作 control_window · 窗口 shared[10..30ns]\\n受影响控制：pm2.theta gain=- offset=-；pm2.theta gain=- offset=-；pm2.theta gain=- offset=-；pm2.theta gain=- offset=-\\n资源估计：重算 6 槽 · 输出 4 槽 · 估算 24160 字节 / 预算 67108864 字节 · 预算内\\n回退原因：frozen_engineering_config_changed\\n诊断：feedback_closed_loop_resimulation · 工程窗口控制变化会传播到后续光学事件，执行独立派生实验闭环重算\\n诊断：derived_experiment_full_recompute · 冻结工程配置变更生成带父来源的独立实验，从槽 0 重新推进完整会话\\n诊断：checkpoint_incompatible_with_config_change · 旧检查点状态与变更后的冻结工程配置不兼容，不能直接续接\\n诊断：frozen_config_effective_from_slot_zero · 冻结配置变更自槽 0 生效并完整重算；选区只限制结果显示，首个可能受影响目标与选区独立记录\"},\"network_notice\":\"网络错误：network_error：Failed to fetch；重试将复用命令标识 ui-recompute-mxzu5r59-rtut-1\"}"
+    },
+    {
+      "name": "p84-reopen: 重开隔离 SQLite 库后实验与报告 ID 集合、父提交/版本/历史与原始结果一致",
+      "ok": true,
+      "detail": "{\"experiments_equal\":true,\"experiments\":11,\"details\":{\"p84-a1\":{\"core_unchanged\":true,\"reports_equal\":true,\"report_ids\":[\"8f72676d391e45b80b52c4116dcdfe63\"],\"commit_id\":\"903f72984bc545788de2baaf30a0d669\",\"version\":7},\"p84-a2\":{\"core_unchanged\":true,\"reports_equal\":true,\"report_ids\":[\"fba6057bb1955af459b8754215a60525\"],\"commit_id\":\"12c460ee2d72418e9a3207aecc682552\",\"version\":7},\"p84-a3\":{\"core_unchanged\":true,\"reports_equal\":true,\"report_ids\":[\"3dd25679aa93d73b5ec730711aa6e512\"],\"commit_id\":\"6717da62c772431fb77201be9559b00e\",\"version\":7},\"p84-dual\":{\"core_unchanged\":true,\"reports_equal\":true,\"report_ids\":[\"da45c7592145fb4b2616f3528719f7ca\"],\"commit_id\":\"dbb2ea11783f4da99f1f41b9574cd6e7\",\"version\":7}}}"
+    },
+    {
+      "name": "select: 原生键盘选择无回退",
+      "ok": true,
+      "detail": "{\"selectFallbacks\":0}"
+    },
+    {
+      "name": "page: 无脚本异常、无控制台错误、无外部请求",
+      "ok": true,
+      "detail": "{\"errors\":[],\"console\":[],\"external\":[]}"
+    },
+    {
+      "name": "checks complete",
+      "ok": true,
+      "detail": "{\"total\":37}"
+    }
+  ],
+  "status": "passed",
+  "generated_at": "2026-12-23T07:53:40.763Z"
+}

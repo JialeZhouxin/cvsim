@@ -749,6 +749,7 @@ export function initExperimentPanel({ root, panel, h, getDesign, getSettings }) 
       activeCommandId = null;
       lastFailedCommandId = null;
       selectedExperimentId = experimentId;
+      renderExperimentList();
       view = applyExperimentDetail(null, null);
       await loadSelectedExperiment();
     },

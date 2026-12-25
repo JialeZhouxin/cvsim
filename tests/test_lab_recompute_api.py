@@ -1794,6 +1794,179 @@ def test_p83_lost_reply_same_preview_reuses_result(env: Path) -> None:
         reset_default_service()
 
 
+def test_p84_readout_restore_retry(env: Path) -> None:
+    """P8.4 C: 50 -> 51 -> 50 MHz readout restore retries the same command once."""
+    from tests.test_lab_feedback_recompute import _parent_snapshot
+
+    exp_id = "p84-readout"
+    source = {"detector": "hd", "slot_start": 4, "slot_stop": 6}
+    change = {
+        "kind": "readout",
+        "channel": "hd",
+        "patch": {"bandwidth_hz": 50000000},
+    }
+    command_id = "cmd-p84-readout-restore"
+
+    reset_default_service()
+    try:
+        store, _run = _build_engineering_store(env, exp_id=exp_id, slots=6)
+        configure_default_service(store=store)
+        parent_before = _parent_snapshot(store, exp_id)
+        before_experiments = sorted(
+            item["experiment_id"] for item in store.list_experiments()
+        )
+        branch_id = store.get_branch("main", exp_id)["branch_id"]
+        assert store.list_reports(exp_id, branch_id) == []
+
+        preview_a = _preview(exp_id, "main", {"source": source, "change": change})
+        assert preview_a["execution"] == "local"
+        assert preview_a["preview_digest"]
+        # Preview is read-only: no report or experiment rows are written.
+        assert (
+            sorted(item["experiment_id"] for item in store.list_experiments())
+            == before_experiments
+        )
+        assert store.list_reports(exp_id, branch_id) == []
+
+        # 51 MHz preview between the two identical 50 MHz previews.
+        change_b = {
+            "kind": "readout",
+            "channel": "hd",
+            "patch": {"bandwidth_hz": 51000000},
+        }
+        preview_b = _preview(exp_id, "main", {"source": source, "change": change_b})
+        assert preview_b["execution"] == "local"
+        assert preview_b["preview_digest"] != preview_a["preview_digest"]
+        preview_a2 = _preview(exp_id, "main", {"source": source, "change": change})
+        assert preview_a2["preview_digest"] == preview_a["preview_digest"]
+        assert store.list_reports(exp_id, branch_id) == []
+
+        body = _exec_body(
+            store,
+            exp_id,
+            change=change,
+            source=source,
+            preview=preview_a2,
+            command_id=command_id,
+        )
+        # First real execution writes one report; the page ignores its receipt.
+        first = _execute(exp_id, "main", copy.deepcopy(body))
+        assert first.status_code == 200, first.text
+        first_receipt = first.json()
+        assert first_receipt["status"] == "completed"
+        assert first_receipt["duplicate"] is False
+        first_detail = first_receipt["detail"]
+        report_id = first_detail["report_id"]
+        first_report = first_detail["report"]
+        assert first_detail["category"] == "readout"
+        assert first_detail["execution"] == "local"
+        assert first_report["report_id"] == report_id
+        assert first_report["recompute"]["execution"] == "local"
+        assert (
+            sorted(item["experiment_id"] for item in store.list_experiments())
+            == before_experiments
+        )
+        assert [item["report_id"] for item in store.list_reports(exp_id, branch_id)] == [report_id]
+
+        # Re-preview after restore and retry with the same command id.
+        preview_a3 = _preview(exp_id, "main", {"source": source, "change": change})
+        assert preview_a3["preview_digest"] == preview_a["preview_digest"]
+        retry = _execute(exp_id, "main", copy.deepcopy(body))
+        assert retry.status_code == 200, retry.text
+        retry_receipt = retry.json()
+        assert retry_receipt["status"] == "completed"
+        assert retry_receipt["duplicate"] is True
+        assert retry_receipt["detail"]["report_id"] == report_id
+        assert retry_receipt["detail"]["report"] == first_report
+        assert (
+            sorted(item["experiment_id"] for item in store.list_experiments())
+            == before_experiments
+        )
+        assert [item["report_id"] for item in store.list_reports(exp_id, branch_id)] == [report_id]
+        parent_after = _parent_snapshot(store, exp_id)
+        assert parent_after["experiment"] == parent_before["experiment"]
+        assert parent_after["branch"] == parent_before["branch"]
+        assert parent_after["lineage"] == parent_before["lineage"]
+        assert parent_after["result_count"] == parent_before["result_count"]
+        assert [item["report_id"] for item in parent_after["reports"]] == [report_id]
+
+        # Reopen the same SQLite database and retry once more.
+        db_path = store.path
+        reset_default_service()
+        store.close()
+        reopened = ExperimentStore(db_path)
+        configure_default_service(store=reopened)
+        reopened_preview = _preview(exp_id, "main", {"source": source, "change": change})
+        assert reopened_preview["preview_digest"] == preview_a["preview_digest"]
+        reopened_resp = _execute(exp_id, "main", copy.deepcopy(body))
+        assert reopened_resp.status_code == 200, reopened_resp.text
+        reopened_receipt = reopened_resp.json()
+        assert reopened_receipt["status"] == "completed"
+        assert reopened_receipt["duplicate"] is True
+        assert reopened_receipt["detail"]["report_id"] == report_id
+        assert reopened_receipt["detail"]["report"] == first_report
+        reopened_branch_id = reopened.get_branch("main", exp_id)["branch_id"]
+        assert [
+            item["report_id"]
+            for item in reopened.list_reports(exp_id, reopened_branch_id)
+        ] == [report_id]
+        assert (
+            sorted(item["experiment_id"] for item in reopened.list_experiments())
+            == before_experiments
+        )
+        assert [
+            item["duplicate"]
+            for item in (first_receipt, retry_receipt, reopened_receipt)
+        ] == [False, True, True]
+
+        # Same command id with different parameters is rejected, not merged.
+        conflicting_body = _exec_body(
+            reopened,
+            exp_id,
+            change=change_b,
+            source=source,
+            preview=preview_b,
+            command_id=command_id,
+        )
+        conflict = _execute(exp_id, "main", conflicting_body)
+        assert conflict.status_code == 409, conflict.text
+        assert conflict.json()["detail"]["code"] == "command_conflict"
+        assert [
+            item["report_id"]
+            for item in reopened.list_reports(exp_id, reopened_branch_id)
+        ] == [report_id]
+
+        # A different command id writes independently (control, no false merge).
+        control_body = _exec_body(
+            reopened,
+            exp_id,
+            change=change,
+            source=source,
+            preview=reopened_preview,
+            command_id="cmd-p84-readout-other",
+        )
+        control_resp = _execute(exp_id, "main", control_body)
+        assert control_resp.status_code == 200, control_resp.text
+        control_receipt = control_resp.json()
+        assert control_receipt["duplicate"] is False
+        control_report_id = control_receipt["detail"]["report_id"]
+        assert control_report_id != report_id
+        assert sorted(
+            item["report_id"] for item in reopened.list_reports(exp_id, reopened_branch_id)
+        ) == sorted([report_id, control_report_id])
+        assert (
+            sorted(item["experiment_id"] for item in reopened.list_experiments())
+            == before_experiments
+        )
+        control_retry = _execute(exp_id, "main", copy.deepcopy(control_body))
+        assert control_retry.status_code == 200, control_retry.text
+        assert control_retry.json()["duplicate"] is True
+        assert control_retry.json()["detail"]["report_id"] == control_report_id
+        assert len(reopened.list_reports(exp_id, reopened_branch_id)) == 2
+    finally:
+        reset_default_service()
+
+
 def test_recompute_retry_reconciles_report_side_effect_after_head_advances(
     env: Path,
 ) -> None:
@@ -2121,3 +2294,220 @@ def test_window_preview_rejects_invalid_windows_api(env: Path) -> None:
             sorted(item["branch"] for item in fb_store.list_branches("p82-wincheck"))
             == before_fb_branches
         )
+
+
+def test_p85_two_executed_readouts(env: Path) -> None:
+    """P8.5: two executed readouts keep independent reports and retries."""
+    from tests.test_lab_feedback_recompute import _parent_snapshot
+
+    exp_id = "p85-readouts"
+    source = {"detector": "hd", "slot_start": 4, "slot_stop": 6}
+    change_50 = {
+        "kind": "readout",
+        "channel": "hd",
+        "patch": {"bandwidth_hz": 50000000},
+    }
+    change_51 = {
+        "kind": "readout",
+        "channel": "hd",
+        "patch": {"bandwidth_hz": 51000000},
+    }
+    cmd_a = "cmd-p85-readout-a"
+    cmd_b = "cmd-p85-readout-b"
+
+    reset_default_service()
+    try:
+        store, _run = _build_engineering_store(env, exp_id=exp_id, slots=6)
+        configure_default_service(store=store)
+        parent_before = _parent_snapshot(store, exp_id)
+        before_experiments = sorted(
+            item["experiment_id"] for item in store.list_experiments()
+        )
+        branch_id = store.get_branch("main", exp_id)["branch_id"]
+        assert store.list_reports(exp_id, branch_id) == []
+
+        preview_a = _preview(exp_id, "main", {"source": source, "change": change_50})
+        preview_b = _preview(exp_id, "main", {"source": source, "change": change_51})
+        assert preview_a["execution"] == "local"
+        assert preview_b["execution"] == "local"
+        assert preview_a["preview_digest"]
+        assert preview_b["preview_digest"]
+        assert preview_a["preview_digest"] != preview_b["preview_digest"]
+        # Previews are read-only and never add report rows.
+        assert store.list_reports(exp_id, branch_id) == []
+        assert (
+            sorted(item["experiment_id"] for item in store.list_experiments())
+            == before_experiments
+        )
+
+        body_a = _exec_body(
+            store,
+            exp_id,
+            change=change_50,
+            source=source,
+            preview=preview_a,
+            command_id=cmd_a,
+        )
+        body_b = _exec_body(
+            store,
+            exp_id,
+            change=change_51,
+            source=source,
+            preview=preview_b,
+            command_id=cmd_b,
+        )
+        resp_a = _execute(exp_id, "main", copy.deepcopy(body_a))
+        assert resp_a.status_code == 200, resp_a.text
+        receipt_a = resp_a.json()
+        resp_b = _execute(exp_id, "main", copy.deepcopy(body_b))
+        assert resp_b.status_code == 200, resp_b.text
+        receipt_b = resp_b.json()
+
+        assert receipt_a["status"] == "completed"
+        assert receipt_b["status"] == "completed"
+        assert receipt_a["duplicate"] is False
+        assert receipt_b["duplicate"] is False
+        assert receipt_a["command_id"] == cmd_a
+        assert receipt_b["command_id"] == cmd_b
+        detail_a = receipt_a["detail"]
+        detail_b = receipt_b["detail"]
+        report_a_id = detail_a["report_id"]
+        report_b_id = detail_b["report_id"]
+        assert report_a_id and report_b_id
+        assert report_a_id != report_b_id
+        report_a = detail_a["report"]
+        report_b = detail_b["report"]
+        assert detail_a["category"] == "readout"
+        assert detail_b["category"] == "readout"
+        assert detail_a["execution"] == "local"
+        assert detail_b["execution"] == "local"
+        assert report_a["report_id"] == report_a_id
+        assert report_b["report_id"] == report_b_id
+        assert report_a["execution"]["command_id"] == cmd_a
+        assert report_b["execution"]["command_id"] == cmd_b
+        assert report_a["recompute"]["execution"] == "local"
+        assert report_b["recompute"]["execution"] == "local"
+        assert sorted(
+            item["report_id"] for item in store.list_reports(exp_id, branch_id)
+        ) == sorted([report_a_id, report_b_id])
+        assert (
+            sorted(item["experiment_id"] for item in store.list_experiments())
+            == before_experiments
+        )
+
+        # Each original command id retries with duplicate=true and same content.
+        retry_a = _execute(exp_id, "main", copy.deepcopy(body_a))
+        assert retry_a.status_code == 200, retry_a.text
+        retry_a_receipt = retry_a.json()
+        retry_b = _execute(exp_id, "main", copy.deepcopy(body_b))
+        assert retry_b.status_code == 200, retry_b.text
+        retry_b_receipt = retry_b.json()
+        assert retry_a_receipt["status"] == "completed"
+        assert retry_b_receipt["status"] == "completed"
+        assert retry_a_receipt["duplicate"] is True
+        assert retry_b_receipt["duplicate"] is True
+        assert retry_a_receipt["detail"]["report_id"] == report_a_id
+        assert retry_b_receipt["detail"]["report_id"] == report_b_id
+        assert retry_a_receipt["detail"]["report"] == report_a
+        assert retry_b_receipt["detail"]["report"] == report_b
+        assert sorted(
+            item["report_id"] for item in store.list_reports(exp_id, branch_id)
+        ) == sorted([report_a_id, report_b_id])
+
+        # Same command id with different parameters is rejected without writes.
+        conflict = _execute(
+            exp_id,
+            "main",
+            _exec_body(
+                store,
+                exp_id,
+                change=change_51,
+                source=source,
+                preview=preview_b,
+                command_id=cmd_a,
+            ),
+        )
+        assert conflict.status_code == 409, conflict.text
+        assert conflict.json()["detail"]["code"] == "command_conflict"
+        assert sorted(
+            item["report_id"] for item in store.list_reports(exp_id, branch_id)
+        ) == sorted([report_a_id, report_b_id])
+        assert (
+            sorted(item["experiment_id"] for item in store.list_experiments())
+            == before_experiments
+        )
+        parent_after = _parent_snapshot(store, exp_id)
+        assert parent_after["experiment"] == parent_before["experiment"]
+        assert parent_after["branch"] == parent_before["branch"]
+        assert parent_after["lineage"] == parent_before["lineage"]
+        assert parent_after["result_count"] == parent_before["result_count"]
+        assert sorted(
+            item["report_id"] for item in parent_after["reports"]
+        ) == sorted([report_a_id, report_b_id])
+
+        # Close and reopen the same SQLite database: reports persist by id.
+        db_path = store.path
+        reset_default_service()
+        store.close()
+        reopened = ExperimentStore(db_path)
+        configure_default_service(store=reopened)
+        reopened_branch_id = reopened.get_branch("main", exp_id)["branch_id"]
+        assert (
+            sorted(item["experiment_id"] for item in reopened.list_experiments())
+            == before_experiments
+        )
+        assert sorted(
+            item["report_id"] for item in reopened.list_reports(exp_id, reopened_branch_id)
+        ) == sorted([report_a_id, report_b_id])
+        assert (
+            _preview(exp_id, "main", {"source": source, "change": change_50})[
+                "preview_digest"
+            ]
+            == preview_a["preview_digest"]
+        )
+        assert (
+            _preview(exp_id, "main", {"source": source, "change": change_51})[
+                "preview_digest"
+            ]
+            == preview_b["preview_digest"]
+        )
+        reopened_retry_a = _execute(exp_id, "main", copy.deepcopy(body_a))
+        assert reopened_retry_a.status_code == 200, reopened_retry_a.text
+        reopened_retry_a_receipt = reopened_retry_a.json()
+        reopened_retry_b = _execute(exp_id, "main", copy.deepcopy(body_b))
+        assert reopened_retry_b.status_code == 200, reopened_retry_b.text
+        reopened_retry_b_receipt = reopened_retry_b.json()
+        assert [
+            receipt["duplicate"]
+            for receipt in (
+                receipt_a,
+                receipt_b,
+                retry_a_receipt,
+                retry_b_receipt,
+                reopened_retry_a_receipt,
+                reopened_retry_b_receipt,
+            )
+        ] == [False, False, True, True, True, True]
+        assert reopened_retry_a_receipt["detail"]["report_id"] == report_a_id
+        assert reopened_retry_b_receipt["detail"]["report_id"] == report_b_id
+        assert reopened_retry_a_receipt["detail"]["report"] == report_a
+        assert reopened_retry_b_receipt["detail"]["report"] == report_b
+        for report_id, expected in ((report_a_id, report_a), (report_b_id, report_b)):
+            fetched = client.get(
+                f"/network/experiments/{exp_id}/branches/main/recompute/reports/{report_id}"
+            )
+            assert fetched.status_code == 200, fetched.text
+            payload = fetched.json()
+            assert payload["report_id"] == report_id
+            assert payload["report"] == expected
+        assert (
+            sorted(item["report_id"] for item in reopened.list_reports(exp_id, reopened_branch_id))
+            == sorted([report_a_id, report_b_id])
+        )
+        reopened_parent = _parent_snapshot(reopened, exp_id)
+        assert reopened_parent["experiment"] == parent_before["experiment"]
+        assert reopened_parent["branch"] == parent_before["branch"]
+        assert reopened_parent["lineage"] == parent_before["lineage"]
+        assert reopened_parent["result_count"] == parent_before["result_count"]
+    finally:
+        reset_default_service()

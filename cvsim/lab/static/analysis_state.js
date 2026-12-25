@@ -152,6 +152,9 @@ export function createAnalysisView(context = null) {
     selectedReportId: null,
     branchComparison: null,
     branchComparePending: false,
+    resultSource: null,
+    resultPrevious: false,
+    resultEpoch: 0,
   };
 }
 
@@ -183,6 +186,9 @@ export function syncAnalysisContext(view, ctx) {
         selectedReportId: null,
         branchComparison: null,
         branchComparePending: false,
+        resultSource: null,
+        resultPrevious: false,
+        resultEpoch: view.resultEpoch + 1,
         notice: "探测器已变化，旧分析结果、预览与对比已清空；进行中的旧请求响应将被忽略",
       };
     }
@@ -213,6 +219,9 @@ export function syncAnalysisContext(view, ctx) {
     selectedReportId: null,
     branchComparison: null,
     branchComparePending: false,
+    resultSource: null,
+    resultPrevious: false,
+    resultEpoch: view.resultEpoch + 1,
     notice: "已切换实验、分支或提交，清空旧分析结果；进行中的旧请求响应将被忽略",
   };
 }
@@ -260,28 +269,48 @@ export function buildAnalysisRequest(view, ctx) {
 
 export function beginRequest(view, ctx) {
   const seq = view.seq + 1;
+  const resultEpoch = view.resultEpoch + 1;
+  const cleared = replaceDisplayedResult(view, null);
   return {
     view: {
-      ...view,
+      ...cleared,
       seq,
+      resultEpoch,
       pending: true,
       requestContextKey: contextKey(ctx),
+      previewPending: false,
+      previewContextKey: null,
       error: null,
       notice: "正在读取已提交波形并重提积分窗（只读）…",
     },
-    token: { seq, contextKey: contextKey(ctx), requestContextKey: contextKey(ctx) },
+    token: { seq, resultEpoch, contextKey: contextKey(ctx), requestContextKey: contextKey(ctx) },
   };
 }
 
 export function acceptAnalysisResponse(view, token, result) {
-  if (!token || token.seq !== view.seq || token.contextKey !== view.contextKey || view.requestContextKey !== token.contextKey) {
+  if (
+    !token
+    || token.seq !== view.seq
+    || token.contextKey !== view.contextKey
+    || view.requestContextKey !== token.contextKey
+    || token.resultEpoch !== view.resultEpoch
+  ) {
+    const hasNewerState = Boolean(
+      view.report
+      || view.execution
+      || view.childBranch
+      || view.childExperiment
+      || view.pending
+      || view.previewPending
+      || view.executePending,
+    );
     return {
       accepted: false,
       late: true,
       view: {
         ...view,
         staleIgnored: view.staleIgnored + 1,
-        notice: "忽略迟到的旧分支/旧请求响应；当前选择未被覆盖",
+        ...(hasNewerState ? {} : { notice: "忽略迟到的旧分支/旧请求响应；当前选择未被覆盖" }),
       },
     };
   }
@@ -297,17 +326,35 @@ export function acceptAnalysisResponse(view, token, result) {
     };
   }
   const report = result.body;
+  if (!isPlainObject(report) || !nonEmptyString(report.report_id)) {
+    const text = "响应缺少有效报告";
+    return {
+      accepted: false,
+      late: false,
+      view: { ...view, pending: false, requestContextKey: null, error: text, notice: `离线分析失败：${text}` },
+    };
+  }
   const missingCount = Array.isArray(report?.missing) ? report.missing.length : 0;
+  const displayed = replaceDisplayedResult(
+    { ...view, pending: false, requestContextKey: null },
+    {
+      source: "offline",
+      report,
+      selectedReportId: null,
+      comparison: report.comparison ?? null,
+      execution: null,
+      childBranch: null,
+      childExperiment: null,
+      previous: false,
+    },
+  );
   return {
     accepted: true,
     late: false,
     view: {
-      ...view,
-      pending: false,
-      requestContextKey: null,
+      ...displayed,
+      resultEpoch: view.resultEpoch + 1,
       error: null,
-      report,
-      originalOnly: false,
       notice: `离线分析完成：${flattenReportRows(report).length} 行，缺失槽 ${missingCount}，报告 ${String(report?.report_id || "").slice(0, 8)}`,
     },
   };
@@ -555,17 +602,24 @@ export function buildPreviewRequest(view, ctx, change) {
 
 export function beginPreview(view, ctx) {
   const seq = view.seq + 1;
+  const resultEpoch = view.resultEpoch + 1;
+  const hasDisplayedRecompute = view.resultSource === "recompute"
+    && Boolean(view.report || view.execution || view.childBranch || view.childExperiment);
   return {
     view: {
       ...view,
       seq,
+      resultEpoch,
+      pending: false,
+      requestContextKey: null,
       previewPending: true,
       previewContextKey: contextKey(ctx),
       previewStale: false,
+      resultPrevious: hasDisplayedRecompute ? true : view.resultPrevious,
       error: null,
       notice: "正在计算重算预览（只读，不推进物理）…",
     },
-    token: { seq, contextKey: contextKey(ctx), kind: "preview" },
+    token: { seq, resultEpoch, contextKey: contextKey(ctx), kind: "preview" },
   };
 }
 
@@ -625,18 +679,28 @@ export function previewPosition(preview) {
 
 export function acceptPreviewResponse(view, token, result) {
   if (
-    !token ||
-    token.seq !== view.seq ||
-    token.contextKey !== view.contextKey ||
-    view.previewContextKey !== token.contextKey
+    !token
+    || token.seq !== view.seq
+    || token.contextKey !== view.contextKey
+    || view.previewContextKey !== token.contextKey
+    || token.resultEpoch !== view.resultEpoch
   ) {
+    const hasNewerState = Boolean(
+      view.report
+      || view.execution
+      || view.childBranch
+      || view.childExperiment
+      || view.pending
+      || view.previewPending
+      || view.executePending,
+    );
     return {
       accepted: false,
       late: true,
       view: {
         ...view,
         staleIgnored: view.staleIgnored + 1,
-        notice: "忽略迟到的旧分支/旧预览响应；当前选择未被覆盖",
+        ...(hasNewerState ? {} : { notice: "忽略迟到的旧分支/旧预览响应；当前选择未被覆盖" }),
       },
     };
   }
@@ -666,6 +730,8 @@ export function acceptPreviewResponse(view, token, result) {
   const displayText = position.displayRange
     ? `[${position.displayRange.join(", ")})`
     : "-";
+  const hasDisplayedRecompute = view.resultSource === "recompute"
+    && Boolean(view.report || view.execution || view.childBranch || view.childExperiment);
   return {
     accepted: true,
     late: false,
@@ -675,15 +741,117 @@ export function acceptPreviewResponse(view, token, result) {
       previewContextKey: null,
       preview,
       previewStale: false,
+      resultPrevious: hasDisplayedRecompute ? true : view.resultPrevious,
       error: null,
-      execution: null,
-      comparison: null,
       notice: `预览完成：${preview.category || "-"}/${preview.operation || "-"}/${execution} · 选区 ${selectionText} · 显示区间 ${displayText} · 配置生效槽 ${position.effectiveFromSlot ?? "-"} · 模型生效槽 ${position.modelEffectiveSlot ?? "-"} · 重算起点槽 ${position.recomputedFromSlot ?? "-"} · 首个可能受影响槽 ${position.firstAffectedSlot ?? "-"} · 历史起点槽 ${preview.history_start_slot ?? "-"} · 检查点 ${preview.checkpoint_slot ?? "-"}${position.note ? ` · ${position.note}` : ""}${fallback}`,
     },
   };
 }
 
 export const EXECUTE_COMPLETED_NOTICE = "本次重算已完成。修改参数并重新预览后可再次执行。";
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function nonEmptyString(value) {
+  return typeof value === "string" && value.length > 0;
+}
+
+function hasStructuredDetail(result) {
+  if (!isPlainObject(result?.body)) return false;
+  const detail = result.body.detail;
+  if (typeof detail === "string") return detail.trim().length > 0;
+  if (Array.isArray(detail)) return detail.length > 0;
+  return isPlainObject(detail) && Object.keys(detail).length > 0;
+}
+
+function classifyRejectedOrUnknown(result) {
+  const status = typeof result?.status === "number" ? result.status : 0;
+  const network = Boolean(result?.network) || status === 0;
+  if (
+    result?.ok === false
+    && !network
+    && status >= 400
+    && status < 500
+    && hasStructuredDetail(result)
+  ) {
+    const detail = result.body.detail;
+    const code = isPlainObject(detail) && nonEmptyString(detail.code)
+      ? detail.code
+      : `http_${status}`;
+    return { kind: "rejected", reason: code };
+  }
+  return { kind: "unknown", reason: network ? "network_error" : `http_${status}` };
+}
+
+function validateCompletedReceipt(receipt, commandId, change, preview) {
+  if (!isPlainObject(receipt)) return { kind: "unknown", reason: "empty_body" };
+  if (!nonEmptyString(commandId)) return { kind: "unknown", reason: "missing_command_id" };
+  if (!nonEmptyString(receipt.command_id)) {
+    return { kind: "unknown", reason: "missing_receipt_command_id" };
+  }
+  if (receipt.command_id !== commandId) {
+    return { kind: "unknown", reason: "command_id_mismatch" };
+  }
+  if (receipt.status !== "completed") {
+    return { kind: "unknown", reason: `status_${receipt.status || "missing"}` };
+  }
+  const detail = receipt.detail;
+  if (!isPlainObject(detail)) return { kind: "unknown", reason: "missing_detail" };
+  const changeKind = change?.kind;
+  if (changeKind === "policy") {
+    const branch = detail.branch;
+    if (
+      isPlainObject(branch)
+      && nonEmptyString(branch.branch)
+      && nonEmptyString(branch.branch_id)
+    ) {
+      return { kind: "success", reason: "completed" };
+    }
+    return { kind: "unknown", reason: "missing_branch" };
+  }
+  if (changeKind === "parameter") {
+    if (nonEmptyString(detail.new_experiment_id)) {
+      return { kind: "success", reason: "completed" };
+    }
+    return { kind: "unknown", reason: "missing_derived_experiment" };
+  }
+  // Readout and offline/window changes (including feedback_resim) require a
+  // report whose id and command binding agree with the sent command.
+  const report = detail.report;
+  if (!isPlainObject(report)) return { kind: "unknown", reason: "missing_report" };
+  if (!nonEmptyString(detail.report_id)) {
+    return { kind: "unknown", reason: "missing_report_id" };
+  }
+  if (report.report_id !== detail.report_id) {
+    return { kind: "unknown", reason: "report_id_mismatch" };
+  }
+  if (
+    isPlainObject(report.execution)
+    && "command_id" in report.execution
+    && report.execution.command_id !== commandId
+  ) {
+    return { kind: "unknown", reason: "report_command_id_mismatch" };
+  }
+  const feedback = preview?.preview_kind === "feedback_resim"
+    || preview?.execution === "feedback_resim";
+  if (feedback && !nonEmptyString(detail.new_experiment_id)) {
+    return { kind: "unknown", reason: "missing_derived_experiment" };
+  }
+  return { kind: "success", reason: "completed" };
+}
+
+export function classifyExecuteResult(result, commandId, change, preview) {
+  if (!isPlainObject(result)) return { kind: "unknown", reason: "missing_response" };
+  if (result.ok !== true) return classifyRejectedOrUnknown(result);
+  const status = typeof result.status === "number" ? result.status : 0;
+  if (status === 202) return { kind: "unknown", reason: "http_202_incomplete" };
+  if (status < 200 || status >= 300) {
+    return { kind: "unknown", reason: `http_${status}` };
+  }
+  return validateCompletedReceipt(result.body, commandId, change, preview);
+}
 
 function canonicalJsonValue(value) {
   if (Array.isArray(value)) return value.map((item) => canonicalJsonValue(item));
@@ -777,17 +945,24 @@ export function buildExecuteCommand(view, ctx, change, commandId, source = null)
 
 export function beginExecute(view, ctx, requestKey = null) {
   const seq = view.seq + 1;
+  const resultEpoch = view.resultEpoch + 1;
+  const cleared = replaceDisplayedResult(view, null);
   return {
     view: {
-      ...view,
+      ...cleared,
       seq,
+      resultEpoch,
       executePending: true,
+      pending: false,
       requestContextKey: contextKey(ctx),
+      previewPending: false,
+      previewContextKey: null,
       error: null,
       notice: "正在执行重算（策略变更写子分支，冻结配置新建带父来源实验）…",
     },
     token: {
       seq,
+      resultEpoch,
       contextKey: contextKey(ctx),
       requestContextKey: contextKey(ctx),
       kind: "execute",
@@ -796,46 +971,68 @@ export function beginExecute(view, ctx, requestKey = null) {
   };
 }
 
-export function acceptExecuteResponse(view, token, result) {
-  if (
-    !token ||
-    token.seq !== view.seq ||
-    token.contextKey !== view.contextKey ||
-    view.requestContextKey !== token.contextKey
-  ) {
+export function replaceDisplayedResult(view, result) {
+  if (!result) {
     return {
-      accepted: false,
-      late: true,
-      view: {
-        ...view,
-        staleIgnored: view.staleIgnored + 1,
-        notice: "忽略迟到的旧分支/旧执行响应；当前选择未被覆盖",
-      },
+      ...view,
+      resultSource: null,
+      resultPrevious: false,
+      executePending: view.executePending,
+      execution: null,
+      executedRequestKey: null,
+      report: null,
+      selectedReportId: null,
+      comparison: null,
+      childBranch: null,
+      childExperiment: null,
+      originalOnly: false,
+      branchComparison: null,
+      branchComparePending: false,
     };
   }
-  if (!result?.ok) {
-    const detail = detailText(result);
-    const stale = detail.code === "stale_preview" || detail.code === "head_conflict";
-    return {
-      accepted: false,
-      late: false,
-      view: {
-        ...view,
-        executePending: false,
-        requestContextKey: null,
-        previewStale: stale || view.previewStale,
-        error: detail.text,
-        notice: stale
-          ? `执行冲突（预览已过期或分支版本已前进）：${detail.text}；请重新预览`
-          : `重算执行失败：${detail.text}`,
-      },
-    };
+  const source = result.source || null;
+  const report = isPlainObject(result.report) ? result.report : null;
+  const execution = source === "recompute" ? (result.execution || null) : null;
+  const childBranch = source === "recompute" && isPlainObject(result.childBranch) ? result.childBranch : null;
+  const childExperiment = source === "recompute" && isPlainObject(result.childExperiment)
+    ? result.childExperiment
+    : null;
+  let comparison = null;
+  if (source === "recompute") {
+    comparison = result.comparison ?? report?.comparison ?? null;
+  } else if (report) {
+    comparison = report.comparison ?? null;
   }
-  const receipt = result.body || {};
-  const detail = receipt.detail || {};
-  const report = detail.report || null;
+  let selectedReportId = null;
+  if (source === "recompute" || source === "history") {
+    selectedReportId = result.selectedReportId ?? report?.report_id ?? null;
+  }
+  return {
+    ...view,
+    resultSource: source,
+    resultPrevious: Boolean(result.previous),
+    execution,
+    executedRequestKey: source === "recompute"
+      ? (result.requestKey ?? view.executedRequestKey ?? null)
+      : null,
+    report,
+    selectedReportId,
+    comparison,
+    childBranch,
+    childExperiment,
+    originalOnly: false,
+    branchComparison: null,
+    branchComparePending: false,
+    error: null,
+  };
+}
+
+export function applyCompletedReceipt(view, requestKey, receipt) {
+  const safeReceipt = isPlainObject(receipt) ? receipt : {};
+  const detail = isPlainObject(safeReceipt.detail) ? safeReceipt.detail : {};
+  const report = isPlainObject(detail.report) ? detail.report : null;
   const comparison = detail.comparison || report?.comparison || null;
-  const childBranch = detail.branch || null;
+  const childBranch = isPlainObject(detail.branch) ? detail.branch : null;
   const childExperiment = detail.new_experiment_id
     ? { new_experiment_id: detail.new_experiment_id, parent: detail.parent || null }
     : null;
@@ -847,25 +1044,73 @@ export function acceptExecuteResponse(view, token, result) {
   } else if (childExperiment) {
     notice = `${EXECUTE_COMPLETED_NOTICE}已新建带父来源的实验 ${childExperiment.new_experiment_id}；原实验保持不变`;
   } else {
-    notice = `${EXECUTE_COMPLETED_NOTICE}命令 ${receipt.command_id || ""}`;
+    notice = `${EXECUTE_COMPLETED_NOTICE}命令 ${safeReceipt.command_id || ""}`;
+  }
+  const displayed = replaceDisplayedResult(view, {
+    source: "recompute",
+    report,
+    selectedReportId: report?.report_id || null,
+    comparison,
+    execution: safeReceipt,
+    childBranch,
+    childExperiment,
+    previous: false,
+    requestKey: requestKey || view.executedRequestKey || null,
+  });
+  return {
+    ...displayed,
+    resultEpoch: view.resultEpoch + 1,
+    executePending: false,
+    requestContextKey: null,
+    previewStale: false,
+    error: null,
+    notice,
+  };
+}
+
+export function acceptExecuteResponse(view, token, result) {
+  if (
+    !token
+    || token.seq !== view.seq
+    || token.contextKey !== view.contextKey
+    || view.requestContextKey !== token.contextKey
+    || token.resultEpoch !== view.resultEpoch
+  ) {
+    return {
+      accepted: false,
+      late: true,
+      view: {
+        ...view,
+        staleIgnored: view.staleIgnored + 1,
+      },
+    };
+  }
+  if (!result?.ok) {
+    const detail = detailText(result);
+    const classified = classifyRejectedOrUnknown(result);
+    const rejected = classified.kind === "rejected";
+    const conflict = detail.code === "stale_preview" || detail.code === "head_conflict";
+    return {
+      accepted: false,
+      late: false,
+      view: {
+        ...view,
+        executePending: false,
+        requestContextKey: null,
+        previewStale: rejected ? true : view.previewStale,
+        error: detail.text,
+        notice: rejected
+          ? (conflict
+            ? `执行冲突（预览已过期或分支版本已前进）：${detail.text}；请重新预览`
+            : `执行被拒绝：${detail.text}；请重新预览`)
+          : `暂时无法确认重算结果：${detail.text}；可手动重试`,
+      },
+    };
   }
   return {
     accepted: true,
     late: false,
-    view: {
-      ...view,
-      executePending: false,
-      requestContextKey: null,
-      executedRequestKey: token.requestKey || view.executedRequestKey || null,
-      execution: receipt,
-      report: report || (childBranch || childExperiment ? null : view.report),
-      comparison: comparison || (childBranch || childExperiment ? null : view.comparison),
-      childBranch: childBranch || view.childBranch,
-      childExperiment: childExperiment || view.childExperiment,
-      previewStale: false,
-      error: null,
-      notice,
-    },
+    view: applyCompletedReceipt(view, token.requestKey, result.body),
   };
 }
 
