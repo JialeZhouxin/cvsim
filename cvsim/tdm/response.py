@@ -145,7 +145,7 @@ class ResponsePlan:
         """First ``n`` samples of the unit impulse response ``h[m]``."""
         if n < 1:
             raise ResponseError("n must be positive")
-        out = np.zeros(n, dtype=float)
+        out: np.ndarray = np.zeros(n, dtype=float)
         if self.kind == "identity":
             out[0] = self.dc_gain
         elif self.kind == "fir":

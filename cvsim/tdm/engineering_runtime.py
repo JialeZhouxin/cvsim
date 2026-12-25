@@ -566,6 +566,7 @@ def initialize_engineering_state(
     if plan.visible_prior is not None:
         from cvsim.tdm.visible import predict_visible
 
+        H: np.ndarray
         if plan.visible_H is None:
             H = np.zeros((1, 2 * plan.visible_prior.nmode))
             H[0, 0] = 1.0

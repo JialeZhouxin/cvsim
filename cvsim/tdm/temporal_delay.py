@@ -286,7 +286,7 @@ def project_delay(
                 source_set.add(j)
     source_slots = tuple(sorted(source_set))
     col = {j: idx for idx, j in enumerate(source_slots)}
-    k_mat = np.zeros((len(output_slots), len(source_slots)), dtype=float)
+    k_mat: np.ndarray = np.zeros((len(output_slots), len(source_slots)), dtype=float)
     for row, k in enumerate(output_slots):
         out_lo = origin + k * period
         out_hi = out_lo + width

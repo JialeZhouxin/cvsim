@@ -263,6 +263,7 @@ def _samples_from_block(
     times = np.asarray([_finite(v, "times_s") for v in raw_times], dtype=float)
     n = int(times.shape[0])
     raw_indices = s.get("sample_indices", s.get("indices"))
+    indices: np.ndarray
     if raw_indices is None:
         indices = np.arange(n, dtype=np.int64)
     else:
@@ -293,6 +294,7 @@ def _samples_from_block(
             return None, slot, "missing_codes"
         codes = np.asarray([-1 if c is None else int(c) for c in raw_codes], dtype=np.int64)
         recon_raw = s.get("reconstructed_v", s.get("analog", s.get("values")))
+        recon: np.ndarray
         if recon_raw is None:
             recon = np.full(n, np.nan, dtype=float)
         else:

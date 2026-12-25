@@ -1409,32 +1409,32 @@ def _parse_scope(
                     dst_meta.get("basis_version", MODE_BASIS_VERSION),
                 ),
             ]
-            for field, a, b in comparisons:
-                if field in {"wavelength_m", "width_s"}:
+            for field_name, a, b in comparisons:
+                if field_name in {"wavelength_m", "width_s"}:
                     mismatch = not math.isclose(float(a), float(b), rel_tol=1e-12, abs_tol=0.0)
-                elif field == "basis":
+                elif field_name == "basis":
                     mismatch = not mode_identity_matches(a, b)
-                elif field == "polarization":
+                elif field_name == "polarization":
                     mismatch = not polarization_matches(a, b)
-                elif field == "phase_reference":
+                elif field_name == "phase_reference":
                     mismatch = not phase_reference_matches(a, b)
                 else:
                     mismatch = str(a).strip() != str(b).strip()
                 if mismatch:
-                    if field == "width_s":
+                    if field_name == "width_s":
                         check_text = f"时间模宽度不匹配: {a} s vs {b} s"
-                    elif field == "basis_version":
+                    elif field_name == "basis_version":
                         check_text = f"时间基底版本不匹配: {a!r} vs {b!r}"
-                    elif field == "wavelength_m":
+                    elif field_name == "wavelength_m":
                         check_text = f"波长不匹配: {a} m vs {b} m"
-                    elif field == "polarization":
+                    elif field_name == "polarization":
                         check_text = f"偏振不匹配: {a!r} vs {b!r}"
-                    elif field == "basis":
+                    elif field_name == "basis":
                         check_text = f"时间模不匹配: {a!r} vs {b!r}"
                     else:
                         check_text = f"相位参考不匹配: {a!r} vs {b!r}"
                     raise _err(
-                        f"光学模式不匹配 {field}: {src_id}.{src_port} ({a}) 不能驱动 "
+                        f"光学模式不匹配 {field_name}: {src_id}.{src_port} ({a}) 不能驱动 "
                         f"{dst_id}.{dst_port} ({b})；{check_text}",
                         code="mode_mismatch",
                         location=f"{location}.connections[{conn.id}]",
@@ -1446,7 +1446,7 @@ def _parse_scope(
                         target_port=dst_port,
                         details={
                             "connection_id": conn.id,
-                            "field": field,
+                            "field": field_name,
                             "source_value": a,
                             "target_value": b,
                             "checks": [check_text],
@@ -1575,19 +1575,18 @@ def _parse_scope(
                         target_port=dst_port,
                         details={"connection_id": conn.id, "field": key},
                     )
-        elif signal == "control":
-            if src_info["unit"] != dst_info["unit"]:
-                raise _err(
-                    f"控制单位不匹配: {src_id}.{src_port} ({src_info['unit']}) -> "
-                    f"{dst_id}.{dst_port} ({dst_info['unit']})",
-                    code="incompatible_units",
-                    location=f"{location}.connections[{conn.id}]",
-                    source_instance=src_id,
-                    source_port=src_port,
-                    target_instance=dst_id,
-                    target_port=dst_port,
-                    details={"connection_id": conn.id},
-                )
+        elif signal == "control" and src_info["unit"] != dst_info["unit"]:
+            raise _err(
+                f"控制单位不匹配: {src_id}.{src_port} ({src_info['unit']}) -> "
+                f"{dst_id}.{dst_port} ({dst_info['unit']})",
+                code="incompatible_units",
+                location=f"{location}.connections[{conn.id}]",
+                source_instance=src_id,
+                source_port=src_port,
+                target_instance=dst_id,
+                target_port=dst_port,
+                details={"connection_id": conn.id},
+            )
         outgoing.setdefault((src_id, src_port), []).append((dst_id, dst_port))
 
     # Definition external ports act as drivers/sinks for internal endpoints.

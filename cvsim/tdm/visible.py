@@ -165,6 +165,7 @@ def _parse_transform(transform: Mapping[str, Any], nmode: int) -> dict[str, Any]
         raise VisiblePosteriorError("H contains non-finite values")
     k = H.shape[0]
     R_raw = transform.get("R")
+    R: np.ndarray
     if R_raw is None:
         eta = transform.get("efficiency")
         if eta is not None:

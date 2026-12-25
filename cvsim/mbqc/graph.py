@@ -78,7 +78,7 @@ class ClusterGraph:
         object.__setattr__(self, "edges", _normalize_edges(nmode, self.edges))
         object.__setattr__(self, "weight", float(self.weight))
 
-        sq = np.asarray(self.squeezing, dtype=float).reshape(-1)
+        sq: np.ndarray = np.asarray(self.squeezing, dtype=float).reshape(-1)
         if sq.size == 1:
             sq = np.repeat(sq, nmode)
         elif sq.size != nmode:
