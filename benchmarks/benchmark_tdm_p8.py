@@ -1728,25 +1728,91 @@ def _p83_four_way_closed_loop_report(
         ),
         "per_setting_equal": per_setting_equal,
         "recovery_differences": resumed["recovery_differences"],
-        "peak_working_set_before_bytes": (peak_before or {}).get(
-            "working_set_bytes", 0
-        ),
-        "peak_working_set_bytes": (peak_after or {}).get(
-            "peak_working_set_bytes", 0
-        ),
-        "peak_pagefile_bytes": (peak_after or {}).get("peak_pagefile_bytes", 0),
-        "peak_measurement": (
-            "process_high_water_in_process"
-            if peak_after is not None
-            else "skipped_non_windows"
-        ),
+        "peak_working_set_before_bytes": (peak_before or {}).get("working_set_bytes"),
+        "peak_working_set_bytes": (peak_after or {}).get("peak_working_set_bytes"),
+        "peak_pagefile_bytes": (peak_after or {}).get("peak_pagefile_bytes"),
+        "peak_measurement": _in_process_peak_label(peak_after),
         "wall_seconds": float(total_wall),
         "repeats": 1,
         "warmup": 0,
     }
 
 
+# Linux /proc/<pid>/status reports VmHWM/VmRSS in kB, i.e. KiB (1024 bytes).
+_PROC_STATUS_KIB_BYTES = 1024
+_PROC_STATUS_PATH = Path("/proc/self/status")
+
+
+def _parse_proc_status_memory(text: str) -> dict[str, int] | None:
+    """Parse Linux /proc/<pid>/status memory counters into bytes.
+
+    Only VmHWM (peak resident set) and VmRSS (current resident set) are
+    extracted.  VmPeak/VmSize count virtual address space, not resident or
+    pagefile/commit usage, so they are ignored.  ``peak_pagefile_bytes`` is
+    intentionally absent on Linux: there is no directly measured equivalent
+    here, and an unmeasured field must not be fabricated.  Returns ``None``
+    when VmHWM is missing or malformed.
+    """
+    values: dict[str, int] = {}
+    for line in text.splitlines():
+        key, sep, raw = line.partition(":")
+        if not sep or key not in ("VmHWM", "VmRSS"):
+            continue
+        parts = raw.split()
+        if len(parts) < 2 or parts[1] != "kB":
+            continue
+        try:
+            kib = int(parts[0])
+        except ValueError:
+            continue
+        if kib < 0:
+            continue
+        values[key] = kib * _PROC_STATUS_KIB_BYTES
+    if "VmHWM" not in values:
+        return None
+    out = {"peak_working_set_bytes": values["VmHWM"]}
+    if "VmRSS" in values:
+        out["working_set_bytes"] = values["VmRSS"]
+    return out
+
+
+def _read_proc_status_memory(path: Path) -> dict[str, int] | None:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return _parse_proc_status_memory(text)
+
+
+def _in_process_peak_label(measurement: dict[str, int] | None) -> str:
+    if measurement is None:
+        return "unavailable"
+    if sys.platform == "win32":
+        return "process_high_water_in_process"
+    if sys.platform.startswith("linux"):
+        return "process_high_water_proc_status"
+    return "process_high_water_in_process"
+
+
+def _isolated_peak_label() -> str:
+    if sys.platform == "win32":
+        return "isolated_subprocess_psapi"
+    if sys.platform.startswith("linux"):
+        return "isolated_subprocess_proc_status"
+    return "unavailable"
+
+
+def _isolated_peak_result(payload: dict[str, Any]) -> tuple[int | None, str]:
+    """Map an isolated child payload to (bytes, label) without fabricating data."""
+    peak = payload.get("peak_working_set_bytes")
+    if isinstance(peak, bool) or not isinstance(peak, int) or peak <= 0:
+        return None, "unavailable"
+    return int(peak), _isolated_peak_label()
+
+
 def _peak_working_set_bytes() -> dict[str, int] | None:
+    if sys.platform.startswith("linux"):
+        return _read_proc_status_memory(_PROC_STATUS_PATH)
     if sys.platform != "win32":
         return None
 
@@ -1842,15 +1908,16 @@ def _isolated_case(name: str, *, smoke: bool, repeats: int, warmup: int) -> None
     payload = {
         "isolated_case": name,
         "platform": sys.platform,
-        "peak_working_set_bytes": (after or {}).get("peak_working_set_bytes", 0),
+        "peak_working_set_bytes": (after or {}).get("peak_working_set_bytes"),
         "baseline_working_set_before_case_bytes": (before or {}).get(
-            "working_set_bytes", 0
+            "working_set_bytes"
         ),
-        "current_working_set_bytes": (after or {}).get("working_set_bytes", 0),
-        "peak_pagefile_bytes": (after or {}).get("peak_pagefile_bytes", 0),
+        "current_working_set_bytes": (after or {}).get("working_set_bytes"),
+        "peak_pagefile_bytes": (after or {}).get("peak_pagefile_bytes"),
         "case_result": result,
     }
-    print(json.dumps(payload, ensure_ascii=False, allow_nan=False))
+    # ASCII-escaped so a Windows cp936 pipe still parses as UTF-8 in the parent.
+    print(json.dumps(payload, ensure_ascii=True, allow_nan=False))
 
 
 def _run_isolated(
@@ -1945,7 +2012,7 @@ def run_all(
         "system_reconciliation": {},
         "isolated_process_peaks": {},
     }
-    if isolated and sys.platform == "win32":
+    if isolated and sys.platform in {"win32", "linux"}:
         raw = _run_isolated(
             repeated_names, smoke=smoke, repeats=repeats, warmup=warmup
         )
@@ -1959,10 +2026,9 @@ def run_all(
                     "stderr": payload.get("stderr", ""),
                 }
                 continue
-            result["peak_working_set_bytes"] = int(
-                payload.get("peak_working_set_bytes", 0)
+            result["peak_working_set_bytes"], result["peak_measurement"] = (
+                _isolated_peak_result(payload)
             )
-            result["peak_measurement"] = "isolated_subprocess_psapi"
             _place_case(report, name, result)
     else:
         peak_before = _peak_working_set_bytes()
@@ -1972,20 +2038,16 @@ def run_all(
             )
             peak_after = _peak_working_set_bytes()
             result["peak_working_set_bytes"] = (peak_after or {}).get(
-                "peak_working_set_bytes", 0
+                "peak_working_set_bytes"
             )
-            result["peak_measurement"] = (
-                "process_high_water_in_process"
-                if peak_after is not None
-                else "skipped_non_windows"
-            )
+            result["peak_measurement"] = _in_process_peak_label(peak_after)
             result["peak_baseline_before_case_bytes"] = (peak_before or {}).get(
-                "working_set_bytes", 0
+                "working_set_bytes"
             )
             _place_case(report, name, result)
-        if sys.platform != "win32":
+        if sys.platform not in {"win32", "linux"}:
             report["isolated_process_peaks"] = {
-                "skipped": "process peak working-set measurement uses Windows psapi only",
+                "skipped": "process peak working-set measurement is unavailable on this platform",
                 "platform": sys.platform,
             }
     report["wall_seconds"] = float(time.perf_counter() - started)
