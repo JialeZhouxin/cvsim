@@ -2931,11 +2931,21 @@ def test_p82_first_command_vs_phase(tmp_path: Path) -> None:
     actual = meta["first_actual_difference"]
     assert meta["pairing"]["unchanged_prefix_slots"] == [0, 1]
     assert actual["phase"]["slot"] == 2
-    assert actual["phase"]["by_target"]["pm1.theta"] == {
-        "original": 2.125390625,
-        "new": 6.076171875,
-        "difference": 6.076171875 - 2.125390625,
-    }
+    phase_entry = actual["phase"]["by_target"]["pm1.theta"]
+    assert set(phase_entry) == {"original", "new", "difference"}
+    expected_original = 2.125390625
+    expected_new = 6.076171875
+    expected_difference = expected_new - expected_original
+    # Same-control slot and window math as the strict trace; cross-platform
+    # BLAS dot kernels differ by 1-2 ulp, far below the 1e-12 control threshold.
+    assert phase_entry["original"] == pytest.approx(
+        expected_original, rel=0, abs=1e-12
+    )
+    assert phase_entry["new"] == pytest.approx(expected_new, rel=0, abs=1e-12)
+    assert phase_entry["difference"] == pytest.approx(
+        expected_difference, rel=0, abs=1e-12
+    )
+    assert phase_entry["difference"] == phase_entry["new"] - phase_entry["original"]
     assert actual["measurement"] is not None
     assert actual["measurement"]["slot"] == 2
     control = actual["control"]

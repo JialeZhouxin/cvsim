@@ -120,7 +120,11 @@ def test_weighted_gram_rank() -> None:
         orthogonalize(f, np.full(n, -1.0))
 
     # Grid refinement against analytic rectangular boundary and smooth function.
-    errors = []
+    # All four midpoint grids align the step edges exactly, so the discrete
+    # overlap matches the analytic value up to rounding; zero error is expected
+    # here and must not be read as failure to converge (the smooth-basis test
+    # below covers actual convergence).
+    expected = 0.1 / math.sqrt(0.3 * 0.5)
     for m in (100, 200, 400, 800):
         tm = (np.arange(m) + 0.5) / m
         wm = np.full(m, 1.0 / m)
@@ -137,11 +141,45 @@ def test_weighted_gram_rank() -> None:
             ]
         )
         bm = orthogonalize(fm, wm)
-        # Analytic overlap of [0,0.3) and [0.2,0.7) is 0.1 / sqrt(0.3*0.5)
-        expected = 0.1 / math.sqrt(0.3 * 0.5)
-        errors.append(abs(bm.gram[0, 1] / math.sqrt(bm.gram[0, 0] * bm.gram[1, 1]) - expected))
-    assert errors[-1] < errors[0]
-    assert errors[-1] < 1e-3
+        error = abs(
+            bm.gram[0, 1] / math.sqrt(bm.gram[0, 0] * bm.gram[1, 1]) - expected
+        )
+        assert bm.rank == 2
+        assert error < 1e-12, f"m={m}: aligned-window overlap error {error:.3e}"
+
+
+def _assert_grid_convergence(errors: list[float], final_limit: float) -> None:
+    assert len(errors) >= 2
+    for coarse, fine in zip(errors[:-1], errors[1:], strict=True):
+        assert fine < coarse, f"refinement did not reduce error: {errors}"
+    assert errors[-1] < final_limit, f"finest grid error above limit: {errors}"
+
+
+def test_weighted_gram_midpoint_grid_convergence() -> None:
+    """Smooth basis on nested midpoint grids must converge at second order."""
+    expected = math.sqrt(3.0) / 2.0
+    errors: list[float] = []
+    for m in (100, 200, 400, 800):
+        tm = (np.arange(m) + 0.5) / m
+        wm = np.full(m, 1.0 / m)
+        rows = np.vstack([np.ones(m), tm])
+        fm = np.vstack(
+            [
+                rows[0] / math.sqrt(float(np.sum(wm * rows[0] ** 2))),
+                rows[1] / math.sqrt(float(np.sum(wm * rows[1] ** 2))),
+            ]
+        )
+        bm = orthogonalize(fm, wm)
+        assert bm.rank == 2
+        overlap = bm.gram[0, 1] / math.sqrt(bm.gram[0, 0] * bm.gram[1, 1])
+        errors.append(abs(overlap - expected))
+    _assert_grid_convergence(errors, 2e-7)
+    # Both entries are below the final limit, so only the strict-decrease
+    # assertion can reject this repeated non-converged grid.
+    repeated = errors[-1]
+    assert repeated < 2e-7
+    with pytest.raises(AssertionError):
+        _assert_grid_convergence([repeated, repeated], 2e-7)
 
 
 def test_modes_are_not_changed_by_resampling_rate() -> None:
