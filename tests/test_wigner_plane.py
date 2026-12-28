@@ -108,6 +108,43 @@ def test_plane_complex_centre_matches_point_kernel() -> None:
     assert worst < 1e-12, f"complex-centre envelope drifted: worst={worst:.3e}"
 
 
+def _analytic_complex_gaussian_wigner(
+    V: np.ndarray, rbar: np.ndarray, x: float, p: float
+) -> float:
+    """Independent complex-Gaussian analytic value (no cvsim.wigner helpers).
+
+    Uses the explicit 2×2 adjugate inverse and the single complex exponent
+    ``−½ (δ − i s)ᵀ V⁻¹ (δ − i s)`` with ``s = Im(r̄)`` and ``δ = (x,p) − Re(r̄)``.
+    """
+    v00, v01 = float(V[0, 0]), float(V[0, 1])
+    v10, v11 = float(V[1, 0]), float(V[1, 1])
+    det = v00 * v11 - v01 * v10
+    assert det > 0.0
+    inv = np.array([[v11, -v01], [-v10, v00]], dtype=float) / det
+    rbar = np.asarray(rbar, dtype=complex).reshape(-1)
+    delta = np.array([x, p], dtype=float) - rbar.real
+    z = delta - 1j * rbar.imag
+    exponent = -0.5 * complex(z @ inv @ z)
+    prefactor = 1.0 / (np.pi * np.sqrt(4.0 * det))
+    return float((prefactor * np.exp(exponent)).real)
+
+
+def test_gaussian_scalar_and_plane_match_independent_complex_formula() -> None:
+    """Cross-check non-diagonal V, real displacement and complex centre."""
+    V = np.array([[0.82, 0.24], [0.24, 1.31]], dtype=float)
+    rbar = np.array([0.37 - 0.21j, -0.16 + 0.29j], dtype=complex)
+    for x, p in ((-1.5, 0.75), (0.0, 0.0), (0.45, -0.9), (1.8, 1.4)):
+        expected = _analytic_complex_gaussian_wigner(V, rbar, x, p)
+        assert expected != 0.0
+        scalar = wigner_point_gaussian(V, rbar, x, p)
+        assert scalar.real == pytest.approx(expected, rel=1e-12, abs=1e-12)
+    X, Y, W = wigner_plane(V, rbar, np.eye(2), lim=2.0, n=9)
+    for i in range(9):
+        for j in range(9):
+            expected = _analytic_complex_gaussian_wigner(V, rbar, float(X[i, j]), float(Y[i, j]))
+            assert W[i, j] == pytest.approx(expected, rel=1e-12, abs=1e-12)
+
+
 # --- presets: the A rows the Lab will actually build ------------------------
 
 

@@ -16,6 +16,29 @@ from cvsim.fock.state import FockState
 from cvsim.gaussian.state import GaussianState
 
 
+def _quadratic_terms_2x2(
+    D: np.ndarray, inv_cov: np.ndarray, s: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``((d @ inv_cov) @ d, (d @ inv_cov) @ s)`` elementwise over ``D[..., 0:2]``.
+
+    Both :func:`wigner_point_gaussian` and :func:`wigner_plane` evaluate the
+    2×2 quadratic forms through this helper.  ``d @ inv_cov`` on a 1-D vector
+    dispatches to BLAS dgemv/ddot, whose kernels use CPU-dispatched multiply-add
+    contraction, while NumPy's einsum/ufunc paths round each multiply and add
+    separately.  Evaluating every term as explicit elementwise multiply/add
+    gives both paths one arithmetic order; local Windows x64 and Linux AVX2
+    checks confirm bitwise parity and unchanged value-locked golden outputs.
+    Agreement on remote CPU targets (e.g. AVX-512 CI) remains to be verified.
+    """
+    d0 = D[..., 0]
+    d1 = D[..., 1]
+    t0 = d0 * inv_cov[0, 0] + d1 * inv_cov[1, 0]
+    t1 = d0 * inv_cov[0, 1] + d1 * inv_cov[1, 1]
+    quad = t0 * d0 + t1 * d1
+    phase = t0 * s[0] + t1 * s[1]
+    return quad, phase
+
+
 def wigner_point_gaussian(V: np.ndarray, rbar: np.ndarray, x: float, p: float) -> complex:
     """Single-mode Gaussian Wigner at (x,p). rbar may be complex."""
     V = np.asarray(V, dtype=float)
@@ -33,10 +56,12 @@ def wigner_point_gaussian(V: np.ndarray, rbar: np.ndarray, x: float, p: float) -
     Vinv = np.linalg.inv(V)
     # (δ − i s)ᵀ V⁻¹ (δ − i s) = δV⁻¹δ − 2i δV⁻¹s − sV⁻¹s
     # exp(−½ · · ·) = exp(−½δV⁻¹δ) exp(+i δV⁻¹s) exp(+½ sV⁻¹s)
-    quad = float(delta @ Vinv @ delta)
+    quad, phase_arg = _quadratic_terms_2x2(delta, Vinv, s)
+    quad_value = float(quad)
+    phase_value = float(phase_arg)
     s_boost = float(s @ Vinv @ s)
-    env = pref * np.exp(-0.5 * quad + 0.5 * s_boost)
-    phase = complex(np.exp(1j * float(delta @ Vinv @ s)))
+    env = pref * np.exp(-0.5 * quad_value + 0.5 * s_boost)
+    phase = complex(np.exp(1j * phase_value))
     return complex(env * phase)
 
 
@@ -170,9 +195,12 @@ def wigner_plane(
     case the envelope carries the phase (same convention as
     :func:`wigner_point_gaussian`: ``exp(+i δᵀC⁻¹s)``, ``s = Im(A r̄)``).
 
-    The quadratic form is evaluated with the ``(d @ Cinv) @ d`` association
-    order — see the note in :func:`_wigner_grid_gaussian` for why bitwise
-    agreement with the scalar path depends on it.
+    The quadratic form and the ``δᵀC⁻¹s`` phase are evaluated with the
+    explicit elementwise helper :func:`_quadratic_terms_2x2`, so every grid
+    point follows the same rounding order as the scalar
+    :func:`wigner_point_gaussian` path.  Bitwise parity is verified on the
+    local Windows x64 and Linux AVX2 test hosts; remote CPU targets still need
+    CI confirmation.
 
     Raises
     ------
@@ -210,11 +238,8 @@ def wigner_plane(
     # Same convention as wigner_grid: first output varies along columns (axis 1),
     # second along rows (axis 0).
     X, Y = np.meshgrid(xs, xs, indexing="xy")
-    # Association order matters bitwise: scalar path does ((d @ Vinv) @ d).
     D = np.stack([X - mu[0], Y - mu[1]], axis=-1)
-    DV = np.einsum("...i,ij->...j", D, Cinv)
-    q = np.einsum("...i,...i->...", DV, D)
-    ph = np.einsum("...i,i->...", DV, s)
+    q, ph = _quadratic_terms_2x2(D, Cinv, s)
     s_boost = float(s @ Cinv @ s)
     W = (pref * np.exp(-0.5 * q + 0.5 * s_boost) * np.exp(1j * ph)).real
     return X, Y, np.asarray(W, dtype=float)
