@@ -280,6 +280,7 @@ def project_field(
     if not math.isfinite(max_condition) or max_condition < 1.0:
         raise FieldProjectionError("max_condition must be finite and >= 1")
 
+    tr: np.ndarray
     if transfer is None:
         tr = np.ones(w.shape[0], dtype=np.complex128)
     else:

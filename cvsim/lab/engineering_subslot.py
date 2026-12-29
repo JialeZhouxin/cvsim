@@ -571,7 +571,7 @@ def _response_filter_matrices(
         a = float(plan.pole)
         dc = float(plan.dc_gain)
         b = (1.0 - a) * dc
-        H = np.zeros((n, n), dtype=float)
+        H: np.ndarray = np.zeros((n, n), dtype=float)
         h_tail = np.zeros(n, dtype=float)
         for k in range(n):
             h_tail[k] = a ** (k + 1)
@@ -1377,6 +1377,7 @@ def _build_and_update_visible_stream_exact(
             chains[cid], instances, {}, lo_map.get(cid, 0.0)
         )
         dV = V_src - 0.5 * np.eye(2, dtype=float)
+        sigma_u: np.ndarray
         if n_c == 0:
             sigma_u = np.zeros((0, 0), dtype=float)
         elif float(np.max(np.abs(dV))) <= 1e-15:
@@ -1466,7 +1467,7 @@ def _build_and_update_visible_stream_exact(
             wts = ev_rec.get("weights") or []
             if not sids or len(sids) != len(wts) or n_c == 0:
                 continue
-            w_row = np.zeros(n_c, dtype=float)
+            w_row: np.ndarray = np.zeros(n_c, dtype=float)
             for gidx, wt in zip(sids, wts, strict=True):
                 pos = idx_pos.get(int(gidx))
                 if pos is not None:
