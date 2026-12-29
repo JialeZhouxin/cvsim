@@ -2355,9 +2355,9 @@ def mix_reference_with_signal(
         ix = signal_mode_index
         ilo = m
         rbar[ix] = -rbar[ix]
-        rbar[m + ix] = -rbar[m + ix]
+        rbar[mixed.nmode + ix] = -rbar[mixed.nmode + ix]
         rbar[ilo] = -rbar[ilo]
-        rbar[m + ilo] = -rbar[m + ilo]
+        rbar[mixed.nmode + ilo] = -rbar[mixed.nmode + ilo]
         mixed = GaussianState(V=mixed.V, rbar=rbar)
     out_ids = (
         tuple(str(item) for item in output_modes)

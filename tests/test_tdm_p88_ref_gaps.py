@@ -251,9 +251,6 @@ def test_mix_homodyne_and_request_dispatch_boundaries() -> None:
     dt = 1e-9
 
     # Known-coherent reference mixing at polarity=+1 preserves exact beamsplitter output.
-    # NOTE: polarity=-1 currently has a verified production indexing bug in
-    # cvsim/tdm/reference_field.py (uses stride m instead of m+1 in xxpp layout);
-    # documented in docs/architecture/cvsim-p8-8-baseline.md without modifying prod code.
     plus = mix_reference_with_signal(
         field, sig, window_s=dt, T=0.5, polarity=1, signal_modes=("rect",)
     )
@@ -316,3 +313,105 @@ def test_mix_homodyne_and_request_dispatch_boundaries() -> None:
     fields = propagate_reference(plan, 0, period_s=40e-9)
     assert fields["HD"].power_w == 0.0
     assert fields["HD"].amplitude == 0j
+
+
+def test_mix_reference_negative_polarity_xxpp_and_uninvolved_modes() -> None:
+    dt = 1e-9
+    T = 0.5
+    field = _known_field(power_w=1e-15, phase=0.25)
+    nu = C_LIGHT / 1.55e-6
+    a_lo = math.sqrt(1e-15 * dt / (PLANCK_H * nu)) * complex(math.cos(0.25), math.sin(0.25))
+
+    # 1 模信号：用独立分束公式核对正极性，再核对负极性反转全部 4 个 xxpp 坐标
+    a_sig = 0.2 + 0.1j
+    sig1 = GaussianState.coherent(a_sig)
+    out0 = math.sqrt(T) * a_sig - math.sqrt(1.0 - T) * a_lo
+    out1 = math.sqrt(1.0 - T) * a_sig + math.sqrt(T) * a_lo
+    expected_plus = np.array(
+        [
+            math.sqrt(2.0) * out0.real,
+            math.sqrt(2.0) * out1.real,
+            math.sqrt(2.0) * out0.imag,
+            math.sqrt(2.0) * out1.imag,
+        ],
+        dtype=float,
+    )
+    plus1 = mix_reference_with_signal(field, sig1, window_s=dt, T=T, polarity=1)
+    minus1 = mix_reference_with_signal(field, sig1, window_s=dt, T=T, polarity=-1)
+    assert np.allclose(plus1.state.rbar, expected_plus, atol=1e-12)
+    assert np.allclose(minus1.state.rbar, -expected_plus, atol=1e-12)
+    assert np.allclose(minus1.state.V, plus1.state.V, atol=1e-12)
+    assert minus1.meta["polarity"] == -1
+    assert np.allclose(minus1.meta["mean"], minus1.state.rbar, atol=1e-12)
+
+    # 2 模信号 + 非真空协方差（含交叉关联），轮流选信号 0 和 1
+    a0, a1 = 0.2 + 0.1j, 0.4 + 0.5j
+    r2 = np.array(
+        [
+            math.sqrt(2.0) * a0.real,
+            math.sqrt(2.0) * a1.real,
+            math.sqrt(2.0) * a0.imag,
+            math.sqrt(2.0) * a1.imag,
+        ],
+        dtype=float,
+    )
+    V2 = np.array(
+        [
+            [0.9, 0.1, 0.05, 0.0],
+            [0.1, 1.2, 0.0, -0.04],
+            [0.05, 0.0, 0.7, 0.02],
+            [0.0, -0.04, 0.02, 0.8],
+        ],
+        dtype=float,
+    )
+    sig2 = GaussianState(V=V2.copy(), rbar=r2.copy())
+    r2_before = sig2.rbar.copy()
+    V2_before = sig2.V.copy()
+
+    for idx, expected_signs in (
+        (0, np.array([-1.0, 1.0, -1.0, -1.0, 1.0, -1.0])),
+        (1, np.array([1.0, -1.0, -1.0, 1.0, -1.0, -1.0])),
+    ):
+        p2 = mix_reference_with_signal(
+            field,
+            sig2,
+            window_s=dt,
+            T=T,
+            polarity=1,
+            signal_mode_index=idx,
+            signal_modes=("sigA", "sigB"),
+            output_modes=("oA", "oB", "oLO"),
+        )
+        m2 = mix_reference_with_signal(
+            field,
+            sig2,
+            window_s=dt,
+            T=T,
+            polarity=-1,
+            signal_mode_index=idx,
+            signal_modes=("sigA", "sigB"),
+            output_modes=("oA", "oB", "oLO"),
+        )
+        assert p2.state.nmode == 3
+        assert m2.state.nmode == 3
+        assert np.allclose(m2.state.rbar, p2.state.rbar * expected_signs, atol=1e-12)
+        assert np.allclose(m2.state.V, p2.state.V, atol=1e-12)
+        assert m2.output_modes == ("oA", "oB", "oLO")
+        assert m2.signal_modes == ("sigA", "sigB")
+        assert m2.meta["polarity"] == -1
+        assert np.allclose(m2.meta["mean"], m2.state.rbar, atol=1e-12)
+        assert m2.meta["output_modes"] == ["oA", "oB", "oLO"]
+        # 未参与的信号模式保持与输入完全一致
+        uninvolved = 1 - idx
+        assert m2.state.rbar[uninvolved] == pytest.approx(r2[uninvolved], abs=1e-12)
+        assert m2.state.rbar[3 + uninvolved] == pytest.approx(r2[2 + uninvolved], abs=1e-12)
+        # 输入态未被原地篡改
+        assert np.array_equal(sig2.rbar, r2_before)
+        assert np.array_equal(sig2.V, V2_before)
+
+    # 通过 request_reference_use 混光入口验证负极性同样生效
+    req_m = request_reference_use(
+        field, "coherent_injection", signal_state=sig1, window_s=dt, T=T, polarity=-1
+    )
+    assert req_m.meta["polarity"] == -1
+    assert np.allclose(req_m.state.rbar, -expected_plus, atol=1e-12)
