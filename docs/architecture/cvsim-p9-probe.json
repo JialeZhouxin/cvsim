@@ -1,0 +1,68 @@
+{
+  "probe": "lab_p9_probe",
+  "passed": true,
+  "total": 12,
+  "failed": 0,
+  "checks": [
+    {
+      "name": "server_started",
+      "ok": true,
+      "detail": "http://127.0.0.1:64831"
+    },
+    {
+      "name": "ui_booted",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ui_load_p9_project_via_file_input",
+      "ok": true,
+      "detail": "已打开工程配置 p9-initial.json"
+    },
+    {
+      "name": "ui_save_persists_p9_edits",
+      "ok": true,
+      "detail": "{\"savedFile\":\"p9-probe-subslot-engineering.json\",\"subslot\":{\"enabled\":true,\"max_segments\":12}}"
+    },
+    {
+      "name": "ui_reopen_restores_p9_controls",
+      "ok": true,
+      "detail": "{\"maxSegments\":\"12\",\"enabled\":true}"
+    },
+    {
+      "name": "ui_validate_p9_passes",
+      "ok": true,
+      "detail": "校验通过：可创建/运行工程实验 · 模型 hd1: strong_lo_linear_v1 · normalized_quadrature · valid | hd2: strong_lo_linear_v1 · normalized_quadrature · valid · 指纹 4371f4b8df44eebb23217c66d6e6d81577e8d58e2b8cc795f90124ed5eeb7022"
+    },
+    {
+      "name": "ui_create_experiment",
+      "ok": true,
+      "detail": "已创建工程实验 p9-ui-e2e"
+    },
+    {
+      "name": "ui_step_slot_renders_real_timing_and_posterior",
+      "ok": true,
+      "detail": "{\"timing\":\"槽内时序：保持 event_hold · 采样 8ns · 交付 10ns · 计算 13ns · 生效 18ns · 后验 available（截止 40ns）\",\"posterior\":\"后验：available · 截止 4e-8 · 仅使用可用时刻不晚于截止的已交付公开记录 · 线性高斯可见后验；截止时刻仅吸收已交付公开记录\",\"expStatus\":\"实验 p9-ui-e2e · 分支 main · 版本 v1\\n提交 eb8ee261e12144a9bd5f915d7b8756ee\\n阶段 采集（acquisition）· 已提交 finalized=false · 可恢复=false\\n设置 default · 已完成槽 1 · 最后完成槽 0\\n下一事件 slot 0 · 在途 0 · 记录 2 · 矩 0\\n检查点 0 个\\n阶段显示 采集\",\"pageErrors\":[]}"
+    },
+    {
+      "name": "ui_fork_branch_gain_alt",
+      "ok": true,
+      "detail": "已创建分支 gain_alt（p9-ui-e2e/gain_alt）随机策略 same"
+    },
+    {
+      "name": "ui_run_main_completed",
+      "ok": true,
+      "detail": "实验 p9-ui-e2e · 分支 main · 版本 v5\n提交 7f877de07c63444486ffcb95873f4167\n阶段 已完成（completed）· 已提交 finalized=true · 可恢复=false\n设置 default · 已完成槽 3 · 最后完成槽 2\n下一事件 slot 2 · 在途 0 · 记录 6 · 矩 0\n检查点 0 个\n阶段显示 已完成"
+    },
+    {
+      "name": "ui_export_file_matches_api_and_experiment",
+      "ok": true,
+      "detail": "{\"exportedFile\":\"p9-ui-e2e-engineering.json\",\"experiment_id\":\"p9-ui-e2e\",\"bound_commit_id\":\"7f877de07c63444486ffcb95873f4167\",\"api_completed_slots\":3,\"api_last_completed_slot\":2,\"commitMatchesUi\":true,\"expRows\":12,\"expWf\":6,\"rowsMatch\":true,\"wfMatch\":true,\"visible_active_ids\":[\"mode:hd1:s2\",\"mode:hd2:s2\",\"tail:hd1:s2\",\"tail:hd2:s2\",\"noise:shared_lo:s2\"]}"
+    },
+    {
+      "name": "zero_page_exceptions",
+      "ok": true,
+      "detail": "[]"
+    }
+  ]
+}

@@ -1,0 +1,138 @@
+{
+  "benchmark": "cvsim-p9-subslot-257",
+  "p9_event_hold": {
+    "hold": "event_hold",
+    "slots": 257,
+    "elapsed_s": 196.38365859999976,
+    "ms_per_slot": 764.1387494163415,
+    "tracemalloc_peak_bytes": 3264440,
+    "checkpoints": [
+      {
+        "slot": 15,
+        "subslot_state_bytes": 36313,
+        "resident_bytes": 37892,
+        "archive_bytes": 14307,
+        "tracemalloc_peak_bytes": 2211072,
+        "outer_control_log_len": 16,
+        "retained_segment_slots": 16,
+        "pending_windows": 0,
+        "pending_controls": 0,
+        "visible_active_ids": 5,
+        "visible_pending_obs": 0,
+        "control_log_len": 16
+      },
+      {
+        "slot": 63,
+        "subslot_state_bytes": 86144,
+        "resident_bytes": 86670,
+        "archive_bytes": 56223,
+        "tracemalloc_peak_bytes": 2851718,
+        "outer_control_log_len": 64,
+        "retained_segment_slots": 16,
+        "pending_windows": 0,
+        "pending_controls": 0,
+        "visible_active_ids": 5,
+        "visible_pending_obs": 0,
+        "control_log_len": 64
+      },
+      {
+        "slot": 128,
+        "subslot_state_bytes": 85784,
+        "resident_bytes": 86340,
+        "archive_bytes": 56459,
+        "tracemalloc_peak_bytes": 3077752,
+        "outer_control_log_len": 64,
+        "retained_segment_slots": 16,
+        "pending_windows": 0,
+        "pending_controls": 0,
+        "visible_active_ids": 5,
+        "visible_pending_obs": 0,
+        "control_log_len": 64
+      },
+      {
+        "slot": 256,
+        "subslot_state_bytes": 84701,
+        "resident_bytes": 85232,
+        "archive_bytes": 55300,
+        "tracemalloc_peak_bytes": 3264440,
+        "outer_control_log_len": 64,
+        "retained_segment_slots": 16,
+        "pending_windows": 0,
+        "pending_controls": 0,
+        "visible_active_ids": 5,
+        "visible_pending_obs": 0,
+        "control_log_len": 64
+      }
+    ]
+  },
+  "p8_slot_hold": {
+    "hold": "slot_hold",
+    "slots": 257,
+    "elapsed_s": 57.71003050000036,
+    "ms_per_slot": 224.55264785992358,
+    "tracemalloc_peak_bytes": 6202136,
+    "checkpoints": [
+      {
+        "slot": 15,
+        "subslot_state_bytes": 0,
+        "resident_bytes": 17521,
+        "archive_bytes": 40834,
+        "tracemalloc_peak_bytes": 625401,
+        "outer_control_log_len": 28,
+        "retained_segment_slots": 0,
+        "pending_windows": 0,
+        "pending_controls": 0,
+        "visible_active_ids": 0,
+        "visible_pending_obs": 0,
+        "control_log_len": 0
+      },
+      {
+        "slot": 63,
+        "subslot_state_bytes": 0,
+        "resident_bytes": 24139,
+        "archive_bytes": 158421,
+        "tracemalloc_peak_bytes": 1797538,
+        "outer_control_log_len": 124,
+        "retained_segment_slots": 0,
+        "pending_windows": 0,
+        "pending_controls": 0,
+        "visible_active_ids": 0,
+        "visible_pending_obs": 0,
+        "control_log_len": 0
+      },
+      {
+        "slot": 128,
+        "subslot_state_bytes": 0,
+        "resident_bytes": 32804,
+        "archive_bytes": 318431,
+        "tracemalloc_peak_bytes": 3345117,
+        "outer_control_log_len": 254,
+        "retained_segment_slots": 0,
+        "pending_windows": 0,
+        "pending_controls": 0,
+        "visible_active_ids": 0,
+        "visible_pending_obs": 0,
+        "control_log_len": 0
+      },
+      {
+        "slot": 256,
+        "subslot_state_bytes": 0,
+        "resident_bytes": 50151,
+        "archive_bytes": 631179,
+        "tracemalloc_peak_bytes": 6202136,
+        "outer_control_log_len": 510,
+        "retained_segment_slots": 0,
+        "pending_windows": 0,
+        "pending_controls": 0,
+        "visible_active_ids": 0,
+        "visible_pending_obs": 0,
+        "control_log_len": 0
+      }
+    ]
+  },
+  "overhead_ratio": 3.402938049045019,
+  "segment_retention_bounded": true,
+  "pending_controls_bounded": true,
+  "outer_control_log_bounded": true,
+  "resident_bytes_bounded": true
+}
