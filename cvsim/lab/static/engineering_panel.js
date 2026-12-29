@@ -42,8 +42,10 @@ import {
 import { initAnalysisPanel } from "./analysis_panel.js";
 import {
   buildWaveformView,
+  formatSubslotTimingSummary,
   pathFromSegments,
   posteriorBasis,
+  summarizeSubslotTiming,
   waveformSummary,
 } from "./engineering_waveform.js";
 
@@ -218,6 +220,14 @@ export function initEngineeringPanel({
     );
 
     const retainWaveforms = h("input", { id: "eng-retain-waveforms", type: "checkbox" });
+    const subslotEnabled = h("input", { id: "eng-subslot-enabled", type: "checkbox" });
+    const subslotMaxSegs = input("eng-subslot-max-segments", "text", { value: "16" });
+    const jointNoiseInput = h("textarea", {
+      id: "eng-joint-noise-json",
+      class: "input mono small",
+      rows: "2",
+      placeholder: "[] （可选：joint_noise 源数组 JSON）",
+    });
     const storageSection = h("div", { class: "exp-section" },
       h("h3", { class: "section-title" }, "交付与归档"),
       h("div", { class: "exp-row" },
@@ -225,6 +235,12 @@ export function initEngineeringPanel({
           h("span", {}, retainWaveforms, " retain_waveforms")),
         field("槽周期 (ns)", input("eng-period-ns", "text", { readOnly: true })),
         field("窗口", input("eng-window-summary", "text", { readOnly: true })),
+      ),
+      h("div", { class: "exp-row", id: "eng-p9-config-row" },
+        h("label", { class: "field exp-field" }, h("span", { class: "field__label" }, "槽内执行（P9 可选）"),
+          h("span", {}, subslotEnabled, " subslot.enabled")),
+        field("最大分段数", subslotMaxSegs),
+        field("共享联合噪声（JSON）", jointNoiseInput),
       ),
     );
 
@@ -270,6 +286,7 @@ export function initEngineeringPanel({
         h("h3", { class: "section-title" }, "结果对比与后验"),
         h("div", { id: "eng-compare", class: "exp-detail mono small" }, "尚无工程结果"),
         h("div", { id: "eng-posterior", class: "exp-detail mono small" }, "后验：未配置"),
+        h("div", { id: "eng-subslot-timing", class: "exp-detail mono small" }, "槽内时序：未启用"),
         h("div", { id: "eng-waveform-summary", class: "hint small" }, "无波形"),
         h("div", { id: "eng-labels", class: "diagnostics small" }),
         h("div", { id: "eng-windows", class: "exp-detail mono small" }),
@@ -457,6 +474,42 @@ export function initEngineeringPanel({
       view = updateConfig(view, patchStorage(view.config, { retain_waveforms: retainWaveforms.checked }));
       render(); schedulePreview();
     });
+    const applySubslotCfg = () => {
+      const next = JSON.parse(JSON.stringify(view.config || {}));
+      if (subslotEnabled.checked) {
+        const parsedMax = Number(subslotMaxSegs.value);
+        next.subslot = {
+          enabled: true,
+          max_segments: Number.isFinite(parsedMax) && parsedMax >= 2 ? Math.trunc(parsedMax) : 16,
+        };
+      } else {
+        delete next.subslot;
+      }
+      view = updateConfig(view, next);
+      render(); schedulePreview();
+    };
+    subslotEnabled.addEventListener("change", applySubslotCfg);
+    subslotMaxSegs.addEventListener("change", applySubslotCfg);
+    jointNoiseInput.addEventListener("change", () => {
+      const text = String(jointNoiseInput.value || "").trim();
+      const next = JSON.parse(JSON.stringify(view.config || {}));
+      if (!text) {
+        delete next.joint_noise;
+        view = updateConfig(view, next);
+        render(); schedulePreview();
+        return;
+      }
+      try {
+        const parsed = JSON.parse(text);
+        if (!Array.isArray(parsed)) throw new Error("joint_noise 必须是数组");
+        if (parsed.length) next.joint_noise = parsed;
+        else delete next.joint_noise;
+        view = updateConfig(view, next);
+        render(); schedulePreview();
+      } catch (err) {
+        notice(`joint_noise JSON 无效：${err?.message || err}`, "error");
+      }
+    });
 
     el("eng-validate-btn").addEventListener("click", () => validateNow(true));
     el("eng-create-btn").addEventListener("click", onCreate);
@@ -555,6 +608,14 @@ export function initEngineeringPanel({
     el("eng-lo-phase").value = String(view.config.lo?.phase ?? 0);
     el("eng-lo-matched").checked = view.config.lo?.matched !== false;
     el("eng-retain-waveforms").checked = Boolean(view.config.storage?.retain_waveforms);
+    const subCfg = view.config.subslot;
+    el("eng-subslot-enabled").checked = Boolean(subCfg?.enabled);
+    el("eng-subslot-max-segments").value = String(subCfg?.max_segments ?? 16);
+    const jnCfg = view.config.joint_noise;
+    const jnNode = el("eng-joint-noise-json");
+    if (jnNode && document.activeElement !== jnNode) {
+      jnNode.value = Array.isArray(jnCfg) && jnCfg.length ? JSON.stringify(jnCfg) : "";
+    }
     el("eng-period-ns").value = String(Number(sToNs(view.config.time_base?.slot_period_s ?? 40e-9).toFixed(6)));
     const windows = view.config.windows || [];
     el("eng-window-summary").value = windows.map((w) => `${w.name}[${sToNs(w.start_s)}..${sToNs(w.stop_s)}ns]`).join(", ");
@@ -886,6 +947,37 @@ export function initEngineeringPanel({
     ].join("\n");
     const posterior = posteriorBasis(visible);
     el("eng-posterior").textContent = `后验：${posterior.status} · 截止 ${posterior.cutoff_s ?? "-"} · ${posterior.reason} · ${posterior.basis}`;
+    const engMeta = branch?.status?.engineering || {};
+    const deliveredRows = rows.filter((r) => r.kind === "window_delivered" || r.kind === "delivered_window");
+    const winCandidates = [
+      ...(Array.isArray(engMeta.delivered_windows) ? engMeta.delivered_windows : []),
+      ...deliveredRows.map((r) => r.payload || r),
+      ...windowRows.map((r) => ({ ...(r.payload || {}), detector: r.detector ?? r.payload?.detector, slot: r.slot ?? r.payload?.slot })),
+    ];
+    const lastCtrl = (engMeta.window_controls && engMeta.window_controls.slice(-1)[0]) || null;
+    const matchedWindow = lastCtrl
+      ? (winCandidates.find((w) => lastCtrl.source_event_id && w.event_id === lastCtrl.source_event_id)
+        || winCandidates.find((w) =>
+          (w.detector || w.channel) === lastCtrl.source_channel
+          && (w.name || w.window_name) === lastCtrl.window_name
+          && Number(w.slot ?? w.source_slot ?? -1) === Number(lastCtrl.source_slot ?? -2))
+        || null)
+      : null;
+    const lastDelivered = matchedWindow
+      || (engMeta.delivered_windows && engMeta.delivered_windows.slice(-1)[0])
+      || (deliveredRows.length ? (deliveredRows[deliveredRows.length - 1].payload || deliveredRows[deliveredRows.length - 1]) : null)
+      || (windowRows.length ? (windowRows[windowRows.length - 1].payload || windowRows[windowRows.length - 1]) : null);
+    const subTiming = summarizeSubslotTiming({
+      deliveredWindow: lastDelivered,
+      control: lastCtrl,
+      visible,
+    });
+    const timingNode = el("eng-subslot-timing");
+    if (timingNode) {
+      timingNode.textContent = formatSubslotTimingSummary(subTiming);
+      timingNode.dataset.hold = subTiming.hold;
+      timingNode.dataset.posteriorStatus = subTiming.posterior_status;
+    }
     const labelsNode = el("eng-labels");
     labelsNode.replaceChildren();
     for (const label of wfView.labels) {

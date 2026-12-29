@@ -288,7 +288,7 @@ export const SIGNAL_DEVICE_CATALOG = Object.freeze({
     params: {
       delay_s: _sparam("real", 0.0, { domain: NONNEG, label: "驱动延迟 s" }),
       hold: _sparam("string", "slot_hold", {
-        domain: { kind: "enum", values: ["slot_hold"] },
+        domain: { kind: "enum", values: ["slot_hold", "event_hold"] },
         label: "保持规则",
       }),
       sub_slot: _sparam("bool", false, { label: "槽内生效请求" }),

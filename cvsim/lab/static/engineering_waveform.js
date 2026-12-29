@@ -12,15 +12,16 @@ export function waveformBlocksFrom(list) {
     if (!item) continue;
     const payload = item.payload ? item.payload : item;
     if (!payload.samples) continue;
+    const detector = item.detector || payload.detector || item.channel || payload.channel || "";
     out.push({
-      block_id: item.block_id || payload.block_id || `${payload.detector}:slot:${payload.slot}`,
-      detector: item.detector || payload.detector,
+      block_id: item.block_id || payload.block_id || `${detector}:slot:${payload.slot}`,
+      detector,
       slot: Number(item.slot ?? payload.slot ?? 0),
       commit_id: item.commit_id || null,
       payload,
     });
   }
-  return out.sort((a, b) => a.detector.localeCompare(b.detector) || a.slot - b.slot);
+  return out.sort((a, b) => String(a.detector).localeCompare(String(b.detector)) || a.slot - b.slot);
 }
 
 export function waveformDomain(blocks) {
@@ -249,4 +250,37 @@ export function waveformSummary(view) {
   const gaps = detectors.reduce((acc, d) => acc + (view.series[d].gaps || []).length, 0);
   const saturated = detectors.reduce((acc, d) => acc + (view.series[d].markers || []).length, 0);
   return `探测器 ${detectors.length} · 采样点 ${points} · 缺样段 ${gaps} · 饱和点 ${saturated} · 窗口 ${view.windows.length}`;
+}
+
+export function summarizeSubslotTiming({ deliveredWindow = null, control = null, visible = null } = {}) {
+  const win = deliveredWindow || {};
+  const ctrl = control || {};
+  const vis = visible || {};
+  const status = vis.status || "not_configured";
+  const reason = status === "available" ? "" : (vis.reason || "");
+  return {
+    hold: ctrl.hold || "slot_hold",
+    measured_s: win.measured_s ?? win.stop_s ?? null,
+    delivered_s: ctrl.delivered_s ?? win.available_s ?? null,
+    computed_s: ctrl.computed_s ?? null,
+    effective_s: ctrl.effective_s ?? ctrl.earliest_effective_s ?? null,
+    posterior_status: status,
+    posterior_cutoff_s: vis.cutoff_s ?? vis.last_available_s ?? null,
+    posterior_reason: reason,
+  };
+}
+
+export function formatSubslotTimingSummary(timing) {
+  if (!timing) return "槽内时序：未启用";
+  const ns = (v) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? "-" : `${Number((Number(v) * 1e9).toFixed(3))}ns`);
+  const parts = [
+    `保持 ${timing.hold || "slot_hold"}`,
+    `采样 ${ns(timing.measured_s)}`,
+    `交付 ${ns(timing.delivered_s)}`,
+    `计算 ${ns(timing.computed_s)}`,
+    `生效 ${ns(timing.effective_s)}`,
+    `后验 ${timing.posterior_status || "not_configured"}（截止 ${ns(timing.posterior_cutoff_s)}）`,
+  ];
+  if (timing.posterior_reason) parts.push(`原因：${timing.posterior_reason}`);
+  return `槽内时序：${parts.join(" · ")}`;
 }
