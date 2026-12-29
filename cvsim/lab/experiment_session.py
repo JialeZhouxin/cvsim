@@ -158,11 +158,20 @@ class Session:
             }
             if self.engineering_state is not None:
                 summary["engineering_slot"] = int(self.engineering_state.state.slot)
-                summary["visible_status"] = (
-                    self.engineering_state.state.visible.status
-                    if self.engineering_state.state.visible is not None
-                    else "not_configured"
-                )
+                if self.engineering_state.state.visible is not None:
+                    summary["visible_status"] = self.engineering_state.state.visible.status
+                elif isinstance(
+                    getattr(self.engineering_state, "subslot_state", None), Mapping
+                ) and isinstance(
+                    self.engineering_state.subslot_state.get("visible_stream_state"), Mapping
+                ):
+                    summary["visible_status"] = str(
+                        self.engineering_state.subslot_state["visible_stream_state"].get(
+                            "status", "not_configured"
+                        )
+                    )
+                else:
+                    summary["visible_status"] = "not_configured"
             payload["engineering"] = summary
         return payload
 
@@ -608,7 +617,19 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
     eng_windows_delivered_all: list[dict[str, Any]] = []
     eng_window_controls_all: list[dict[str, Any]] = []
     eng_visible: dict[str, Any] | None = None
+    eng_subslot_schedule: dict[str, Any] | None = None
+    eng_subslot_summary: dict[str, Any] | None = None
+    eng_subslot_active = False
     eng_seen = False
+    from cvsim.lab.engineering_subslot import (
+        advance_subslot_event,
+        advance_subslot_slot,
+        has_subslot_config,
+    )
+
+    use_subslot = (
+        engine_run is not None and setting.mode == "sample" and has_subslot_config(engine_run)
+    )
     period_s = (
         engine_run.channels[engine_run.primary].run_plan.slot_period_s
         if engine_run is not None
@@ -617,6 +638,121 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
     for single in units:
         if settled:
             raise SessionError("session_settled", "当前设置已结算")
+        if use_subslot and engine_run is not None and engine_state is not None:
+            from dataclasses import replace
+
+            if state.slot_open:
+                current_slot = int(state.slot)
+            elif int(state.event_index) >= len(plan.events):
+                current_slot = int(state.slot) + 1
+            else:
+                current_slot = int(state.slot)
+            if single == "event":
+                sub_out = advance_subslot_event(
+                    run=engine_run,
+                    eng_state=engine_state,
+                    slot=current_slot,
+                    session_identity=session.identity,
+                    setting_name=session.setting_name,
+                    control_policy=state.control_policy,
+                    process_state=state.process_state,
+                )
+            else:
+                sub_out = advance_subslot_slot(
+                    run=engine_run,
+                    eng_state=engine_state,
+                    slot=current_slot,
+                    session_identity=session.identity,
+                    setting_name=session.setting_name,
+                    control_policy=state.control_policy,
+                    process_state=state.process_state,
+                )
+            engine_state = sub_out.engineering_state
+            slot_closed = bool(sub_out.slot_closed)
+            next_ps = (
+                sub_out.process_state
+                if sub_out.process_state is not None
+                else state.process_state
+            )
+            if slot_closed:
+                state = replace(
+                    state,
+                    slot=current_slot,
+                    slot_open=False,
+                    event_index=len(plan.events),
+                    process_state=next_ps,
+                )
+            else:
+                ev_seq = int(sub_out.summary.get("event_seq", int(state.event_index) + 1))
+                # Keep kernel RunState.event_index within [0, len(plan.events)-1] while
+                # sub-slot's own monotonic event_seq uniquely identifies every committed event.
+                state = replace(
+                    state,
+                    slot=current_slot,
+                    slot_open=True,
+                    event_index=min(ev_seq, max(0, len(plan.events) - 1)),
+                    process_state=next_ps,
+                )
+            eng_seen = True
+            eng_subslot_active = True
+            eng_subslot_schedule = sub_out.schedule
+            eng_subslot_summary = dict(sub_out.summary)
+            sub_records: list[dict[str, Any]] = []
+            sub_moments: list[dict[str, Any]] = []
+            for rec in sub_out.records:
+                sub_records.append(dict(rec))
+                eng_records_all.append(dict(rec))
+            eng_windows_all.extend(dict(w) for w in sub_out.windows)
+            eng_waveforms_all.extend(dict(w) for w in sub_out.waveforms)
+            eng_windows_delivered_all.extend(dict(w) for w in sub_out.delivered_windows)
+            eng_window_controls_all.extend(dict(c) for c in sub_out.window_controls)
+            if sub_out.visible is not None:
+                eng_visible = dict(sub_out.visible)
+            for payload in sub_records:
+                records_indices.append(_record_index(session, payload))
+            for payload in sub_moments:
+                moment_indices.append(_moment_index(session, payload))
+            total_records.extend(sub_records)
+            total_moments.extend(sub_moments)
+            if slot_closed:
+                if completed <= state.slot:
+                    completed += 1
+                last_slot = state.slot
+                just_closed = True
+            else:
+                just_closed = False
+            acquired = max(0, completed - setting.warmup_slots)
+            if just_closed and completed >= setting.total_slots:
+                base_session = _new_session(
+                    session,
+                    run_state=state,
+                    phase=("warmup" if completed < setting.warmup_slots else "acquisition"),
+                    completed_slots=completed,
+                    acquired_slots=acquired,
+                    last_retained=total_retained,
+                    engineering_state=engine_state,
+                )
+                settled_session, produced = _settle(base_session, state, sub_moments, sub_records)
+                total_moments = list(produced)
+                session = settled_session
+                finalized = session.finalized
+                settled = True
+                records_indices = list(session.record_indices)
+                moment_indices = list(session.moment_indices)
+                last_kind = "settled"
+                break
+            session = _new_session(
+                session,
+                run_state=state,
+                phase=("warmup" if completed < setting.warmup_slots else "acquisition"),
+                completed_slots=completed,
+                acquired_slots=acquired,
+                record_indices=tuple(records_indices),
+                moment_indices=tuple(moment_indices),
+                last_retained=total_retained,
+                engineering_state=engine_state,
+            )
+            continue
         # Before opening a new slot, deliver old public window events whose
         # available_s has been reached, schedule their whole-slot controls and
         # freeze this slot's inputs.  This boundary runs before the step's
@@ -653,9 +789,7 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
                     opening_slot,
                     process_state=state.process_state,
                 )
-                eng_window_controls_all.extend(
-                    copy.deepcopy(engine_state.control_log[log_cursor:])
-                )
+                eng_window_controls_all.extend(copy.deepcopy(engine_state.control_log[log_cursor:]))
                 if newly_delivered_windows or len(engine_state.control_log) > log_cursor:
                     eng_seen = True
             else:
@@ -709,10 +843,9 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
                 engine_state = initialize_lab_engineering_state(engine_run)
             from cvsim.lab.engineering_run import advance_lab_engineering
 
-            slot_end_s = (
-                (closed_slot + 1)
-                * engine_run.channels[engine_run.primary].run_plan.slot_period_s
-            )
+            slot_end_s = (closed_slot + 1) * engine_run.channels[
+                engine_run.primary
+            ].run_plan.slot_period_s
             log_cursor_close = len(engine_state.control_log)
             eng_step = advance_lab_engineering(
                 engine_run,
@@ -801,8 +934,18 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
         )
         session = current_session
         last_kind = "event" if single == "event" else "slot"
-    engineering_payload = None
+    engineering_payload: dict[str, Any] | None = None
     if eng_seen:
+        eng_summary: dict[str, Any] = {
+            "slot": int(session.run_state.slot),
+            "records": len(eng_records_all),
+            "windows": len(eng_windows_all),
+            "waveforms": len(eng_waveforms_all),
+            "controls": len(eng_controls_all),
+            "delivered_windows": len(eng_windows_delivered_all),
+            "window_controls": len(eng_window_controls_all),
+            "visible": eng_visible,
+        }
         engineering_payload = {
             "records": eng_records_all,
             "windows": eng_windows_all,
@@ -812,17 +955,22 @@ def advance(session: Session, *, unit: str | int = "slot") -> Transition:
             "delivered_windows": eng_windows_delivered_all,
             "window_controls": eng_window_controls_all,
             "visible": eng_visible,
-            "summary": {
-                "slot": int(session.run_state.slot),
-                "records": len(eng_records_all),
-                "windows": len(eng_windows_all),
-                "waveforms": len(eng_waveforms_all),
-                "controls": len(eng_controls_all),
-                "delivered_windows": len(eng_windows_delivered_all),
-                "window_controls": len(eng_window_controls_all),
-                "visible": eng_visible,
-            },
+            "summary": eng_summary,
         }
+        if eng_subslot_active:
+            engineering_payload["subslot"] = True
+            engineering_payload["subslot_schedule"] = eng_subslot_schedule
+            eng_summary["subslot"] = True
+            if eng_subslot_summary:
+                for skey in (
+                    "event_seq",
+                    "event_kind",
+                    "event_time_s",
+                    "segments",
+                    "pending_windows",
+                ):
+                    if skey in eng_subslot_summary:
+                        eng_summary[skey] = eng_subslot_summary[skey]
     return _transition(
         session,
         kind=last_kind,

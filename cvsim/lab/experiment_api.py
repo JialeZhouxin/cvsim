@@ -301,18 +301,19 @@ def _content_disposition(filename: str) -> str:
     """Build a safe attachment header with ASCII fallback and RFC 5987 name."""
 
     cleaned = "".join(
-        ch if (ord(ch) >= 32 and ch not in '"\\/' and ch != "\x7f") else "_"
-        for ch in str(filename)
+        ch if (ord(ch) >= 32 and ch not in '"\\/' and ch != "\x7f") else "_" for ch in str(filename)
     )
-    fallback = "".join(
-        ch if (ch.isascii() and (ch.isalnum() or ch in "._-")) else "_"
-        for ch in cleaned
-    ).strip("._-") or "download"
+    fallback = (
+        "".join(
+            ch if (ch.isascii() and (ch.isalnum() or ch in "._-")) else "_" for ch in cleaned
+        ).strip("._-")
+        or "download"
+    )
     fallback = fallback[:120]
     from urllib.parse import quote
 
     encoded = quote(cleaned, safe="")
-    return f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{encoded}'
+    return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"
 
 
 def _store() -> ExperimentStore:
@@ -566,9 +567,11 @@ def _branch_state(
         }
         if session.engineering_run is not None and session.engineering_state is not None:
             eng_state = session.engineering_state
-            frozen = eng_state.frozen_slot_inputs if isinstance(
-                eng_state.frozen_slot_inputs, Mapping
-            ) else None
+            frozen = (
+                eng_state.frozen_slot_inputs
+                if isinstance(eng_state.frozen_slot_inputs, Mapping)
+                else None
+            )
             status["engineering"] = {
                 "engineering_slot": int(eng_state.state.slot),
                 "primary": session.engineering_run.primary,
@@ -619,7 +622,53 @@ def _branch_state(
                         "last_available_s": eng_state.state.visible.last_available_s,
                     }
                     if eng_state.state.visible is not None
-                    else {"status": "not_configured"}
+                    else (
+                        {
+                            "status": str(sub_snap.get("status", "not_configured")),
+                            "reason": str(sub_snap.get("reason", "")),
+                            "cutoff_s": sub_snap.get("cutoff_s"),
+                            "last_available_s": sub_snap.get("last_available_s"),
+                            "active_ids": list(sub_snap.get("active_ids", [])),
+                            "pending_obs_ids": list(sub_snap.get("pending_obs_ids", [])),
+                            "mean": sub_snap.get("mean"),
+                            "covariance": sub_snap.get("covariance"),
+                        }
+                        if isinstance(getattr(eng_state, "subslot_state", None), Mapping)
+                        and isinstance(
+                            (sub_snap := eng_state.subslot_state.get("last_visible_snapshot")),
+                            Mapping,
+                        )
+                        else (
+                            {
+                                "status": str(sub_vis.get("status", "not_configured")),
+                                "reason": str(sub_vis.get("reason", "")),
+                                "cutoff_s": sub_vis.get("cutoff_s"),
+                                "last_available_s": sub_vis.get("last_available_s"),
+                                "active_ids": list(sub_vis.get("active_ids", [])),
+                                "pending_obs_ids": list(sub_vis.get("pending_obs_ids", [])),
+                            }
+                            if isinstance(getattr(eng_state, "subslot_state", None), Mapping)
+                            and isinstance(
+                                (sub_vis := eng_state.subslot_state.get("visible_stream_state")),
+                                Mapping,
+                            )
+                            else {"status": "not_configured"}
+                        )
+                    )
+                ),
+                "window_controls": (
+                    list(eng_state.subslot_state.get("control_log", [])[-8:])
+                    if isinstance(getattr(eng_state, "subslot_state", None), Mapping)
+                    else []
+                ),
+                "delivered_windows": (
+                    list(
+                        (eng_state.subslot_state.get("in_slot") or {}).get(
+                            "delivered_windows_slot", []
+                        )[-8:]
+                    )
+                    if isinstance(getattr(eng_state, "subslot_state", None), Mapping)
+                    else []
                 ),
             }
     checkpoints: list[dict[str, Any]] = []
@@ -765,8 +814,7 @@ def _create_one(
         if engineering_raw is not None or signal_graph_raw is not None:
             raise _ApiError(
                 "duplicate_definition",
-                "engineering_project_v2 已内含 engineering 与 signal_graph，"
-                "不能同时重复提供",
+                "engineering_project_v2 已内含 engineering 与 signal_graph，不能同时重复提供",
             )
         raw, embedded_engineering, embedded_graph = unpack_signal_project(raw)
         engineering_raw = embedded_engineering
@@ -802,13 +850,10 @@ def _create_one(
             diags = [
                 _diag(
                     "calibration_review_required",
-                    item.get("message", "标定待复核")
-                    if isinstance(item, Mapping)
-                    else str(item),
+                    item.get("message", "标定待复核") if isinstance(item, Mapping) else str(item),
                 )
                 for item in engineering_run.diagnostics
-                if isinstance(item, Mapping)
-                and item.get("code") == "calibration_review_required"
+                if isinstance(item, Mapping) and item.get("code") == "calibration_review_required"
             ] or [_diag("calibration_review_required", "接收链标定待复核")]
             raise _ApiError(
                 "calibration_review_required",
@@ -818,9 +863,7 @@ def _create_one(
                 details={"engineering": _json_safe(summarize_engineering_run(engineering_run))},
             )
         if start:
-            start_check = {
-                k: v for k, v in start.items() if k != "parameter_overrides"
-            }
+            start_check = {k: v for k, v in start.items() if k != "parameter_overrides"}
             open_session(engineering_run, None, start_check)
     elif start:
         open_session(prepared_project, machine, start)
@@ -1231,11 +1274,7 @@ def recompute_execute(experiment_id: str, branch: str, body: Any = _BODY) -> JSO
             raise _ApiError("invalid_command", "recompute/execute 只接受 op=recompute")
         payload["op"] = "recompute"
         receipt = default_service().submit_command(experiment_id, branch, payload)
-        status = (
-            202
-            if receipt.status in {"accepted", "running", "pause_requested"}
-            else 200
-        )
+        status = 202 if receipt.status in {"accepted", "running", "pause_requested"} else 200
         return status, receipt.to_dict()
 
     return _run_route(execute)
@@ -1258,9 +1297,7 @@ def recompute_reports_list(experiment_id: str, branch: str) -> JSONResponse:
 
 
 @router.get("/experiments/{experiment_id}/branches/{branch}/recompute/reports/{report_id}")
-def recompute_report_get(
-    experiment_id: str, branch: str, report_id: str
-) -> JSONResponse:
+def recompute_report_get(experiment_id: str, branch: str, report_id: str) -> JSONResponse:
     def execute() -> tuple[int, dict[str, Any]]:
         store = _store()
         branch_row = store.get_branch(branch, experiment_id)
@@ -1288,9 +1325,7 @@ def recompute_report_get(
     return _run_route(execute)
 
 
-@router.get(
-    "/experiments/{experiment_id}/branches/{branch}/recompute/reports/{report_id}/export"
-)
+@router.get("/experiments/{experiment_id}/branches/{branch}/recompute/reports/{report_id}/export")
 def recompute_report_export(
     experiment_id: str,
     branch: str,
@@ -1357,9 +1392,7 @@ def branch_compare(
         left_name = left_branch or branch
         right_name = right_branch or other_branch
         if not right_name:
-            raise _ApiError(
-                "invalid_request", "分支结果对比需要 right_branch（或 other_branch）"
-            )
+            raise _ApiError("invalid_request", "分支结果对比需要 right_branch（或 other_branch）")
         left_row = store.get_branch(left_name, experiment_id)
         right_row = store.get_branch(right_name, experiment_id)
         period: float | None = None
@@ -1373,9 +1406,7 @@ def branch_compare(
             try:
                 prepared = store.get_prepared(experiment_id)
                 raw = dump_design(prepared.design)
-                period = float(
-                    ((raw.get("network") or {}).get("clock_period_s")) or 40e-9
-                )
+                period = float(((raw.get("network") or {}).get("clock_period_s")) or 40e-9)
             except Exception:  # noqa: BLE001
                 period = 40e-9
         pairing: dict[str, Any] | None = None
@@ -1502,9 +1533,7 @@ def results_query(
             info_end_s=info_end_s,
         )
         page = dict(page)
-        page["rows"] = [
-            _augment_row(row, branch_row, target_units) for row in page["rows"]
-        ]
+        page["rows"] = [_augment_row(row, branch_row, target_units) for row in page["rows"]]
         page.update(
             {
                 "experiment_id": experiment_id,

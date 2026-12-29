@@ -443,7 +443,7 @@ def signal_device_catalog() -> dict[str, Any]:
                 "hold": _sparam(
                     "string",
                     "slot_hold",
-                    domain={"kind": "enum", "values": ["slot_hold"]},
+                    domain={"kind": "enum", "values": ["slot_hold", "event_hold"]},
                     label="保持规则",
                 ),
                 "sub_slot": _sparam("bool", False, label="槽内生效请求"),

@@ -371,6 +371,8 @@ def make_window_event(
     block: Any,
     window: Any,
     source: Mapping[str, Any] | None,
+    *,
+    subslot_mode: bool = False,
 ) -> DeliveredWindow:
     """Build one public whole-slot window delivery event.
 
@@ -462,7 +464,7 @@ def make_window_event(
     value: float | None = None
     valid = False
     reason = invalid_reason
-    measured_s = slot_end_s
+    measured_s = stop_s if subslot_mode else slot_end_s
     if samples is not None and invalid_reason == "":
         spec = WindowSpec(start_s=start_s, stop_s=stop_s, name=window_name, integration=integration)
         use_quantized = bool(quantized and _channel_adc(channel) is not None)
@@ -482,7 +484,8 @@ def make_window_event(
                 float(samples.actual_times[position[i]]) for i in sample_ids if i in position
             ]
             if dependent_times:
-                measured_s = max(slot_end_s, max(dependent_times))
+                seal_floor = stop_s if subslot_mode else slot_end_s
+                measured_s = max(seal_floor, max(dependent_times))
         valid = bool(wb.valid[0])
         reason = "" if valid else (wb.reasons[0] if wb.reasons else "window_invalid")
         if valid and calibration_status != "valid":
@@ -881,26 +884,35 @@ def schedule_window_control(
     period_s = _resolve_period(bind, pol)
     hold = str(pol.get("hold", bind.get("hold", "slot_hold")))
     sub_slot_raw = pol.get("sub_slot", bind.get("sub_slot", False))
-    if bool(sub_slot_raw):
+    if hold not in {"slot_hold", "event_hold"}:
         raise WindowControlError(
-            "请求槽内精确生效，但当前整槽保持调度无法表达槽内细分",
+            f"不支持的保持规则 {hold!r}；支持 slot_hold 与显式 event_hold",
             code="unsupported_subslot_control",
         )
-    if hold != "slot_hold":
-        raise WindowControlError(
-            f"不支持的保持规则 {hold!r}；首版只支持 slot_hold",
-            code="unsupported_subslot_control",
+    if hold == "slot_hold":
+        if bool(sub_slot_raw):
+            raise WindowControlError(
+                "请求槽内精确生效，但当前整槽保持调度无法表达槽内细分",
+                code="unsupported_subslot_control",
+            )
+        offset_raw = pol.get(
+            "effective_offset_s",
+            bind.get("effective_offset_s", 0.0),
         )
-    offset_raw = pol.get(
-        "effective_offset_s",
-        bind.get("effective_offset_s", 0.0),
-    )
-    offset_s = _finite(offset_raw, "effective_offset_s")
-    if offset_s != 0.0 and abs(offset_s) % period_s > 1e-18 * max(1.0, abs(offset_s)):
-        raise WindowControlError(
-            f"槽内生效偏移 {offset_s} s 无法映射到整槽边界",
-            code="unsupported_subslot_control",
+        offset_s = _finite(offset_raw, "effective_offset_s")
+        if offset_s != 0.0 and abs(offset_s) % period_s > 1e-18 * max(1.0, abs(offset_s)):
+            raise WindowControlError(
+                f"槽内生效偏移 {offset_s} s 无法映射到整槽边界",
+                code="unsupported_subslot_control",
+            )
+    else:
+        offset_raw = pol.get(
+            "effective_offset_s",
+            bind.get("effective_offset_s", 0.0),
         )
+        offset_s = _finite(offset_raw, "effective_offset_s")
+        if offset_s < 0.0:
+            raise WindowControlError("effective_offset_s 不能为负", code="negative_delay")
 
     compute_raw = pol.get(
         "computation_delay_s",
@@ -944,9 +956,30 @@ def schedule_window_control(
 
     earliest_effective_s = available_s + control_delay_s
     eps = 1e-18
-    target_slot = _bounded_target_slot(
-        source_slot, earliest_effective_s, period_s, eps=eps
-    )
+    if hold == "event_hold":
+        computed_s = available_s + compute_delay_s
+        ratio = (earliest_effective_s + 1e-15 * max(1.0, abs(earliest_effective_s))) / period_s
+        if not math.isfinite(ratio) or ratio < 0.0:
+            raise WindowControlError(
+                "控制目标槽超出允许范围",
+                code="target_slot_too_large",
+                details={
+                    "earliest_effective_s": float(earliest_effective_s),
+                    "period_s": float(period_s),
+                },
+            )
+        target_slot = max(source_slot, int(math.floor(ratio)))
+        if target_slot > MAX_TARGET_SLOT:
+            raise WindowControlError(
+                f"控制目标槽 {target_slot} 超过允许上限 {MAX_TARGET_SLOT}",
+                code="target_slot_too_large",
+                details={"target_slot": int(target_slot), "max_target_slot": MAX_TARGET_SLOT},
+            )
+    else:
+        computed_s = float(available_s)
+        target_slot = _bounded_target_slot(
+            source_slot, earliest_effective_s, period_s, eps=eps
+        )
 
     required_effective_raw = pol.get(
         "required_effective_s",
@@ -1066,7 +1099,7 @@ def schedule_window_control(
         offset=offset_rad,
         value=float(value),
         policy_version=policy_version,
-        computed_s=float(available_s),
+        computed_s=float(computed_s),
         available_s=float(available_s),
         delivered_s=float(delivered_s),
         earliest_effective_s=float(earliest_effective_s),

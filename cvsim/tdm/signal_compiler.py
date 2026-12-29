@@ -1014,12 +1014,22 @@ def _compile_controls(
     for name, dev in flat.items():
         if dev.physical_leaf:
             physical_leaf_paths[name] = dev.physical_leaf
-    # Sub-slot controls are not expressible in the whole-slot scheduler yet.
+    # Sub-slot controls are only accepted when the driver explicitly selects
+    # ``hold="event_hold"``; legacy ``sub_slot=True`` requests without
+    # ``event_hold`` remain rejected.
+    event_hold_drivers = {
+        name
+        for name, dev in flat.items()
+        if dev.kind == "phase_driver"
+        and str(dev.device.params.get("hold", "slot_hold")) == "event_hold"
+    }
     for name in sorted(flat):
         dev = flat[name]
         if dev.kind not in {"linear_controller", "phase_driver"}:
             continue
         params = dev.device.params
+        if dev.kind == "phase_driver" and name in event_hold_drivers:
+            continue
         if bool(params.get("sub_slot", False)):
             raise SignalCompileError(
                 f"器件 {name} 请求槽内控制；首版只支持整槽保持，无法表达槽内生效",
@@ -1185,6 +1195,21 @@ def _compile_controls(
             else 0.0
         )
         hold = str(driver.device.params.get("hold", "slot_hold"))
+        if hold not in {"slot_hold", "event_hold"}:
+            raise SignalCompileError(
+                f"相位驱动 {driver.name} 的保持规则 {hold!r} 不支持",
+                code="unsupported_subslot_control",
+                location=driver.name,
+                details={"hold": hold},
+            )
+        if hold == "event_hold" and (kind != "phase" or flat_binding.physical_port != "theta"):
+            raise SignalCompileError(
+                "槽内保持 event_hold 当前只支持 phase.theta 目标，"
+                f"收到 {kind}.{flat_binding.physical_port}",
+                code="unsupported_subslot_control",
+                location=driver.name,
+                details={"target_kind": kind, "param": flat_binding.physical_port},
+            )
         target = {
             "binding_id": flat_binding.binding.id,
             "physical_leaf": physical_name,
@@ -1624,16 +1649,22 @@ def compile_signal_graph(
     any_quantized = any("adc" in chain for chain in receiver_chains.values())
     bound_target_ids = {str(b.get("binding_id")) for b in window_bindings}
     required_target_ids = {str(t.get("binding_id")) for t in control_targets}
+    has_event_hold = any(t.get("hold") == "event_hold" for t in control_targets)
     targets_supported = all(
         t.get("target_kind") == "phase"
         and t.get("param") == "theta"
-        and t.get("hold", "slot_hold") == "slot_hold"
-        and not bool(t.get("sub_slot", False))
+        and t.get("hold", "slot_hold") in {"slot_hold", "event_hold"}
+        and (t.get("hold", "slot_hold") == "event_hold" or not bool(t.get("sub_slot", False)))
         for t in control_targets
     )
     all_targets_have_windows = bool(required_target_ids) and required_target_ids <= bound_target_ids
     control_wired = has_controls and targets_supported and all_targets_have_windows
-    if control_wired:
+    if control_wired and has_event_hold:
+        control_reason = (
+            "槽内事件保持（event_hold）已接入调度："
+            "早窗交付后按物理时刻分段作用于同槽或后续槽 phase.theta"
+        )
+    elif control_wired:
         control_reason = (
             "整槽窗口控制已接入执行调度：公开窗值经增益/偏置生成 phase.theta 增量并在目标槽保持"
         )
@@ -1643,6 +1674,17 @@ def compile_signal_graph(
         control_reason = "控制目标不是首版支持的 phase.theta 整槽保持（未接入执行调度）"
     else:
         control_reason = "控制目标缺少显式窗口来源绑定（未接入执行调度）"
+    control_cap_entry: dict[str, Any] = {
+        "available": control_wired,
+        "reason": control_reason,
+        "alternatives": [
+            "保留窗口只读交付，等待受控调度接入",
+            "在信号图中显式绑定窗口来源与目标参数",
+        ],
+    }
+    if has_event_hold and control_wired:
+        control_cap_entry["subslot"] = True
+        control_cap_entry["hold_mode"] = "event_hold"
     capabilities: dict[str, dict[str, Any]] = {
         "readout": {
             "available": has_chains,
@@ -1651,14 +1693,7 @@ def compile_signal_graph(
             else "信号图未绑定任何光学接收链",
             "alternatives": ["在混频器上绑定物理探测器叶并连接完整接收链"],
         },
-        "engineering_window_control": {
-            "available": control_wired,
-            "reason": control_reason,
-            "alternatives": [
-                "保留窗口只读交付，等待受控调度接入",
-                "在信号图中显式绑定窗口来源与目标参数",
-            ],
-        },
+        "engineering_window_control": control_cap_entry,
         "visible_posterior": {
             "available": has_chains and not any_quantized,
             "reason": (

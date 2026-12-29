@@ -324,6 +324,8 @@ def parse_engineering(raw: Mapping[str, Any] | None) -> EngineeringSpec:
             "delivery",
             "storage",
             "slot_controls",
+            "joint_noise",
+            "subslot",
         },
         "engineering",
     )
@@ -606,6 +608,36 @@ def parse_engineering(raw: Mapping[str, Any] | None) -> EngineeringSpec:
     }
     if slot_controls:
         canonical["slot_controls"] = [dict(item) for item in slot_controls]
+    if "joint_noise" in raw and raw["joint_noise"] is not None:
+        if not isinstance(raw["joint_noise"], (list, tuple)):
+            raise EngineeringError("joint_noise 必须是数组", location="engineering.joint_noise")
+        from cvsim.tdm.joint_noise import JointNoiseError, JointNoiseSourceSpec
+
+        normalized_noise = []
+        for idx, item in enumerate(raw["joint_noise"]):
+            if not isinstance(item, Mapping):
+                raise EngineeringError(
+                    "joint_noise 项必须是对象", location=f"engineering.joint_noise[{idx}]"
+                )
+            try:
+                spec_item = JointNoiseSourceSpec.from_dict(item)
+            except (JointNoiseError, KeyError, TypeError, ValueError) as exc:
+                raise EngineeringError(
+                    f"joint_noise[{idx}] 配置非法：{exc}",
+                    code="invalid_joint_noise",
+                    location=f"engineering.joint_noise[{idx}]",
+                ) from exc
+            normalized_noise.append(spec_item.to_dict())
+        canonical["joint_noise"] = normalized_noise
+    if "subslot" in raw and raw["subslot"] is not None:
+        if not isinstance(raw["subslot"], Mapping):
+            raise EngineeringError("subslot 必须是对象", location="engineering.subslot")
+        _reject_unknown(
+            raw["subslot"],
+            {"enabled", "max_segments", "max_events", "retain_segments", "visible_posterior"},
+            "engineering.subslot",
+        )
+        canonical["subslot"] = copy.deepcopy(dict(raw["subslot"]))
     return EngineeringSpec(
         version=version,
         time_base=time_base,
