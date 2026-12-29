@@ -410,3 +410,56 @@ def test_batch_non_dict_body_422_not_500():
     # the server-side isinstance guard keeps direct calls honest too.
     r = client.post("/batch", json=["garbage"])
     assert r.status_code == 422
+
+
+def test_fock_run_three_and_four_mode_meters_and_null_wigner():
+    r3 = client.post(
+        "/run",
+        json=_hom_v1(
+            nmode=3,
+            cutoff=3,
+            initial=[1, 0, 2],
+            ops=[],
+            view={"wigner_mode": 0, "lim": 5.0, "n": 32},
+        ),
+    )
+    assert r3.status_code == 200, r3.text
+    b3 = r3.json()
+    assert b3["meters"]["mean_photon_per_mode"] == pytest.approx([1.0, 0.0, 2.0], abs=TOL)
+    assert b3["meters"]["mean_photon"] == pytest.approx(3.0, abs=TOL)
+    assert b3["dist"]["mode"] == 0
+    assert b3["dist"]["probs"] == pytest.approx([0.0, 1.0, 0.0], abs=TOL)
+    assert b3["wigner"] is None
+    assert b3["joint"] is None
+
+    r4 = client.post(
+        "/run",
+        json=_hom_v1(
+            nmode=4,
+            cutoff=3,
+            initial=[1, 0, 2, 1],
+            ops=[],
+            view={"wigner_mode": 2, "lim": 5.0, "n": 32},
+        ),
+    )
+    assert r4.status_code == 200, r4.text
+    b4 = r4.json()
+    assert b4["meters"]["mean_photon_per_mode"] == pytest.approx([1.0, 0.0, 2.0, 1.0], abs=TOL)
+    assert b4["meters"]["mean_photon"] == pytest.approx(4.0, abs=TOL)
+    assert b4["dist"]["mode"] == 2
+    assert b4["dist"]["probs"] == pytest.approx([0.0, 0.0, 1.0], abs=TOL)
+    assert b4["wigner"] is None
+    assert b4["joint"] is None
+
+    # 越界模式校验仍保留
+    r_bad = client.post(
+        "/run",
+        json=_hom_v1(
+            nmode=3,
+            cutoff=3,
+            initial=[1, 0, 2],
+            ops=[],
+            view={"wigner_mode": 3, "lim": 5.0, "n": 32},
+        ),
+    )
+    assert r_bad.status_code == 422

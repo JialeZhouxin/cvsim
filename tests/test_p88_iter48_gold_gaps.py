@@ -14,7 +14,7 @@ import pytest
 
 from cvsim.bosonic import BosonicState
 from cvsim.cross_rep import CrossRepresentationError, TruncationPolicy, _kernel_bosonic_to_fock
-from cvsim.fock import FockDensity, FockState
+from cvsim.fock import FockDensity, FockState, mean_photon
 from cvsim.gaussian import GaussianState
 from cvsim.lab.engineering_local import LocalRefinementError, build_feedback_run_variant
 from cvsim.lab.engineering_run import prepare_engineering_run
@@ -45,19 +45,64 @@ def test_moments_on_discard_branches() -> None:
 
 
 def test_fock_backend_three_mode_marginal_fallback() -> None:
-    # 3 模 |1, 0, 2>：验证纯态与密度矩阵的 m>2 回退路径
-    amps = np.zeros((3, 3, 3), dtype=complex)
-    amps[1, 0, 2] = 1.0
-    st3 = FockState(amps=amps)
-    p0 = _fock_mode_probs(st3, 0)
-    assert p0 == pytest.approx([0.0, 1.0, 0.0])
-    assert _fock_mean_photon(st3, 2) == pytest.approx(2.0)
-
+    # 3 模 |1, 0, 2>：同时验证纯态与密度矩阵的内核和 Lab 逐模/总平均光子数
+    amps3 = np.zeros((3, 3, 3), dtype=complex)
+    amps3[1, 0, 2] = 1.0
+    st3 = FockState(amps=amps3)
     rho3 = FockDensity.from_pure(st3)
-    p2 = _fock_mode_probs(rho3, 2)
-    assert p2 == pytest.approx([0.0, 0.0, 1.0])
-    # 注：3 模 FockDensity 调用 _fock_mean_photon(rho3, 0) 会因 observables._dens_joint_pn
-    # reshape(N, N) 抛出 ValueError，而 fock_backend.py:56 仅捕获 IndexError（已记录为缺陷 3）。
+
+    assert _fock_mode_probs(st3, 0) == pytest.approx([0.0, 1.0, 0.0])
+    assert _fock_mode_probs(rho3, 2) == pytest.approx([0.0, 0.0, 1.0])
+    for state in (st3, rho3):
+        assert [mean_photon(state, mode=m) for m in range(3)] == pytest.approx([1.0, 0.0, 2.0])
+        assert mean_photon(state) == pytest.approx(3.0)
+        assert [_fock_mean_photon(state, m) for m in range(3)] == pytest.approx([1.0, 0.0, 2.0])
+        with pytest.raises(IndexError):
+            mean_photon(state, mode=-1)
+        with pytest.raises(IndexError):
+            mean_photon(state, mode=3)
+
+    # 4 模 |1, 0, 2, 1>
+    amps4 = np.zeros((3, 3, 3, 3), dtype=complex)
+    amps4[1, 0, 2, 1] = 1.0
+    st4 = FockState(amps=amps4)
+    rho4 = FockDensity.from_pure(st4)
+    for state in (st4, rho4):
+        assert [mean_photon(state, mode=m) for m in range(4)] == pytest.approx([1.0, 0.0, 2.0, 1.0])
+        assert mean_photon(state) == pytest.approx(4.0)
+        assert [_fock_mean_photon(state, m) for m in range(4)] == pytest.approx(
+            [1.0, 0.0, 2.0, 1.0]
+        )
+        with pytest.raises(IndexError):
+            mean_photon(state, mode=-1)
+        with pytest.raises(IndexError):
+            mean_photon(state, mode=4)
+
+    # 真实混态：1/4 |1,0,2><1,0,2| + 3/4 |0,2,0><0,2,0|
+    amps_b = np.zeros((3, 3, 3), dtype=complex)
+    amps_b[0, 2, 0] = 1.0
+    rho_b = FockDensity.from_pure(FockState(amps=amps_b))
+    rho_mix = FockDensity(rho=0.25 * rho3.rho + 0.75 * rho_b.rho, nmode=3)
+    assert [mean_photon(rho_mix, mode=m) for m in range(3)] == pytest.approx([0.25, 1.5, 0.5])
+    assert mean_photon(rho_mix) == pytest.approx(2.25)
+    assert [_fock_mean_photon(rho_mix, m) for m in range(3)] == pytest.approx([0.25, 1.5, 0.5])
+
+    # 带相干非对角项的叠加态：(|1,0,2> + i|0,2,1>) / sqrt(2)
+    amps_sup = np.zeros((3, 3, 3), dtype=complex)
+    amps_sup[1, 0, 2] = 1.0 / np.sqrt(2.0)
+    amps_sup[0, 2, 1] = 1j / np.sqrt(2.0)
+    st_sup = FockState(amps=amps_sup)
+    rho_sup = FockDensity.from_pure(st_sup)
+    for state in (st_sup, rho_sup):
+        assert [mean_photon(state, mode=m) for m in range(3)] == pytest.approx([0.5, 1.0, 1.5])
+        assert mean_photon(state) == pytest.approx(3.0)
+
+    # 截断亏损（未归一化态）：0.6 |1,0,2>，均值按概率 0.36 加权，不擅自归一化
+    st_loss = FockState(amps=0.6 * amps3)
+    rho_loss = FockDensity.from_pure(st_loss)
+    for state in (st_loss, rho_loss):
+        assert [mean_photon(state, mode=m) for m in range(3)] == pytest.approx([0.36, 0.0, 0.72])
+        assert mean_photon(state) == pytest.approx(1.08)
 
 
 def test_kernel_bosonic_to_fock_error_mapping() -> None:

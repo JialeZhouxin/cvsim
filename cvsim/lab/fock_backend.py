@@ -51,11 +51,7 @@ def _fock_mode_probs(state: FockState | FockDensity, mode: int) -> np.ndarray:
 
 
 def _fock_mean_photon(state: FockState | FockDensity, mode: int) -> float:
-    try:
-        return float(fock_mean_photon(state, mode=mode))
-    except IndexError:  # m>2: marginal × n (arithmetic on public pnrd_probs)
-        p = _fock_mode_probs(state, mode)
-        return float(np.sum(np.arange(p.size) * p))
+    return float(fock_mean_photon(state, mode=mode))
 
 
 def _fock_purity(state: FockState | FockDensity) -> float | None:
@@ -101,6 +97,11 @@ def _fock_wigner(
     check_wigner_mode(mode, state.nmode)
     try:
         keep = fock_partial_trace(state, keep=[mode])
+    except NotImplementedError:
+        return None  # dense partial_trace is limited to m ≤ 2
+    except (ValueError, FloatingPointError, np.linalg.LinAlgError):
+        return None  # singular conditional state: honest null
+    try:
         max_c = max(state.amps.shape) if isinstance(state, FockState) else state.cutoff
         n = min(view.n, 48) if max_c > 20 else view.n
         return wigner_grid(keep, lim=view.lim, n=n)

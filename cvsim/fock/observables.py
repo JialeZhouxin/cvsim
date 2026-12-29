@@ -37,52 +37,18 @@ def trace(state: FockDensity) -> float:
     return float(np.trace(state.rho).real)
 
 
-def _dens_joint_pn(state: FockLike) -> np.ndarray:
-    """Joint P(n0,n1) for 2-mode dens, shape (N,N)."""
-    assert isinstance(state, FockDensity)  # 2-mode branches only
-    p = np.asarray(np.real(np.diag(state.rho)), dtype=float)
-    N = state.cutoff
-    return p.reshape(N, N)
-
-
 def mean_photon(state: FockLike, mode: int | None = None) -> float:
-    """⟨n⟩ from pure |c|² or from diag(ρ)."""
-    if isinstance(state, FockDensity):
-        if state.nmode == 1:
-            if mode is not None and mode != 0:
-                raise IndexError(f"mode {mode} out of range for nmode=1")
-            N = state.cutoff
-            n = np.arange(N)
-            p = np.real(np.diag(state.rho))
-            return float(np.sum(n * p))
-        # 2-mode dens
-        N = state.cutoff
-        n = np.arange(N)
-        p2 = _dens_joint_pn(state)
-        n0 = float(np.sum(n[:, None] * p2))
-        n1 = float(np.sum(n[None, :] * p2))
-        if mode is None:
-            return n0 + n1
-        if mode == 0:
-            return n0
-        if mode == 1:
-            return n1
-        raise IndexError(f"mode {mode} out of range for nmode=2")
-
-    N = state.cutoff
-    n = np.arange(N)
-    p = np.abs(state.amps) ** 2
-    if state.nmode == 1:
-        return float(np.sum(n * p))
-    n0 = float(np.sum(n[:, None] * p))
-    n1 = float(np.sum(n[None, :] * p))
+    """⟨n⟩ from pure |c|² or from diag(ρ), supporting nmode ≤ 4."""
+    nm = state.nmode
     if mode is None:
-        return n0 + n1
-    if mode == 0:
-        return n0
-    if mode == 1:
-        return n1
-    raise IndexError(f"mode {mode} out of range for nmode=2")
+        p_joint = pnrd_probs(state, mode=None)
+        total = 0.0
+        for ax in range(nm):
+            marginal = p_joint.sum(axis=tuple(i for i in range(nm) if i != ax))
+            total += float(np.sum(np.arange(marginal.size) * marginal))
+        return total
+    p = pnrd_probs(state, mode=mode)
+    return float(np.sum(np.arange(p.size) * p))
 
 
 def pnrd_probs(state: FockLike, mode: int | None = None) -> np.ndarray:
